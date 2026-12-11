@@ -1,6 +1,9 @@
 import { useNavigation } from "react-router-dom";
 import { Alert } from "@/components/ui/alert";
+import { PageContent } from "@/components/ui/page-header";
+import { LoadingSkeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { SectionShell } from "./section-shell";
 
 export function RouteLoading(): JSX.Element {
   return (
@@ -11,6 +14,20 @@ export function RouteLoading(): JSX.Element {
       <Spinner className="size-icon-lg" />
       Loading section…
     </div>
+  );
+}
+
+/**
+ * Settings' first load inside the app's frame, with the page's own skeleton,
+ * instead of the whole-screen fallback.
+ */
+export function SettingsRouteLoading(): JSX.Element {
+  return (
+    <SectionShell activeSection="settings">
+      <PageContent>
+        <LoadingSkeleton label="Loading settings…" />
+      </PageContent>
+    </SectionShell>
   );
 }
 

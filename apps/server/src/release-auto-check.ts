@@ -127,7 +127,8 @@ export function createAutoCheckRuntime(deps: AutoCheckRuntimeDeps) {
   /**
    * Drop the snapshot unconditionally. A channel change makes it describe a
    * channel the operator left, and a failed or skipped re-check would otherwise
-   * keep offering that channel's release.
+   * keep offering that channel's release (the major-update banner can't be
+   * dismissed).
    */
   function clearSnapshot(): void {
     if (!snapshot) return;

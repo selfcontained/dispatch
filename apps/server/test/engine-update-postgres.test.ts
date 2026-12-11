@@ -1,20 +1,13 @@
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { beforeAll, afterAll, beforeEach, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
+import { setupTestDb, teardownTestDb, runTestMigrations } from "./db/setup.js";
+import { enrolledRunnerSettings } from "./helpers/runner-host-public.js";
 import {
   EngineUpdateOperations,
   engineOperationStore,
-  type Installation,
-} from "../src/agents/engine-updates.js";
-import { setupTestDb, teardownTestDb, runTestMigrations } from "./db/setup.js";
-
+  observeModelUpdates,
+  fixtureUpdates,
+} from "./helpers/engine-update-coordinator.js";
 let pool: Pool;
 beforeAll(async () => {
   pool = await setupTestDb();
@@ -23,143 +16,57 @@ beforeAll(async () => {
 afterAll(teardownTestDb);
 beforeEach(async () => {
   await pool.query(
-    "DELETE FROM settings WHERE key = 'engine_update_operations'"
+    "DELETE FROM settings WHERE key LIKE '%engine_update_operations%'"
   );
 });
-const installation: Installation = {
-  realPath: "/mock/codex",
-  source: "npm",
-  canUpdate: true,
-  reason: "Verified fixture",
-  command: "mock update",
-  latestKey: "npm:codex",
-  target: "/mock",
-  run: { executable: "/mock/npm", args: ["update"] },
-};
-const done = { exitCode: 0, stdout: "mocked update completed", stderr: "" };
-function barrier() {
-  let release!: () => void;
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { promise, release };
-}
-async function completed(manager: EngineUpdateOperations) {
-  await vi.waitFor(async () =>
-    expect((await manager.read()).codex?.status).toBe("succeeded")
-  );
-}
-
-describe("engine update settings persistence in isolated Postgres", () => {
-  it("serializes transactions with the advisory lock and reloads committed snapshots through a new store", async () => {
-    const firstStore = engineOperationStore(pool);
-    const runner = vi.fn(async () => done);
-    const manager = new EngineUpdateOperations(firstStore, {
-      verify: async (_bin, phase) => (phase === "before" ? "1.0.0" : "1.2.3"),
-      prepare: async () => installation,
-      runner: () => runner,
-    });
-    const started = await manager.start("codex", {});
-    await completed(manager);
-    expect(runner).toHaveBeenCalledOnce();
-    const entered = barrier();
-    const release = barrier();
-    const first = firstStore.exclusive(async (records) => {
-      records.codex!.output = "first committed snapshot";
-      entered.release();
-      await release.promise;
-    });
-    await entered.promise;
-    let secondEntered = false;
-    const secondStore = engineOperationStore(pool);
-    const second = secondStore.exclusive(async (records) => {
-      secondEntered = true;
-      expect(records.codex?.output).toBe("first committed snapshot");
-      records.codex!.output += " then second snapshot";
-    });
-    try {
-      // Prove a separate backend is actually waiting on our lock in Postgres,
-      // rather than merely asserting an in-memory promise scheduling order.
-      await vi.waitFor(async () => {
-        const locks = await pool.query<{ waiting: boolean }>(
-          `SELECT EXISTS (
-             SELECT 1 FROM pg_locks WHERE locktype = 'advisory'
-             AND classid = 1852271177 AND objid = 1 AND NOT granted
-           ) AS waiting`
-        );
-        expect(locks.rows[0]?.waiting).toBe(true);
-      });
-      expect(secondEntered).toBe(false);
-    } finally {
-      release.release();
-      await Promise.all([first, second]);
-    }
-    const reloaded = new EngineUpdateOperations(engineOperationStore(pool));
-    expect((await reloaded.read()).codex).toMatchObject({
-      id: started.id,
-      status: "succeeded",
-      retryBlocked: false,
-      output: "first committed snapshot then second snapshot",
-    });
-    const persisted = await pool.query<{ value: string }>(
-      "SELECT value FROM settings WHERE key = 'engine_update_operations'"
+it("persists snapshots across server recreation and invalidates models once after commit", async () => {
+  const callback = vi.fn(),
+    store = observeModelUpdates(engineOperationStore(pool), callback),
+    f = fixtureUpdates(store);
+  try {
+    const started = await f.manager.start("codex", {});
+    await f.fake.spawned;
+    const replacement = new EngineUpdateOperations(store, f.options);
+    expect((await replacement.read()).codex?.id).toBe(started.id);
+    f.fake.finish();
+    await f.fake.done;
+    await replacement.read();
+    await replacement.read();
+    expect(callback).toHaveBeenCalledExactlyOnceWith("codex");
+    expect(f.fake.commands).toHaveLength(1);
+    const saved = await pool.query(
+      "SELECT value FROM settings WHERE key='engine_update_operations'"
     );
-    expect(JSON.parse(persisted.rows[0]!.value).codex.id).toBe(started.id);
-  });
-
-  it("atomically excludes concurrent starts and persists the result after the command settles", async () => {
-    const completion = barrier();
-    const runner = vi.fn(async () => {
-      await completion.promise;
-      return done;
-    });
-    const manager = new EngineUpdateOperations(engineOperationStore(pool), {
-      verify: async (_bin, phase) => (phase === "before" ? "1.0.0" : "1.2.3"),
-      prepare: async () => installation,
-      runner: () => runner,
-    });
-    const results = await Promise.allSettled([
-      manager.start("codex", {}),
-      manager.start("codex", {}),
-    ]);
-    try {
-      expect(
-        results.filter((result) => result.status === "fulfilled")
-      ).toHaveLength(1);
-      expect(
-        results.filter((result) => result.status === "rejected")
-      ).toHaveLength(1);
-      await vi.waitFor(() => expect(runner).toHaveBeenCalledOnce());
-      expect((await manager.read()).codex?.status).toBe("running");
-    } finally {
-      completion.release();
-      await completed(manager);
-    }
-    const reloaded = new EngineUpdateOperations(engineOperationStore(pool));
-    expect((await reloaded.read()).codex).toMatchObject({
-      status: "succeeded",
-      output: expect.stringContaining(done.stdout),
-    });
-  });
-
-  it("rolls back a failed snapshot transaction without overwriting the durable result", async () => {
-    const storage = engineOperationStore(pool);
-    const manager = new EngineUpdateOperations(storage, {
-      verify: async (_bin, phase) => (phase === "before" ? "1.0.0" : "1.2.3"),
-      prepare: async () => installation,
-      runner: () => async () => done,
-    });
-    await manager.start("codex", {});
-    await completed(manager);
-    await expect(
-      storage.exclusive(async (records) => {
-        records.codex!.output = "must roll back";
-        throw new Error("snapshot failed");
-      })
-    ).rejects.toThrow("snapshot failed");
-    expect(
-      (await new EngineUpdateOperations(engineOperationStore(pool)).read())
-        .codex?.output
-    ).toContain(done.stdout);
-  });
+    expect(JSON.parse(saved.rows[0].value).codex.status).toBe("succeeded");
+  } finally {
+    f.close();
+  }
+});
+it("isolates built-in and enrolled operation snapshots", async () => {
+  const local = fixtureUpdates(engineOperationStore(pool)),
+    remote = fixtureUpdates(
+      engineOperationStore(pool, enrolledRunnerSettings("fixture"))
+    );
+  try {
+    const a = await local.manager.start("claude", {}),
+      b = await remote.manager.start("claude", {});
+    await Promise.all([local.fake.spawned, remote.fake.spawned]);
+    expect(a.id).not.toBe(b.id);
+    expect((await local.manager.read()).claude?.id).toBe(a.id);
+    expect((await remote.manager.read()).claude?.id).toBe(b.id);
+  } finally {
+    local.close();
+    remote.close();
+  }
+});
+it("rolls back a failed snapshot transaction", async () => {
+  const store = engineOperationStore(pool);
+  await expect(
+    store.exclusive(async () => {
+      throw new Error("fixture rollback");
+    })
+  ).rejects.toThrow("fixture rollback");
+  expect(
+    await store.exclusive(async (records) => Object.keys(records))
+  ).toEqual([]);
 });

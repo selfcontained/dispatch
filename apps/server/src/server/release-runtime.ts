@@ -1,3 +1,4 @@
+import { plainReleaseTag } from "@dispatch/shared";
 import { spawn } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import { isMacAppManaged, MAC_APP_UPDATE_MESSAGE } from "../update-owner.js";
@@ -413,7 +414,7 @@ export function createReleaseRuntime(deps: CreateReleaseRuntimeDeps) {
             step: "restarting-service",
             label: "Restarting and verifying Dispatch",
             detail:
-              "The recovery helper verifies the backup and checks the new version for at least a minute before committing. This page will reload automatically when ready.",
+              "The recovery helper verifies the backup and Local runner readiness before committing.",
           });
           setReleasePhase(job, "restarting");
         },
@@ -606,7 +607,7 @@ export function createReleaseRuntime(deps: CreateReleaseRuntimeDeps) {
         "--sort=-version:refname",
       ]);
       const tag =
-        tagsResult.stdout.split("\n").find((t) => /^v\d+\.\d+\.\d+$/.test(t)) ??
+        tagsResult.stdout.split("\n").find((t) => plainReleaseTag.test(t)) ??
         "";
       if (!tag) {
         throw new Error(

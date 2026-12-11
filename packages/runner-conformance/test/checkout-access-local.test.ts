@@ -1,0 +1,143 @@
+import { scriptedCarrier } from "./helpers/scripted-carrier.js";
+import { access, readFile } from "node:fs/promises";
+import path from "node:path";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { sessionFromWire } from "@dispatch/runner-protocol/contract";
+import { BindingStore } from "../../runner/src/local/bindings.js";
+import { bindingFromRow } from "../../runner-host/src/runners/local-bindings.js";
+import { runnerDirectory } from "../../runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../runner-host/src/runners/placement.js";
+import { checkoutWorkload } from "./helpers/checkout-workload.js";
+import { ownedCheckoutFixture } from "./helpers/owned-checkout-fixture.js";
+import { startInProcessRunner as startTestLocalRunner } from "./helpers/inprocess-runner.js";
+let fixture: Awaited<ReturnType<typeof ownedCheckoutFixture>>;
+let child: ReturnType<typeof startTestLocalRunner>;
+let state: string;
+beforeAll(async () => {
+  fixture = await ownedCheckoutFixture(checkoutWorkload);
+  state = path.join(fixture.root, "local-access");
+  const store = new BindingStore(state);
+  for (const row of fixture.rows) {
+    await store.import([bindingFromRow({ ...row, workspacePath: null })]);
+    if (row.workspacePath) await store.select(row.id, row.workspacePath);
+  }
+  await fixture.finalizeGone();
+  child = startTestLocalRunner(state);
+  await child.ready();
+  await child.session.call(
+    "runner.describe",
+    {},
+    { wait: true, signal: AbortSignal.timeout(5000) }
+  );
+});
+afterAll(async () => {
+  await child?.stop();
+  await fixture?.close();
+});
+const cases = [
+  "worktree",
+  "no-worktree",
+  "moved-repository",
+  "moved-subfolder",
+  "gone-worktree",
+  "non-repository",
+] as const;
+it.each(cases.flatMap((name) => [[name, "child"]] as const))(
+  "matches main's owned F_OK root (%s, %s)",
+  async (name, mode) => {
+    const row = fixture.rows.find((row) => row.name === name)!;
+    const file = ".agents/owners.json";
+    const expected = await access(path.join(row.home, file))
+      .then(() => true)
+      .catch((error) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      });
+
+    const calls = vi.spyOn(child.session, "call");
+    try {
+      const result = await runnerDirectory(
+        mode === "child" ? { child: () => child.session } : {},
+        { ...row, launchCwd: row.cwd, placement: controllerPlacement() }
+      )
+        .for(controllerPlacement())
+        .call("checkout.access", {
+          target: { session: sessionFromWire(row.id), checkout: "owned" },
+          path: file,
+        });
+      expect(result).toBe(expected);
+
+      if (mode === "child")
+        expect(
+          calls.mock.calls
+            .filter(([op]) => op === "checkout.access")
+            .map(([, input]) => input)
+        ).toEqual([
+          {
+            target: { session: sessionFromWire(row.id), checkout: "owned" },
+            path: file,
+          },
+        ]);
+    } finally {
+      calls.mockRestore();
+    }
+  }
+);
+it.each(["child"] as const)(
+  "preserves native F_OK error details through %s",
+  async (mode) => {
+    const row = fixture.rows[0]!,
+      file = ".agents/owners.json/child";
+    const expected = await access(path.join(row.home, file))
+      .then(() => null)
+      .catch((error) => error as NodeJS.ErrnoException);
+
+    await expect(
+      runnerDirectory(mode === "child" ? { child: () => child.session } : {}, {
+        ...row,
+        placement: controllerPlacement(),
+      })
+        .for(controllerPlacement())
+        .call("checkout.access", {
+          target: { session: sessionFromWire(row.id), checkout: "owned" },
+          path: file,
+        })
+    ).rejects.toMatchObject({
+      code: "failed",
+      message: expected!.message,
+      details: {
+        code: expected!.code,
+        path: expected!.path,
+        syscall: expected!.syscall,
+      },
+    });
+  }
+);
+it("reports unavailable without retry after an accepted access call loses its carrier", async () => {
+  const carrier = scriptedCarrier();
+  try {
+    await carrier.ready();
+    const sent = carrier.sent();
+    const pending = runnerDirectory(
+      { child: () => carrier.session },
+      { ...fixture.rows[0]!, placement: controllerPlacement() }
+    )
+      .for(controllerPlacement())
+      .call("checkout.access", {
+        target: {
+          session: sessionFromWire(fixture.rows[0]!.id),
+          checkout: "owned",
+        },
+        path: ".agents/owners.json",
+      });
+    const rejected = expect(pending).rejects.toMatchObject({
+      code: "unavailable",
+    });
+    await sent;
+    carrier.disconnect();
+    await rejected;
+    expect(carrier.requests).toHaveLength(1);
+  } finally {
+    carrier.close();
+  }
+});

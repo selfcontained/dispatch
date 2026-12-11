@@ -1,7 +1,23 @@
-import type { SharedUiEvent, StreamedAgentRecord } from "@dispatch/shared";
+import type {
+  RunnerSnapshotKind,
+  SharedUiEvent,
+  StreamedAgentRecord,
+} from "@dispatch/shared";
 import type { ReleaseInfoSnapshot } from "../release-info.js";
+import type { RunnerSnapshots } from "../runners/host.js";
 
-import type { DiffStats } from "../shared/git/diff-stats.js";
+/** The host's report kinds and the wire's must stay the same set. */
+type HostSnapshotKind = Parameters<
+  Parameters<RunnerSnapshots["onChange"]>[0]
+>[1];
+const sameSnapshotKinds: [HostSnapshotKind] extends [RunnerSnapshotKind]
+  ? [RunnerSnapshotKind] extends [HostSnapshotKind]
+    ? true
+    : false
+  : false = true;
+void sameSnapshotKinds;
+
+import type { DiffStats } from "@dispatch/shared";
 
 /**
  * The four members whose payloads the web client models differently — see
@@ -25,21 +41,42 @@ export type UiEvent =
 /** How every route and runtime module receives the broker's `publish`. */
 export type PublishUiEvent = (event: UiEvent) => void;
 
+/** Maximum events buffered per client while its initial SSE snapshot is pending. */
+export const MAX_PENDING_SNAPSHOT_EVENTS = 1000;
+
 export class UiEventBroker {
   /** Each connected stream and the app session (tab) that opened it, if it said. */
   private clients = new Map<NodeJS.WritableStream, string | null>();
+  private readonly pendingSnapshots = new Map<
+    NodeJS.WritableStream,
+    UiEvent[]
+  >();
   private nextId = 1;
   private eventsPublished = 0;
   private writeFailures = 0;
 
   subscribe(
     stream: NodeJS.WritableStream,
-    sessionId: string | null = null
+    sessionId: string | null = null,
+    options: { snapshotPending?: boolean } = {}
   ): () => void {
     this.clients.set(stream, sessionId);
+    if (options.snapshotPending) this.pendingSnapshots.set(stream, []);
     return () => {
       this.clients.delete(stream);
+      this.pendingSnapshots.delete(stream);
     };
+  }
+
+  /** Name the changed report, so a client rereads only what shows it. */
+  watchRunnerSnapshots(snapshots: {
+    onChange(
+      listener: (runnerId: string, kind: RunnerSnapshotKind) => void
+    ): () => void;
+  }): () => void {
+    return snapshots.onChange((_runnerId, kind) =>
+      this.publish({ type: "runners.changed", snapshot: kind })
+    );
   }
 
   hasConnectedClient(): boolean {
@@ -79,7 +116,11 @@ export class UiEventBroker {
     stream: NodeJS.WritableStream,
     agents: StreamedAgentRecord[]
   ): void {
+    if (!this.clients.has(stream)) return;
     this.write({ type: "snapshot", agents }, stream);
+    const pending = this.pendingSnapshots.get(stream);
+    this.pendingSnapshots.delete(stream);
+    for (const event of pending ?? []) this.write(event, stream);
   }
 
   private write(
@@ -98,6 +139,22 @@ export class UiEventBroker {
       if (include && !include(sessionId)) continue;
       if ((client as { destroyed?: boolean }).destroyed) {
         this.clients.delete(client);
+        this.pendingSnapshots.delete(client);
+        continue;
+      }
+      const pending = this.pendingSnapshots.get(client);
+      if (pending) {
+        if (pending.length >= MAX_PENDING_SNAPSHOT_EVENTS) {
+          this.clients.delete(client);
+          this.pendingSnapshots.delete(client);
+          try {
+            client.end();
+          } catch {
+            // Stream may already be closed or broken; client is already removed.
+          }
+          continue;
+        }
+        pending.push(event);
         continue;
       }
 
@@ -107,6 +164,7 @@ export class UiEventBroker {
       } catch {
         this.writeFailures += 1;
         this.clients.delete(client);
+        this.pendingSnapshots.delete(client);
       }
     }
     return written;

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Clock, Clock3, CornerDownRight } from "lucide-react";
+import { Clock, Clock3, CornerDownRight, Gauge } from "lucide-react";
+import { usageLimitLabel, usageLimitResetIn } from "@dispatch/shared";
 
 import { type Agent } from "@/components/app/types";
 import { TurnGlyph } from "@/components/app/chat/turn/activity-block";
@@ -62,10 +63,10 @@ function ReconnectActivity({
   const reconnect = agent.reconnect!;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (reconnect.phase !== "waiting") return;
+    if (reconnect.reason === "update" || reconnect.phase !== "waiting") return;
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
-  }, [reconnect.phase]);
+  }, [reconnect.phase, reconnect.reason]);
   const seconds = reconnect.nextRetryAt
     ? Math.max(0, Math.ceil((Date.parse(reconnect.nextRetryAt) - now) / 1_000))
     : null;
@@ -78,7 +79,13 @@ function ReconnectActivity({
           ? `Next try in ${seconds}s`
           : "Checking soon";
   return (
-    <Hint label="The agent host is running; Dispatch is retrying its connection.">
+    <Hint
+      label={
+        reconnect.reason === "update"
+          ? "Resumes after the Local runner recovers."
+          : "The agent host is running; Dispatch is retrying its connection."
+      }
+    >
       <div
         className={cn("flex min-w-0 items-center gap-1.5", className)}
         data-testid={`agent-activity-${agent.id}`}
@@ -92,9 +99,56 @@ function ReconnectActivity({
           />
         )}
         <span className="shrink-0 font-medium text-status-waiting">
-          Reconnecting
+          {reconnect.reason === "update" ? "Waiting to resume" : "Reconnecting"}
         </span>
-        <span className="min-w-0 truncate text-muted-foreground">{detail}</span>
+        {reconnect.reason !== "update" && (
+          <span className="min-w-0 truncate text-muted-foreground">
+            {detail}
+          </span>
+        )}
+      </div>
+    </Hint>
+  );
+}
+
+/**
+ * The provider's usage limit stopped the agent: a badge and when it lifts,
+ * in the activity slot so the card keeps its height.
+ */
+function UsageLimitActivity({
+  agent,
+  className,
+}: {
+  agent: Agent;
+  className?: string;
+}): JSX.Element {
+  const resetsAt = agent.usageLimit?.resetsAt ?? null;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!resetsAt) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, [resetsAt]);
+  const reset = usageLimitResetIn(resetsAt, now);
+  return (
+    <Hint label={usageLimitLabel(resetsAt, now)}>
+      <div
+        className={cn("flex min-w-0 items-center gap-1.5", className)}
+        data-testid={`agent-usage-limit-${agent.id}`}
+      >
+        <Gauge
+          aria-hidden="true"
+          className="h-3 w-3 shrink-0 text-status-blocked"
+        />
+        <span className="shrink-0 font-medium text-status-blocked">
+          Usage limit
+        </span>
+        {reset ? (
+          <span className="min-w-0 truncate text-muted-foreground">
+            {reset}
+          </span>
+        ) : null}
       </div>
     </Hint>
   );
@@ -120,6 +174,9 @@ export function AgentActivityLabel({
   const jumpToTurn = useJumpToTurn();
   if (agent.reconnect) {
     return <ReconnectActivity agent={agent} className={className} />;
+  }
+  if (!turn && agent.usageLimit) {
+    return <UsageLimitActivity agent={agent} className={className} />;
   }
   if (!turn || !step)
     return scheduledFallback ? (

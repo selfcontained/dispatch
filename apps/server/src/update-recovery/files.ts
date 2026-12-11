@@ -41,7 +41,7 @@ export async function writeAtomic(
   await rename(temporary, file);
   await syncDirectory(path.dirname(file));
 }
-/** A control-file policy violation, distinct from an operational I/O failure. */
+/** A proven control-file policy violation, distinct from operational I/O failure. */
 export class UnsafeRecoveryFile extends Error {}
 
 export async function readPrivate(

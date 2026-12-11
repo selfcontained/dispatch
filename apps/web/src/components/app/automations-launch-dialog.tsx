@@ -1,3 +1,8 @@
+import { LaunchTargetError } from "./launch-target-error";
+import {
+  useLaunchTargets,
+  useLaunchTargetData,
+} from "@/hooks/use-launch-targets";
 import { AgentConfigRow } from "./agent-config-row";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -29,10 +34,7 @@ import {
   type Template,
 } from "@/hooks/use-templates";
 import { type AgentType } from "@/lib/agent-types";
-import {
-  useAgentModelCatalog,
-  useAgentEffortChoices,
-} from "@/hooks/use-agent-model-catalog";
+import { useAgentModelCatalog } from "@/hooks/use-agent-model-catalog";
 import { agentRoute } from "@/lib/agent-routes";
 import { effortCompatibilityError } from "@/lib/agent-effort";
 import { Alert } from "@/components/ui/alert";
@@ -91,12 +93,22 @@ function LaunchTemplateDialogContent({
   const modelByAgentType = useRef<Partial<Record<AgentType, string | null>>>({
     [template.agentType]: template.model,
   });
+  const target = useLaunchTargets({ kind: "template", id: template.id });
+  const data = useLaunchTargetData(target.target, {
+    directory: template.directory,
+    projectId: template.projectId,
+    agentType,
+    model,
+  });
   const {
     options: modelOptions,
     savedOption,
     loading: modelCatalogLoading,
     loaded: modelCatalogLoaded,
-  } = useAgentModelCatalog(agentType);
+  } = useAgentModelCatalog(agentType, true, {
+    data: data.info?.catalog,
+    loading: target.list.isLoading || data.catalogLoading,
+  });
   const showModelSelect = modelCatalogLoading || modelOptions.length > 0;
 
   const showFiles = template.allowFiles;
@@ -149,18 +161,19 @@ function LaunchTemplateDialogContent({
     args.length === 0 ||
     args.every((a) => !a.error && (!a.required || argValues[a.key]?.trim()));
 
-  const effortChoices = useAgentEffortChoices(agentType, model);
+  const effortChoices = data.effort;
   const effortError = effortCompatibilityError(effort, effortChoices);
 
   const handleLaunch = useCallback(() => {
     if (effortError) return;
     setFailure(undefined);
     const launchArgs = args.length > 0 ? argValues : undefined;
-    // Until the catalog arrives we cannot tell a valid selection from a
-    // retired model id, so send nothing and let the template's saved model
-    // stand.
+    // Preserve an untouched saved model while loading, but honor an
+    // explicit clear even before the catalog arrives.
     const launchModel = !modelCatalogLoaded
-      ? undefined
+      ? model === null
+        ? null
+        : undefined
       : savedOption(model)
         ? model
         : null;
@@ -201,7 +214,12 @@ function LaunchTemplateDialogContent({
   return (
     <DialogContent busy={launchTemplate.isPending}>
       <DialogHeader>
-        <DialogTitle>{template.name}</DialogTitle>
+        <div className="flex min-w-0 items-center gap-2">
+          <DialogTitle className="min-w-0 max-w-[50%] truncate">
+            {template.name}
+          </DialogTitle>
+          <LaunchTargetError compact queries={[target.list, data]} />
+        </div>
         {template.description ? (
           // A long description scrolls on its own so it cannot push the form
           // body and actions out of the capped dialog.
@@ -258,7 +276,7 @@ function LaunchTemplateDialogContent({
               id="launch-template-agent-type"
               value={agentType}
               onChange={handleAgentTypeChange}
-              agentTypes={agentTypes}
+              agentTypes={data.info?.agentTypes ?? agentTypes}
             />
             {showModelSelect ? (
               <AgentModelSelect
@@ -273,6 +291,8 @@ function LaunchTemplateDialogContent({
             ) : null}
             <AgentEffortSelect
               model={model}
+              workload
+              workloadChoices={effortChoices}
               value={effort}
               onChange={setEffort}
               agentType={agentType}

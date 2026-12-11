@@ -1,6 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type {
+  HistoryArchiveCleanup,
   HistoryChildAgent,
   HistoryFile,
   HistoryTokenUsage,
@@ -15,7 +16,12 @@ const HISTORY_QUERY_OPTIONS = {
 
 // ── Types ──────────────────────────────────────────────────────────
 
-export type { HistoryChildAgent, HistoryFile, HistoryTokenUsage };
+export type {
+  HistoryArchiveCleanup,
+  HistoryChildAgent,
+  HistoryFile,
+  HistoryTokenUsage,
+};
 
 export type HistoryAgent = {
   id: string;
@@ -23,6 +29,7 @@ export type HistoryAgent = {
   type: string;
   status: string;
   cwd: string;
+  project?: string | null;
   worktreePath: string | null;
   worktreeBranch: string | null;
   gitContext: {
@@ -36,6 +43,7 @@ export type HistoryAgent = {
   updatedAt: string;
   durationMs: number;
   totalTokens: number;
+  archiveCleanup?: HistoryArchiveCleanup | null;
   children: HistoryChildAgent[];
   groupTotalTokens: number;
 };
@@ -112,5 +120,41 @@ export function useHistoryAgentDetail(agentId: string | null) {
     queryFn: () => api<HistoryAgentDetail>(`/api/v1/history/agents/${agentId}`),
     enabled: !!agentId,
     ...HISTORY_QUERY_OPTIONS,
+  });
+}
+
+export function useRetryArchiveCleanup() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (agentId: string) =>
+      api<{ ok: true; cleanup: HistoryArchiveCleanup }>(
+        `/api/v1/history/agents/${encodeURIComponent(agentId)}/retry-cleanup`,
+        { method: "POST" }
+      ),
+    onSettled: (_data, _error, agentId) => {
+      void queryClient.invalidateQueries({ queryKey: ["history", "agents"] });
+      void queryClient.invalidateQueries({
+        queryKey: ["history", "agent", agentId],
+        exact: true,
+      });
+    },
+  });
+}
+
+export function useDiscardArchiveCleanup() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (agentId: string) =>
+      api<{ ok: true }>(
+        `/api/v1/history/agents/${encodeURIComponent(agentId)}/discard-cleanup`,
+        { method: "POST" }
+      ),
+    onSettled: (_data, _error, agentId) => {
+      void queryClient.invalidateQueries({ queryKey: ["history", "agents"] });
+      void queryClient.invalidateQueries({
+        queryKey: ["history", "agent", agentId],
+        exact: true,
+      });
+    },
   });
 }

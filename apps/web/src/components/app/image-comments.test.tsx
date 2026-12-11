@@ -6,9 +6,9 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
   act,
 } from "@testing-library/react";
+import { waitFor } from "@/test-utils/wait-for";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ImageComments } from "./image-comments";
 import type { FileItem } from "./types";

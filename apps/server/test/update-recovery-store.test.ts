@@ -48,7 +48,7 @@ async function expectFifoRejected(root: string, operation: string) {
   });
 }
 
-async function fixture() {
+async function fixture(previous = "v1.0.1", target = "v1.0.2") {
   const root = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "dispatch-recovery-"))
   );
@@ -57,14 +57,15 @@ async function fixture() {
   const database = path.join(root, "database.dump");
   const state = path.join(root, "settings.json");
   await writeFile(runtime, "old executable", { mode: 0o755 });
+  await chmod(runtime, 0o755);
   await writeFile(database, "database snapshot", { mode: 0o600 });
   await writeFile(state, "private settings", { mode: 0o600 });
   const store = await RecoveryStore.open(path.join(root, "recovery"));
   const transaction = await store.begin({
     instanceId: "installation-one",
     wasRunning: true,
-    previous: { version: "v1.0.1", sha256: sha256("old executable") },
-    target: { version: "v1.0.2", sha256: sha256("new executable") },
+    previous: { version: previous, sha256: sha256("old executable") },
+    target: { version: target, sha256: sha256("new executable") },
   });
   const input = {
     files: [
@@ -418,6 +419,7 @@ describe("durable update recovery storage", () => {
     const { root, store, transaction, input } = await fixture();
     const publicRoot = path.join(root, "public");
     await mkdir(publicRoot, { mode: 0o755 });
+    await chmod(publicRoot, 0o755);
     await expect(RecoveryStore.open(publicRoot)).rejects.toThrow("private");
     const link = path.join(root, "store-link");
     await symlink(store.root, link);

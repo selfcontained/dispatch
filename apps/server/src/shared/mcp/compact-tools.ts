@@ -78,6 +78,9 @@ export const COMPACT_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "Create a single-use browser login link for this Dispatch account (expires in 60s).",
 
   // Agents
+  list_runners:
+    "List available runners and their status before choosing launch_agent runner.",
+  list_projects: "List project ids, names and repositories or folders.",
   list_agents:
     "List agents with ids, names, statuses and lineage (parentAgentId, relation).",
   launch_agent:
@@ -111,7 +114,7 @@ export const COMPACT_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
 
   // Usage
   get_usage:
-    "Check provider usage headroom and model ids per agent type before launch_agent; prefer its suggestedType.",
+    "Check usage and model ids per agent type before launch_agent; use suggestedType and a model rated ok.",
   usage_watch:
     "Get a message when a provider's remaining usage % crosses a threshold instead of polling.",
   usage_watch_list: "List your usage watches.",

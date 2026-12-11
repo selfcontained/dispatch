@@ -19,9 +19,24 @@ importers:
 
   .:
     devDependencies:
+      '@fastify/websocket':
+        specifier: ^11.2.0
+        version: 11.2.0
       '@playwright/test':
         specifier: ^1.58.2
         version: 1.58.2
+      '@types/node':
+        specifier: ^24.10.0
+        version: 24.12.0
+      '@types/ws':
+        specifier: ^8.18.1
+        version: 8.18.1
+      bun-types:
+        specifier: 1.3.13
+        version: 1.3.13
+      fastify:
+        specifier: ^5.8.5
+        version: 5.8.5
       husky:
         specifier: ^9.1.7
         version: 9.1.7
@@ -40,6 +55,12 @@ importers:
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
+      vitest:
+        specifier: ^4.1.2
+        version: 4.1.2(@types/node@24.12.0)(happy-dom@18.0.1)(jsdom@29.1.1)(vite@7.3.6(@types/node@24.12.0)(jiti@1.21.7)(terser@5.46.1)(tsx@4.21.0)(yaml@2.8.3))
+      ws:
+        specifier: 8.20.0
+        version: 8.20.0
 
   apps/browser-extension:
     dependencies:
@@ -65,15 +86,15 @@ importers:
 
   apps/server:
     dependencies:
-      '@agentclientprotocol/claude-agent-acp':
-        specifier: 0.108.0
-        version: 0.108.0(patch_hash=dbyab7vaqn7533qmedctqb5mwe)(@anthropic-ai/sdk@0.127.0(zod@4.3.6))(@modelcontextprotocol/sdk@1.31.0(zod@4.3.6))
-      '@agentclientprotocol/codex-acp':
-        specifier: 2.7.0
-        version: 2.7.0(patch_hash=t4l3f3t4hwhyn7x6gmf6seedcq)
-      '@agentclientprotocol/sdk':
-        specifier: 1.8.0
-        version: 1.8.0(zod@4.3.6)
+      '@dispatch/runner-host':
+        specifier: workspace:*
+        version: link:../../packages/runner-host
+      '@dispatch/runner-protocol':
+        specifier: workspace:*
+        version: link:../../packages/runner-protocol
+      '@dispatch/runner-utils':
+        specifier: workspace:*
+        version: link:../../packages/runner-utils
       '@dispatch/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -231,6 +252,9 @@ importers:
       '@radix-ui/react-tooltip':
         specifier: ^1.2.8
         version: 1.2.8(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@tanstack/query-persist-client-core':
+        specifier: ^5.95.2
+        version: 5.95.2
       '@tanstack/react-query':
         specifier: ^5.91.2
         version: 5.95.2(react@18.3.1)
@@ -392,7 +416,152 @@ importers:
         specifier: ^2.1.0
         version: 2.1.9(@types/node@24.12.0)(happy-dom@18.0.1)(jsdom@29.1.1)(sass@1.51.0)(terser@5.46.1)
 
-  packages/shared: {}
+  packages/runner:
+    dependencies:
+      '@agentclientprotocol/claude-agent-acp':
+        specifier: 0.108.0
+        version: 0.108.0(patch_hash=dbyab7vaqn7533qmedctqb5mwe)(@anthropic-ai/sdk@0.127.0(zod@4.3.6))(@modelcontextprotocol/sdk@1.31.0(zod@4.3.6))
+      '@agentclientprotocol/codex-acp':
+        specifier: 2.7.0
+        version: 2.7.0(patch_hash=t4l3f3t4hwhyn7x6gmf6seedcq)
+      '@agentclientprotocol/sdk':
+        specifier: 1.8.0
+        version: 1.8.0(zod@4.3.6)
+      '@dispatch/runner-client':
+        specifier: workspace:*
+        version: link:../runner-client
+      '@dispatch/runner-protocol':
+        specifier: workspace:*
+        version: link:../runner-protocol
+      '@dispatch/runner-utils':
+        specifier: workspace:*
+        version: link:../runner-utils
+      jsonc-parser:
+        specifier: 3.3.1
+        version: 3.3.1
+      zod:
+        specifier: 4.3.6
+        version: 4.3.6
+    devDependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: 1.31.0
+        version: 1.31.0(zod@4.3.6)
+      vitest:
+        specifier: ^4.1.2
+        version: 4.1.2(@types/node@24.12.0)(happy-dom@18.0.1)(jsdom@29.1.1)(vite@7.3.6(@types/node@24.12.0)(jiti@1.21.7)(terser@5.46.1)(tsx@4.21.0)(yaml@2.8.3))
+
+  packages/runner-client:
+    dependencies:
+      '@dispatch/runner-protocol':
+        specifier: workspace:*
+        version: link:../runner-protocol
+    devDependencies:
+      '@fastify/websocket':
+        specifier: ^11.2.0
+        version: 11.2.0
+      '@types/ws':
+        specifier: ^8.18.1
+        version: 8.18.1
+      bun-types:
+        specifier: 1.3.13
+        version: 1.3.13
+      fastify:
+        specifier: ^5.8.5
+        version: 5.8.5
+      vitest:
+        specifier: ^4.1.2
+        version: 4.1.2(@types/node@24.12.0)(happy-dom@18.0.1)(jsdom@29.1.1)(vite@7.3.6(@types/node@24.12.0)(jiti@1.21.7)(terser@5.46.1)(tsx@4.21.0)(yaml@2.8.3))
+      ws:
+        specifier: 8.20.0
+        version: 8.20.0
+
+  packages/runner-conformance:
+    dependencies:
+      '@dispatch/runner-client':
+        specifier: workspace:*
+        version: link:../runner-client
+      '@dispatch/runner-protocol':
+        specifier: workspace:*
+        version: link:../runner-protocol
+      '@fastify/websocket':
+        specifier: ^11.2.0
+        version: 11.2.0
+      fastify:
+        specifier: ^5.8.5
+        version: 5.8.5
+      ws:
+        specifier: 8.20.0
+        version: 8.20.0
+    devDependencies:
+      '@dispatch/runner':
+        specifier: workspace:*
+        version: link:../runner
+      '@dispatch/runner-host':
+        specifier: workspace:*
+        version: link:../runner-host
+      '@dispatch/runner-utils':
+        specifier: workspace:*
+        version: link:../runner-utils
+      '@types/ws':
+        specifier: ^8.18.1
+        version: 8.18.1
+      bun-types:
+        specifier: 1.3.13
+        version: 1.3.13
+      vitest:
+        specifier: ^4.1.2
+        version: 4.1.2(@types/node@24.12.0)(happy-dom@18.0.1)(jsdom@29.1.1)(vite@7.3.6(@types/node@24.12.0)(jiti@1.21.7)(terser@5.46.1)(tsx@4.21.0)(yaml@2.8.3))
+
+  packages/runner-host:
+    dependencies:
+      '@dispatch/runner':
+        specifier: workspace:*
+        version: link:../runner
+      '@dispatch/runner-client':
+        specifier: workspace:*
+        version: link:../runner-client
+      '@dispatch/runner-protocol':
+        specifier: workspace:*
+        version: link:../runner-protocol
+      '@dispatch/runner-utils':
+        specifier: workspace:*
+        version: link:../runner-utils
+      fastify:
+        specifier: ^5.8.5
+        version: 5.8.5
+      pg:
+        specifier: ^8.20.0
+        version: 8.20.0
+      zod:
+        specifier: ^4.3.6
+        version: 4.3.6
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.0
+        version: 24.12.0
+      '@types/pg':
+        specifier: ^8.18.0
+        version: 8.20.0
+      bun-types:
+        specifier: 1.3.13
+        version: 1.3.13
+      vitest:
+        specifier: ^4.0.18
+        version: 4.1.2(@types/node@24.12.0)(happy-dom@18.0.1)(jsdom@29.1.1)(vite@7.3.6(@types/node@24.12.0)(jiti@1.21.7)(terser@5.46.1)(tsx@4.21.0)(yaml@2.8.3))
+
+  packages/runner-protocol:
+    devDependencies:
+      vitest:
+        specifier: ^4.1.2
+        version: 4.1.2(@types/node@24.12.0)(happy-dom@18.0.1)(jsdom@29.1.1)(vite@7.3.6(@types/node@24.12.0)(jiti@1.21.7)(terser@5.46.1)(tsx@4.21.0)(yaml@2.8.3))
+
+  packages/runner-utils: {}
+
+  packages/shared:
+    dependencies:
+      '@dispatch/runner-protocol':
+        specifier: workspace:*
+        version: link:../runner-protocol
 
 packages:
 
@@ -3358,6 +3527,9 @@ packages:
 
   '@tanstack/query-core@5.95.2':
     resolution: {integrity: sha512-o4T8vZHZET4Bib3jZ/tCW9/7080urD4c+0/AUaYVpIqOsr7y0reBc1oX3ttNaSW5mYyvZHctiQ/UOP2PfdmFEQ==}
+
+  '@tanstack/query-persist-client-core@5.95.2':
+    resolution: {integrity: sha512-Opfj34WZ594YXpEcZEs8WBiyPGrjrKlGILfk/Ss283uwWQ36C5nX3tRY/bBiXmM82KWauUuNvahwGwiyco/8cQ==}
 
   '@tanstack/react-query@5.95.2':
     resolution: {integrity: sha512-/wGkvLj/st5Ud1Q76KF1uFxScV7WeqN1slQx5280ycwAyYkIPGaRZAEgHxe3bjirSd5Zpwkj6zNcR4cqYni/ZA==}
@@ -10674,6 +10846,10 @@ snapshots:
 
   '@tanstack/query-core@5.95.2': {}
 
+  '@tanstack/query-persist-client-core@5.95.2':
+    dependencies:
+      '@tanstack/query-core': 5.95.2
+
   '@tanstack/react-query@5.95.2(react@18.3.1)':
     dependencies:
       '@tanstack/query-core': 5.95.2
@@ -11007,8 +11183,8 @@ snapshots:
       '@typescript-eslint/visitor-keys': 8.57.2
       debug: 4.4.3
       minimatch: 10.2.4
-      semver: 7.7.4
-      tinyglobby: 0.2.15
+      semver: 7.8.5
+      tinyglobby: 0.2.17
       ts-api-utils: 2.5.0(typescript@5.9.3)
       typescript: 5.9.3
     transitivePeerDependencies:
@@ -11112,6 +11288,14 @@ snapshots:
       magic-string: 0.30.21
     optionalDependencies:
       vite: 6.4.1(@types/node@24.12.0)(jiti@1.21.7)(sass@1.51.0)(terser@5.46.1)(tsx@4.21.0)(yaml@2.8.3)
+
+  '@vitest/mocker@4.1.2(vite@7.3.6(@types/node@24.12.0)(jiti@1.21.7)(terser@5.46.1)(tsx@4.21.0)(yaml@2.8.3))':
+    dependencies:
+      '@vitest/spy': 4.1.2
+      estree-walker: 3.0.3
+      magic-string: 0.30.21
+    optionalDependencies:
+      vite: 7.3.6(@types/node@24.12.0)(jiti@1.21.7)(terser@5.46.1)(tsx@4.21.0)(yaml@2.8.3)
 
   '@vitest/pretty-format@2.1.9':
     dependencies:
@@ -12627,7 +12811,7 @@ snapshots:
       process-warning: 5.0.0
       rfdc: 1.4.1
       secure-json-parse: 4.1.0
-      semver: 7.7.4
+      semver: 7.8.5
       toad-cache: 3.7.0
 
   fastq@1.20.1:
@@ -13477,7 +13661,7 @@ snapshots:
 
   make-dir@4.0.0:
     dependencies:
-      semver: 7.7.4
+      semver: 7.8.5
 
   markdown-table@3.0.4: {}
 
@@ -15221,7 +15405,7 @@ snapshots:
       lines-and-columns: 1.2.4
       mz: 2.7.0
       pirates: 4.0.7
-      tinyglobby: 0.2.15
+      tinyglobby: 0.2.17
       ts-interface-checker: 0.1.13
 
   supports-color@10.2.2: {}
@@ -15437,7 +15621,7 @@ snapshots:
 
   typescript-auto-import-cache@0.3.6:
     dependencies:
-      semver: 7.7.4
+      semver: 7.8.5
 
   typescript-eslint@8.57.2(eslint@9.39.4(jiti@1.21.7))(typescript@5.9.3):
     dependencies:
@@ -15696,7 +15880,7 @@ snapshots:
       picomatch: 4.0.4
       postcss: 8.5.8
       rollup: 4.60.1
-      tinyglobby: 0.2.15
+      tinyglobby: 0.2.17
     optionalDependencies:
       '@types/node': 24.12.0
       fsevents: 2.3.3
@@ -15764,9 +15948,38 @@ snapshots:
       std-env: 4.0.0
       tinybench: 2.9.0
       tinyexec: 1.0.4
-      tinyglobby: 0.2.15
+      tinyglobby: 0.2.17
       tinyrainbow: 3.1.0
       vite: 6.4.1(@types/node@24.12.0)(jiti@1.21.7)(sass@1.51.0)(terser@5.46.1)(tsx@4.21.0)(yaml@2.8.3)
+      why-is-node-running: 2.3.0
+    optionalDependencies:
+      '@types/node': 24.12.0
+      happy-dom: 18.0.1
+      jsdom: 29.1.1
+    transitivePeerDependencies:
+      - msw
+
+  vitest@4.1.2(@types/node@24.12.0)(happy-dom@18.0.1)(jsdom@29.1.1)(vite@7.3.6(@types/node@24.12.0)(jiti@1.21.7)(terser@5.46.1)(tsx@4.21.0)(yaml@2.8.3)):
+    dependencies:
+      '@vitest/expect': 4.1.2
+      '@vitest/mocker': 4.1.2(vite@7.3.6(@types/node@24.12.0)(jiti@1.21.7)(terser@5.46.1)(tsx@4.21.0)(yaml@2.8.3))
+      '@vitest/pretty-format': 4.1.2
+      '@vitest/runner': 4.1.2
+      '@vitest/snapshot': 4.1.2
+      '@vitest/spy': 4.1.2
+      '@vitest/utils': 4.1.2
+      es-module-lexer: 2.0.0
+      expect-type: 1.3.0
+      magic-string: 0.30.21
+      obug: 2.1.1
+      pathe: 2.0.3
+      picomatch: 4.0.4
+      std-env: 4.0.0
+      tinybench: 2.9.0
+      tinyexec: 1.0.4
+      tinyglobby: 0.2.17
+      tinyrainbow: 3.1.0
+      vite: 7.3.6(@types/node@24.12.0)(jiti@1.21.7)(terser@5.46.1)(tsx@4.21.0)(yaml@2.8.3)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 24.12.0
@@ -15816,7 +16029,7 @@ snapshots:
   volar-service-typescript@0.0.71(@volar/language-service@2.4.28):
     dependencies:
       path-browserify: 1.0.1
-      semver: 7.7.4
+      semver: 7.8.5
       typescript-auto-import-cache: 0.3.6
       vscode-languageserver-textdocument: 1.0.12
       vscode-nls: 5.2.0

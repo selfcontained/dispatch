@@ -6,6 +6,11 @@ One appcast lists recent builds. A new release enters tagged with the Sparkle
 extra channels) see it too. Each archive is an asset on its `vX.Y.Z` GitHub
 release, and the appcast is served as a static Cloudflare asset.
 
+The closed v2 beta channel's feed path is still served for Macs that read it: 2.0
+betas (whatever their channel) and 1.x installs that picked "v2 beta". Neither
+allows extra channels, so that path gets the same items with every 2.x build
+untagged: 2.x previews reach them as soon as they ship. It is signed on its own.
+
 All writers share the `dispatch-release` workflow concurrency group.
 
 The feed is signed in Sparkle 2.10's native format before it is deployed;
@@ -38,6 +43,8 @@ import xml.etree.ElementTree as ET
 REPO = 'selfcontained/dispatch'
 ORIGIN = 'https://dispatch.berad.dev'
 FEED_PATH = '/updates/macos/appcast-arm64.xml'
+# Read by 2.0 betas and by 1.x installs that picked "v2 beta"; see v2_view().
+V2_FEED_PATH = '/updates/v2/macos/appcast-arm64.xml'
 PREVIEW = 'preview'
 KEEP = 10
 NS = 'http://www.andymatuschak.org/xml-namespaces/sparkle'
@@ -61,10 +68,13 @@ FEED_SIGNER = Path(__file__).resolve().parent / 'sparkle-feed-signature.mjs'
 
 
 def build_version(value):
-    """CFBundleVersion is github.run_id.run_attempt, compared as integers."""
+    """CFBundleVersion is build_id.attempt; build_id may include a major offset."""
     if not re.fullmatch(r'[1-9][0-9]*\.[1-9][0-9]*', value):
-        raise ValueError('Build must be run_id.run_attempt, both positive integers')
-    return tuple(map(int, value.split('.')))
+        raise ValueError('Build must be build_id.attempt, both positive integers')
+    parts = tuple(map(int, value.split('.')))
+    if any(part > 9223372036854775807 for part in parts):
+        raise ValueError('Build component exceeds Sparkle Int64')
+    return parts
 
 
 def short_version(value):
@@ -97,7 +107,7 @@ def archive_name(build):
 
 
 def archive_url(item):
-    return f'https://github.com/{REPO}/releases/download/v{item["version"]}/{archive_name(item["build"])}'
+    return f'https://github.com/{REPO}/releases/download/v{short_version(item["version"])}/{archive_name(item["build"])}'
 
 
 def recovery_protocol(value):
@@ -269,6 +279,11 @@ def promote(items, version):
     return [{**i, 'channel': None} if i['version'] == version else i for i in items]
 
 
+def v2_view(items):
+    """The v2 path's items: 2.x builds untagged, every other major as it is."""
+    return [{**i, 'channel': None} if short_version(i['version']).split('.')[0] == '2' else i for i in items]
+
+
 def fetch_public(path):
     try:
         request = Request(ORIGIN + path, headers={'Cache-Control': 'no-cache', 'User-Agent': 'Dispatch-Update-Publisher/1.0'})
@@ -287,10 +302,10 @@ def current_items():
     return [] if data is None else parse(data)
 
 
-def verify(data):
+def verify(data, path=FEED_PATH):
     for attempt in range(12):
         try:
-            live = fetch_public(FEED_PATH)
+            live = fetch_public(path)
             # The host must serve the signed bytes untouched; check what clients get.
             if live == data:
                 feed_signature('verify', live)
@@ -303,17 +318,21 @@ def verify(data):
 
 
 def deploy(items):
-    data = sign(render(check_capability(items)))
-    directory = ROOT / 'apps/update-feeds/dist'
+    check_capability(items)
+    feeds = {FEED_PATH: sign(render(items)), V2_FEED_PATH: sign(render(v2_view(items)))}
+    worker = ROOT / 'apps/update-feeds'
+    directory = worker / 'dist'
     # This is a generated asset bundle; never carry retired feeds into a deploy.
     if directory.exists():
         shutil.rmtree(directory)
-    target = directory / FEED_PATH.lstrip('/')
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
+    for path, data in feeds.items():
+        target = directory / path.lstrip('/')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
     (directory / '_headers').write_text('/updates/*\n  Cache-Control: no-cache, max-age=0, must-revalidate\n  Content-Type: application/xml; charset=utf-8\n  X-Content-Type-Options: nosniff\n')
-    subprocess.run(['pnpm', '--filter', '@dispatch/site', 'exec', 'wrangler', 'deploy', '--config', str(ROOT / 'apps/update-feeds/wrangler.jsonc')], cwd=ROOT, check=True)
-    verify(data)
+    subprocess.run(['pnpm', '--filter', '@dispatch/site', 'exec', 'wrangler', 'deploy', '--config', str(worker / 'wrangler.jsonc')], cwd=ROOT, check=True)
+    for path, data in feeds.items():
+        verify(data, path)
 
 
 def main():
@@ -338,8 +357,9 @@ def main():
         described = json.loads(args.item.read_text())
         if set(described) != {'build', 'version', 'signature', 'length', 'channel', 'recoveryProtocol'}:
             raise ValueError('Unexpected macos-item.json fields')
-        deploy(add(current_items(), new_item(described['build'], described['version'], described['signature'],
-                                             described['length'], described['recoveryProtocol'])))
+        entry = new_item(described['build'], described['version'], described['signature'],
+                         described['length'], described['recoveryProtocol'])
+        deploy(add(current_items(), entry))
     else:
         items = current_items()
         for entry in items:

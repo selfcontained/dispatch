@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import {
   afterAll,
   beforeAll,
@@ -9,10 +10,9 @@ import {
 } from "vitest";
 import type { Pool } from "pg";
 
-import type { DriverEvent } from "../src/agents/acp/driver.js";
+import { type DriverEvent } from "@dispatch/runner-protocol/host";
 import {
   boundOutput,
-  inferToolKind,
   StreamRecorder,
   TEXT_MAX_BYTES,
 } from "../src/agents/acp/stream-recorder.js";
@@ -41,22 +41,19 @@ beforeEach(async () => {
   await pool.query("DELETE FROM agent_stream_events");
 });
 
-const chunk = (text: string): DriverEvent => ({
-  type: "update",
+const chunk = (text: string, messageId?: string): DriverEvent => ({
   agentId: A,
-  update: {
-    sessionUpdate: "agent_message_chunk",
-    content: { type: "text", text },
-  },
+  type: "message_chunk",
+  stream: "assistant",
+  messageId,
+  part: { type: "text", text },
 });
 
 const thought = (text: string): DriverEvent => ({
-  type: "update",
   agentId: A,
-  update: {
-    sessionUpdate: "agent_thought_chunk",
-    content: { type: "text", text },
-  },
+  type: "message_chunk",
+  stream: "thought",
+  part: { type: "text", text },
 });
 
 describe("StreamRecorder", () => {
@@ -69,6 +66,7 @@ describe("StreamRecorder", () => {
       answerIn: "finding",
     };
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -103,6 +101,7 @@ describe("StreamRecorder", () => {
   it("keeps a turn's model, session and own tokens on its row", async () => {
     const rec = new StreamRecorder(store);
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -111,9 +110,10 @@ describe("StreamRecorder", () => {
       sessionId: "sess_1",
     });
     await rec.handle({
-      type: "update",
       agentId: A,
-      update: { sessionUpdate: "usage_update", used: 10, size: 100 },
+      type: "context_usage",
+      used: 10,
+      size: 100,
     });
     await rec.handle({
       type: "turn",
@@ -139,7 +139,13 @@ describe("StreamRecorder", () => {
 
   it("accumulates chunks into one assistant row and settles it at turn end", async () => {
     const rec = new StreamRecorder(store);
-    await rec.handle({ type: "turn", agentId: A, state: "started", text: "x" });
+    await rec.handle({
+      origin: "prompt",
+      type: "turn",
+      agentId: A,
+      state: "started",
+      text: "x",
+    });
     await rec.handle(chunk("Hel"));
     await rec.handle(chunk("lo"));
     await rec.flush(A);
@@ -156,31 +162,76 @@ describe("StreamRecorder", () => {
     expect(rows[0].payload).toEqual({ text: "Hello", streaming: false });
   });
 
+  it.each(["assistant", "thought"] as const)(
+    "starts a separate %s row when the message id changes without a tool call",
+    async (stream) => {
+      const rec = new StreamRecorder(store);
+      const emit = (text: string, messageId?: string) =>
+        rec.handle({
+          agentId: A,
+          type: "message_chunk",
+          stream,
+          messageId,
+          part: { type: "text", text },
+        });
+      await emit("Reply ", "commentary");
+      await emit("DONE", "commentary");
+      await emit(".");
+      await emit("DONE", "final");
+      await emit("!", "final");
+      await rec.handle({ agentId: A, type: "turn", state: "settled" });
+      const rows = (await store.list(A, 10)).reverse();
+      expect(rows.map((r) => [r.kind, r.payload.text])).toEqual([
+        [stream, "Reply DONE."],
+        [stream, "DONE!"],
+      ]);
+      if (stream === "assistant")
+        expect(rows.map((r) => r.payload.streaming)).toEqual([false, false]);
+    }
+  );
+
+  it("adopts the first available message id without splitting preceding anonymous chunks", async () => {
+    const rec = new StreamRecorder(store);
+    await rec.handle(chunk("anonymous "));
+    await rec.handle(chunk("first", "first"));
+    await rec.handle(chunk("second", "second"));
+    await rec.flush(A);
+    expect(
+      (await store.list(A, 10)).reverse().map((r) => r.payload.text)
+    ).toEqual(["anonymous first", "second"]);
+  });
+
+  it("accepts a new message after the preceding message was truncated", async () => {
+    const rec = new StreamRecorder(store);
+    await rec.handle(chunk("start", "first"));
+    await rec.handle(chunk("x".repeat(TEXT_MAX_BYTES), "first"));
+    await rec.handle(chunk("fresh", "second"));
+    await rec.handle({ agentId: A, type: "turn", state: "settled" });
+    const rows = (await store.list(A, 10)).reverse();
+    expect(rows).toHaveLength(2);
+    expect(rows[0].payload.truncated).toBe(true);
+    expect(rows[1].payload).toEqual({ text: "fresh", streaming: false });
+  });
+
   it("starts a new assistant row after a tool call interrupts the text", async () => {
     const rec = new StreamRecorder(store);
     await rec.handle(chunk("one"));
     await rec.handle({
-      type: "update",
       agentId: A,
-      update: {
-        sessionUpdate: "tool_call",
-        toolCallId: "c1",
-        title: "Read x",
-        kind: "read",
-        status: "pending",
-        locations: [{ path: "/w/x" }],
-        content: [],
-      },
+      type: "tool_call",
+      id: "c1",
+      title: "Read x",
+      status: "pending",
+      locations: [{ path: "/w/x" }],
+      kind: "read",
+      content: [],
     });
     await rec.handle({
-      type: "update",
       agentId: A,
-      update: {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "c1",
-        status: "completed",
-        content: [{ type: "diff", path: "/w/x", oldText: "a", newText: "b" }],
-      },
+      type: "tool_call_update",
+      id: "c1",
+      status: "completed",
+      content: [{ type: "diff", path: "/w/x", oldText: "a", newText: "b" }],
     });
     await rec.handle(chunk("two"));
     await rec.flush(A);
@@ -224,27 +275,21 @@ describe("StreamRecorder", () => {
   it("captures terminal output from content blocks on a tool call update", async () => {
     const rec = new StreamRecorder(store);
     await rec.handle({
-      type: "update",
       agentId: A,
-      update: {
-        sessionUpdate: "tool_call",
-        toolCallId: "sh1",
-        title: "pnpm test",
-        kind: "execute",
-        status: "in_progress",
-      },
+      type: "tool_call",
+      id: "sh1",
+      title: "pnpm test",
+      status: "in_progress",
+      kind: "execute",
+      locations: [],
+      content: [],
     });
     await rec.handle({
-      type: "update",
       agentId: A,
-      update: {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "sh1",
-        status: "completed",
-        content: [
-          { type: "content", content: { type: "text", text: "12 passed\n" } },
-        ],
-      },
+      type: "tool_call_update",
+      id: "sh1",
+      status: "completed",
+      content: [{ type: "text", text: "12 passed\n" }],
     });
     const rows = await store.list(A, 10);
     expect(rows[0].payload).toMatchObject({
@@ -298,19 +343,17 @@ describe("StreamRecorder", () => {
     const rec = new StreamRecorder(store);
     rec.setCwd(A, "/w/repo");
     await rec.handle({
-      type: "update",
       agentId: A,
-      update: {
-        sessionUpdate: "tool_call",
-        toolCallId: "r1",
-        title: "Read",
-        kind: "read",
-        status: "completed",
-        locations: [
-          { path: "/w/repo/src/index.ts", line: 3 },
-          { path: "/etc/hosts" },
-        ],
-      },
+      type: "tool_call",
+      id: "r1",
+      title: "Read",
+      status: "completed",
+      locations: [
+        { path: "/w/repo/src/index.ts", line: 3 },
+        { path: "/etc/hosts" },
+      ],
+      kind: "read",
+      content: [],
     });
     const rows = await store.list(A, 1);
     expect(rows[0].payload.locations).toEqual([
@@ -352,23 +395,21 @@ describe("StreamRecorder", () => {
     // pulls it back out again.
     const rec = new StreamRecorder(store);
     await rec.handle({
-      type: "update",
       agentId: A,
-      update: {
-        sessionUpdate: "tool_call",
-        toolCallId: "big",
-        title: "Write x",
-        kind: "edit",
-        status: "completed",
-        content: [
-          {
-            type: "diff",
-            path: "/w/x",
-            oldText: "o".repeat(TEXT_MAX_BYTES + 10),
-            newText: "n",
-          },
-        ],
-      },
+      type: "tool_call",
+      id: "big",
+      title: "Write x",
+      status: "completed",
+      kind: "edit",
+      locations: [],
+      content: [
+        {
+          type: "diff",
+          path: "/w/x",
+          oldText: "o".repeat(TEXT_MAX_BYTES + 10),
+          newText: "n",
+        },
+      ],
     });
     const row = (await store.list(A, 10)).find((r) => r.key === "big");
     const payload = row?.payload as {
@@ -394,20 +435,10 @@ describe("StreamRecorder", () => {
     });
   });
 
-  it("infers a tool kind from the tool name when the engine sends none", () => {
-    expect(inferToolKind(undefined, "bash")).toBe("execute");
-    expect(inferToolKind(undefined, "read")).toBe("read");
-    expect(inferToolKind(undefined, "str_replace_editor")).toBe("edit");
-    expect(inferToolKind(undefined, "grep")).toBe("search");
-    expect(inferToolKind(undefined, "web_fetch")).toBe("fetch");
-    expect(inferToolKind(undefined, "mcp__dispatch__notify")).toBe("other");
-    expect(inferToolKind("delete", "bash")).toBe("delete");
-    expect(inferToolKind("other", "bash")).toBe("execute");
-  });
-
   it("records a turn row at start and settles it in place", async () => {
     const rec = new StreamRecorder(store);
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -439,6 +470,7 @@ describe("StreamRecorder", () => {
     // carries no envelope here: reading the id back out of the wire would
     // find nothing, and the turn would lose the message that opened it.
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -466,6 +498,7 @@ describe("StreamRecorder", () => {
   it("records the error on a failed turn's row", async () => {
     const rec = new StreamRecorder(store);
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -490,6 +523,7 @@ describe("StreamRecorder", () => {
     const rec = new StreamRecorder(store);
     const fail = async (errorKind: string) => {
       await rec.handle({
+        origin: "prompt",
         type: "turn",
         agentId: A,
         state: "started",
@@ -515,6 +549,114 @@ describe("StreamRecorder", () => {
     expect(auth.retry).toBeUndefined();
   });
 
+  describe("a provider usage limit", () => {
+    const AGY =
+      "transport error (ResourceExhausted, HTTP 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h8m12s.: RESOURCE_EXHAUSTED (code 429)";
+    const settle = async (
+      rec: StreamRecorder,
+      end: Partial<Extract<DriverEvent, { type: "turn" }>>,
+      reply?: string
+    ) => {
+      await rec.handle({
+        origin: "prompt",
+        type: "turn",
+        agentId: A,
+        state: "started",
+        text: "x",
+      });
+      if (reply) await rec.handle(chunk(reply));
+      await rec.handle({
+        type: "turn",
+        agentId: A,
+        state: "settled",
+        ...end,
+      } as DriverEvent);
+      const turns = (await store.list(A, 50)).filter((r) => r.kind === "turn");
+      return turns.reduce((a, b) => (b.seq > a.seq ? b : a)).payload;
+    };
+    const resetsAfterEnd = (payload: Record<string, unknown>) =>
+      Date.parse(String(payload.resetsAt)) -
+      Date.parse(String(payload.endedAt));
+
+    it("blocks a turn agy failed on its quota, with the reset it named, and offers no retry", async () => {
+      const turn = await settle(new StreamRecorder(store), { error: AGY });
+      expect(turn).toMatchObject({ errorKind: "quota_exhausted", error: AGY });
+      expect(turn.retry).toBeUndefined();
+      expect(resetsAfterEnd(turn)).toBe((4 * 3600 + 8 * 60 + 12) * 1000);
+    });
+
+    it("blocks a turn that ended normally on the engine's quota notice", async () => {
+      const turn = await settle(
+        new StreamRecorder(store),
+        { stopReason: "end_turn" },
+        "You have reached your quota limits. Resets in 4h7m."
+      );
+      expect(turn).toMatchObject({
+        errorKind: "quota_exhausted",
+        error: "You have reached your quota limits. Resets in 4h7m.",
+      });
+      expect(resetsAfterEnd(turn)).toBe((4 * 3600 + 7 * 60) * 1000);
+    });
+
+    it("reads only the last message of the turn", async () => {
+      const rec = new StreamRecorder(store);
+      await rec.handle({
+        origin: "prompt",
+        type: "turn",
+        agentId: A,
+        state: "started",
+        text: "x",
+      });
+      await rec.handle(
+        chunk("You have reached your quota. Resets in 1h.", "m1")
+      );
+      await rec.handle(chunk("Never mind, it went through. All done.", "m2"));
+      await rec.handle({
+        type: "turn",
+        agentId: A,
+        state: "settled",
+        stopReason: "end_turn",
+      });
+      const turns = (await store.list(A, 50)).filter((r) => r.kind === "turn");
+      const turn = turns.reduce((a, b) => (b.seq > a.seq ? b : a)).payload;
+      expect(turn.errorKind).toBeUndefined();
+    });
+
+    it("keeps an adapter's quota category without a reset time", async () => {
+      const turn = await settle(new StreamRecorder(store), {
+        error: "You've hit your limit",
+        errorKind: "quota_exhausted",
+      });
+      expect(turn).toMatchObject({
+        errorKind: "quota_exhausted",
+        resetsAt: null,
+      });
+    });
+
+    it("leaves ordinary replies and other failures alone", async () => {
+      const rec = new StreamRecorder(store);
+      for (const answer of [
+        "Done. The cache TTL resets in 4h; nothing else changed.",
+        "Codex is at its usage limit and resets in 2h 5m, so I used Claude.",
+      ]) {
+        const talk = await settle(rec, { stopReason: "end_turn" }, answer);
+        expect(talk.errorKind).toBeUndefined();
+        expect(talk.error).toBeUndefined();
+      }
+      const rate = await settle(rec, {
+        error: "quota of requests per minute exceeded",
+        errorKind: "rate_limited",
+      });
+      expect(rate.errorKind).toBe("rate_limited");
+      const cancelled = await settle(
+        rec,
+        { stopReason: "cancelled" },
+        "Individual quota reached. Resets in 1h."
+      );
+      expect(cancelled.errorKind).toBeUndefined();
+    });
+  });
+
   it("a turn the engine started itself gets its own rows, usage and answer beside the previous one", async () => {
     const rec = new StreamRecorder(store);
     const started = vi.fn(async (input: { prompt: unknown }) =>
@@ -523,6 +665,7 @@ describe("StreamRecorder", () => {
     const settled = vi.fn(async () => undefined);
     rec.setTurnBlocks({ started, settled });
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -537,6 +680,7 @@ describe("StreamRecorder", () => {
     });
     const source = { source: "engine" as const, text: "on its own" };
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -545,9 +689,10 @@ describe("StreamRecorder", () => {
     });
     await rec.handle(chunk("BG-DONE"));
     await rec.handle({
-      type: "update",
       agentId: A,
-      update: { sessionUpdate: "usage_update", used: 42, size: 100 },
+      type: "context_usage",
+      used: 42,
+      size: 100,
     });
     await rec.handle({
       type: "turn",
@@ -592,7 +737,13 @@ describe("StreamRecorder", () => {
       }
     );
     rec.setTurnBlocks({ started: async () => null, settled, beforeSettled });
-    await rec.handle({ type: "turn", agentId: A, state: "started", text: "x" });
+    await rec.handle({
+      origin: "prompt",
+      type: "turn",
+      agentId: A,
+      state: "started",
+      text: "x",
+    });
     await rec.handle({
       type: "turn",
       agentId: A,
@@ -605,7 +756,13 @@ describe("StreamRecorder", () => {
     });
 
     beforeSettled.mockClear();
-    await rec.handle({ type: "turn", agentId: A, state: "started", text: "y" });
+    await rec.handle({
+      origin: "prompt",
+      type: "turn",
+      agentId: A,
+      state: "started",
+      text: "y",
+    });
     await rec.handle({
       type: "turn",
       agentId: A,
@@ -615,7 +772,13 @@ describe("StreamRecorder", () => {
     expect(beforeSettled).not.toHaveBeenCalled();
 
     // A cancel reads as interrupted: no verdict, and nothing is sent out.
-    await rec.handle({ type: "turn", agentId: A, state: "started", text: "c" });
+    await rec.handle({
+      origin: "prompt",
+      type: "turn",
+      agentId: A,
+      state: "started",
+      text: "c",
+    });
     await rec.handle({
       type: "turn",
       agentId: A,
@@ -625,7 +788,13 @@ describe("StreamRecorder", () => {
     expect(beforeSettled).not.toHaveBeenCalled();
 
     beforeSettled.mockRejectedValueOnce(new Error("boom"));
-    await rec.handle({ type: "turn", agentId: A, state: "started", text: "z" });
+    await rec.handle({
+      origin: "prompt",
+      type: "turn",
+      agentId: A,
+      state: "started",
+      text: "z",
+    });
     await rec.handle({
       type: "turn",
       agentId: A,
@@ -654,7 +823,13 @@ describe("StreamRecorder", () => {
         };
       },
     });
-    await rec.handle({ type: "turn", agentId: A, state: "started", text: "x" });
+    await rec.handle({
+      origin: "prompt",
+      type: "turn",
+      agentId: A,
+      state: "started",
+      text: "x",
+    });
     const settling = rec.handle({
       type: "turn",
       agentId: A,
@@ -677,7 +852,13 @@ describe("StreamRecorder", () => {
     const rec = new StreamRecorder(store);
     const settled = vi.fn(async () => undefined);
     rec.setTurnBlocks({ started: async () => null, settled });
-    await rec.handle({ type: "turn", agentId: A, state: "started", text: "x" });
+    await rec.handle({
+      origin: "prompt",
+      type: "turn",
+      agentId: A,
+      state: "started",
+      text: "x",
+    });
     await rec.handle({
       type: "turn",
       agentId: A,
@@ -686,7 +867,13 @@ describe("StreamRecorder", () => {
       errorKind: "overloaded",
     });
     settled.mockClear();
-    await rec.handle({ type: "turn", agentId: A, state: "started", text: "y" });
+    await rec.handle({
+      origin: "prompt",
+      type: "turn",
+      agentId: A,
+      state: "started",
+      text: "y",
+    });
     const turns = (await store.list(A, 10))
       .filter((r) => r.kind === "turn")
       .reverse();
@@ -699,32 +886,28 @@ describe("StreamRecorder", () => {
 
   it("writes a plan row for the live turn and replaces it on the next plan", async () => {
     const rec = new StreamRecorder(store);
-    await rec.handle({ type: "turn", agentId: A, state: "started", text: "x" });
     await rec.handle({
-      type: "update",
+      origin: "prompt",
+      type: "turn",
       agentId: A,
-      update: {
-        sessionUpdate: "plan",
-        entries: [
-          { content: "read", status: "completed", priority: "high" },
-          { content: "edit", status: "in_progress", priority: "medium" },
-        ],
-      },
+      state: "started",
+      text: "x",
     });
     await rec.handle({
-      type: "update",
       agentId: A,
-      update: {
-        sessionUpdate: "plan_update",
-        plan: {
-          type: "items",
-          planId: "p1",
-          entries: [
-            { content: "read", status: "completed", priority: "high" },
-            { content: "edit", status: "completed", priority: "medium" },
-          ],
-        },
-      },
+      type: "plan",
+      entries: [
+        { content: "read", status: "completed", priority: "high" },
+        { content: "edit", status: "in_progress", priority: "medium" },
+      ],
+    });
+    await rec.handle({
+      agentId: A,
+      type: "plan",
+      entries: [
+        { content: "read", status: "completed", priority: "high" },
+        { content: "edit", status: "completed", priority: "medium" },
+      ],
     });
     const plans = (await store.list(A, 10)).filter((r) => r.kind === "plan");
     expect(plans).toHaveLength(1);
@@ -738,15 +921,14 @@ describe("StreamRecorder", () => {
 
   it("ignores a plan_update that is a file or markdown plan", async () => {
     const rec = new StreamRecorder(store);
-    await rec.handle({ type: "turn", agentId: A, state: "started", text: "x" });
     await rec.handle({
-      type: "update",
+      origin: "prompt",
+      type: "turn",
       agentId: A,
-      update: {
-        sessionUpdate: "plan_update",
-        plan: { type: "markdown", planId: "p2", content: "# steps" } as never,
-      },
+      state: "started",
+      text: "x",
     });
+    await rec.handle({ agentId: A, type: "session_info" });
     expect((await store.list(A, 10)).filter((r) => r.kind === "plan")).toEqual(
       []
     );
@@ -754,16 +936,19 @@ describe("StreamRecorder", () => {
 
   it("stores usage on the live turn row", async () => {
     const rec = new StreamRecorder(store);
-    await rec.handle({ type: "turn", agentId: A, state: "started", text: "x" });
     await rec.handle({
-      type: "update",
+      origin: "prompt",
+      type: "turn",
       agentId: A,
-      update: {
-        sessionUpdate: "usage_update",
-        used: 12_000,
-        size: 200_000,
-        cost: { amount: 0.42, currency: "USD" },
-      },
+      state: "started",
+      text: "x",
+    });
+    await rec.handle({
+      agentId: A,
+      type: "context_usage",
+      used: 12_000,
+      size: 200_000,
+      cost: { amount: 0.42, currency: "USD" },
     });
     const turn = (await store.list(A, 10)).find((r) => r.kind === "turn");
     expect(turn?.payload).toMatchObject({
@@ -774,9 +959,10 @@ describe("StreamRecorder", () => {
       },
     });
     await rec.handle({
-      type: "update",
       agentId: A,
-      update: { sessionUpdate: "usage_update", used: 13_000, size: 200_000 },
+      type: "context_usage",
+      used: 13_000,
+      size: 200_000,
     });
     const again = (await store.list(A, 10)).find((r) => r.kind === "turn");
     expect(again?.payload).toMatchObject({
@@ -790,36 +976,31 @@ describe("StreamRecorder", () => {
   it("keeps the parent tool call id a nested call carries", async () => {
     const rec = new StreamRecorder(store);
     await rec.handle({
-      type: "update",
       agentId: A,
-      update: {
-        sessionUpdate: "tool_call",
-        toolCallId: "task_1",
-        title: "Task",
-        kind: "other",
-        status: "in_progress",
-      },
+      type: "tool_call",
+      id: "task_1",
+      title: "Task",
+      status: "in_progress",
+      kind: "other",
+      locations: [],
+      content: [],
     });
     await rec.handle({
-      type: "update",
       agentId: A,
-      update: {
-        sessionUpdate: "tool_call",
-        toolCallId: "child_1",
-        title: "Read",
-        kind: "read",
-        status: "pending",
-        _meta: { claudeCode: { toolName: "Read", parentToolUseId: "task_1" } },
-      },
+      type: "tool_call",
+      id: "child_1",
+      title: "Read",
+      status: "pending",
+      kind: "read",
+      locations: [],
+      content: [],
+      parentId: "task_1",
     });
     await rec.handle({
-      type: "update",
       agentId: A,
-      update: {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "child_1",
-        status: "completed",
-      },
+      type: "tool_call_update",
+      id: "child_1",
+      status: "completed",
     });
     const child = await store.getByKey(A, "tool_call", "child_1");
     expect(child?.payload).toMatchObject({
@@ -830,10 +1011,6 @@ describe("StreamRecorder", () => {
     expect(parent?.payload).not.toHaveProperty("parentToolCallId");
   });
 });
-
-/** Unstable updates arrive as whatever the adapter sent; tests send the same. */
-const unstable = (update: Record<string, unknown>): DriverEvent =>
-  ({ type: "update", agentId: A, update }) as unknown as DriverEvent;
 
 async function rowsOf(kind: string) {
   const result = await pool.query(
@@ -847,14 +1024,13 @@ async function rowsOf(kind: string) {
 describe("StreamRecorder session notices", () => {
   it("records a notice with its severity, title and description", async () => {
     const rec = new StreamRecorder(store);
-    await rec.handle(
-      unstable({
-        sessionUpdate: "notice",
-        severity: "warning",
-        title: "Model fallback",
-        description: "Switched to a smaller model.",
-      })
-    );
+    await rec.handle({
+      agentId: A,
+      type: "notice",
+      severity: "warning",
+      title: "Model fallback",
+      description: "Switched to a smaller model.",
+    });
     expect(await rowsOf("notice")).toEqual([
       {
         key: null,
@@ -867,26 +1043,15 @@ describe("StreamRecorder session notices", () => {
     ]);
   });
 
-  it("reads an unknown severity as info and drops a notice with no title", async () => {
-    const rec = new StreamRecorder(store);
-    await rec.handle(
-      unstable({ sessionUpdate: "notice", severity: "loud", title: "Heads up" })
-    );
-    await rec.handle(unstable({ sessionUpdate: "notice", severity: "info" }));
-    await rec.handle(
-      unstable({ sessionUpdate: "notice", title: { text: "not a string" } })
-    );
-    expect(await rowsOf("notice")).toEqual([
-      { key: null, payload: { severity: "info", title: "Heads up" } },
-    ]);
-  });
-
   it("does not split the reply a notice arrives in the middle of", async () => {
     const rec = new StreamRecorder(store);
     await rec.handle(chunk("Hello "));
-    await rec.handle(
-      unstable({ sessionUpdate: "notice", severity: "info", title: "FYI" })
-    );
+    await rec.handle({
+      agentId: A,
+      type: "notice",
+      severity: "info",
+      title: "FYI",
+    });
     await rec.handle(chunk("world"));
     await rec.flush(A);
     expect(await rowsOf("assistant")).toEqual([
@@ -896,47 +1061,39 @@ describe("StreamRecorder session notices", () => {
     ]);
   });
 
-  it("logs and drops an unstable update it fails to record", async () => {
+  it("propagates storage failure so durable projection is retried", async () => {
     const warn = vi.fn();
     const failing = new StreamStore(pool);
     vi.spyOn(failing, "append").mockRejectedValue(new Error("db down"));
     const rec = new StreamRecorder(failing, { warn });
     await expect(
-      rec.handle(
-        unstable({ sessionUpdate: "notice", severity: "info", title: "FYI" })
-      )
-    ).resolves.toBeUndefined();
-    expect(warn).toHaveBeenCalledWith(
-      expect.objectContaining({ agentId: A, sessionUpdate: "notice" }),
-      "dropped an unstable session update"
-    );
+      rec.handle({ agentId: A, type: "notice", severity: "info", title: "FYI" })
+    ).rejects.toThrow("db down");
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 
 describe("StreamRecorder context compactions", () => {
   it("tracks one compaction under its id: in progress, summary chunks, completed", async () => {
     const rec = new StreamRecorder(store);
-    await rec.handle(
-      unstable({
-        sessionUpdate: "compaction_update",
-        compactionId: "c1",
-        status: "in_progress",
-      })
-    );
-    await rec.handle(
-      unstable({
-        sessionUpdate: "compaction_summary_chunk",
-        compactionId: "c1",
-        content: { type: "text", text: "Earlier we " },
-      })
-    );
-    await rec.handle(
-      unstable({
-        sessionUpdate: "compaction_summary_chunk",
-        compactionId: "c1",
-        content: { type: "text", text: "fixed the build." },
-      })
-    );
+    await rec.handle({
+      agentId: A,
+      type: "compaction",
+      id: "c1",
+      status: "in_progress",
+    });
+    await rec.handle({
+      agentId: A,
+      type: "compaction_summary_chunk",
+      id: "c1",
+      text: "Earlier we ",
+    });
+    await rec.handle({
+      agentId: A,
+      type: "compaction_summary_chunk",
+      id: "c1",
+      text: "fixed the build.",
+    });
     expect(await rowsOf("compaction")).toEqual([
       {
         key: "c1",
@@ -947,13 +1104,12 @@ describe("StreamRecorder context compactions", () => {
       },
     ]);
     // A terminal update without a summary leaves the streamed one in place.
-    await rec.handle(
-      unstable({
-        sessionUpdate: "compaction_update",
-        compactionId: "c1",
-        status: "completed",
-      })
-    );
+    await rec.handle({
+      agentId: A,
+      type: "compaction",
+      id: "c1",
+      status: "completed",
+    });
     expect(await rowsOf("compaction")).toEqual([
       {
         key: "c1",
@@ -967,23 +1123,21 @@ describe("StreamRecorder context compactions", () => {
 
   it("applies summary and error as patches: a value replaces, null clears", async () => {
     const rec = new StreamRecorder(store);
-    await rec.handle(
-      unstable({
-        sessionUpdate: "compaction_update",
-        compactionId: "c2",
-        status: "in_progress",
-        summary: [{ type: "text", text: "draft" }],
-      })
-    );
-    await rec.handle(
-      unstable({
-        sessionUpdate: "compaction_update",
-        compactionId: "c2",
-        status: "failed",
-        summary: null,
-        error: "context still too large",
-      })
-    );
+    await rec.handle({
+      agentId: A,
+      type: "compaction",
+      id: "c2",
+      status: "in_progress",
+      summary: ["draft"].join(""),
+    });
+    await rec.handle({
+      agentId: A,
+      type: "compaction",
+      id: "c2",
+      status: "failed",
+      error: "context still too large",
+      summary: [].join(""),
+    });
     expect(await rowsOf("compaction")).toEqual([
       {
         key: "c2",
@@ -996,46 +1150,72 @@ describe("StreamRecorder context compactions", () => {
     ]);
   });
 
-  it("keeps the last known status when one it does not know arrives, and ignores updates with no id", async () => {
-    const rec = new StreamRecorder(store);
-    await rec.handle(
-      unstable({
-        sessionUpdate: "compaction_update",
-        compactionId: "c3",
+  it.each(["reset", ""])(
+    "resets truncation on a replacement summary %j before accepting more chunks",
+    async (summary) => {
+      const rec = new StreamRecorder(store);
+      await rec.handle({
+        agentId: A,
+        type: "compaction",
+        id: "reset",
         status: "in_progress",
-      })
-    );
-    await rec.handle(
-      unstable({
-        sessionUpdate: "compaction_update",
-        compactionId: "c3",
-        status: "paused",
-      })
-    );
-    await rec.handle(
-      unstable({ sessionUpdate: "compaction_update", status: "completed" })
-    );
-    await rec.handle(
-      unstable({
-        sessionUpdate: "compaction_summary_chunk",
-        content: { type: "text", text: "orphan" },
-      })
-    );
+        summary: "x".repeat(TEXT_MAX_BYTES + 100),
+      });
+      await rec.handle({
+        agentId: A,
+        type: "compaction",
+        id: "reset",
+        status: "in_progress",
+        summary,
+      });
+      await rec.handle({
+        agentId: A,
+        type: "compaction_summary_chunk",
+        id: "reset",
+        text: " continued",
+      });
+      expect(await rowsOf("compaction")).toEqual([
+        {
+          key: "reset",
+          payload: { status: "in_progress", summary: summary + " continued" },
+        },
+      ]);
+    }
+  );
+
+  it("bounds compaction failures and clears their error after success", async () => {
+    const rec = new StreamRecorder(store);
+    await rec.handle({
+      agentId: A,
+      type: "compaction",
+      id: "error",
+      status: "failed",
+      error: "x".repeat(20_000),
+    });
+    const rows = await rowsOf("compaction");
+    const error = (rows[0]!.payload as { error: string }).error;
+    expect(error).toContain("[truncated]");
+    expect(Buffer.byteLength(error)).toBeLessThan(9_000);
+    await rec.handle({
+      agentId: A,
+      type: "compaction",
+      id: "error",
+      status: "completed",
+    });
     expect(await rowsOf("compaction")).toEqual([
-      { key: "c3", payload: { status: "in_progress", summary: "" } },
+      { key: "error", payload: { status: "completed", summary: "" } },
     ]);
   });
 
   it("ends the reply text before a compaction, as a tool call does", async () => {
     const rec = new StreamRecorder(store);
     await rec.handle(chunk("before"));
-    await rec.handle(
-      unstable({
-        sessionUpdate: "compaction_update",
-        compactionId: "c4",
-        status: "in_progress",
-      })
-    );
+    await rec.handle({
+      agentId: A,
+      type: "compaction",
+      id: "c4",
+      status: "in_progress",
+    });
     await rec.handle(chunk("after"));
     await rec.flush(A);
     const texts = (await rowsOf("assistant")).map(
@@ -1049,6 +1229,7 @@ describe("StreamRecorder interrupted turns", () => {
   it("settles the open turn with an error when the child dies mid-turn", async () => {
     const rec = new StreamRecorder(store);
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -1079,6 +1260,7 @@ describe("StreamRecorder interrupted turns", () => {
   it("settles a turn cut off by Stop as cancelled", async () => {
     const rec = new StreamRecorder(store);
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -1103,6 +1285,7 @@ describe("StreamRecorder interrupted turns", () => {
   it("reconcile settles what a previous process left open", async () => {
     const rec = new StreamRecorder(store);
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -1127,6 +1310,7 @@ describe("StreamRecorder deliberate stops", () => {
     const settled = vi.fn(async () => undefined);
     rec.setTurnBlocks({ started: async () => "blk_s", settled });
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -1158,6 +1342,7 @@ describe("StreamRecorder deliberate stops", () => {
     const settled = vi.fn(async () => undefined);
     rec.setTurnBlocks({ started: async () => "blk_t", settled });
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -1192,6 +1377,7 @@ describe("StreamRecorder deliberate stops", () => {
   it("settles a turn the exit cut during a stop as stopped", async () => {
     const rec = new StreamRecorder(store);
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -1218,6 +1404,7 @@ describe("StreamRecorder deliberate stops", () => {
     const rec = new StreamRecorder(store);
     rec.beginStop(A);
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -1242,6 +1429,7 @@ describe("turn blocks", () => {
     const settled = vi.fn(async () => undefined);
     rec.setTurnBlocks({ started, settled });
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -1279,6 +1467,7 @@ describe("turn blocks", () => {
       settled: async () => undefined,
     });
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -1298,6 +1487,7 @@ describe("turn blocks", () => {
   it("records a turn with no block when nothing is attached", async () => {
     const rec = new StreamRecorder(store);
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",

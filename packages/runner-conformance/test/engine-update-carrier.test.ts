@@ -1,0 +1,137 @@
+import {
+  applied,
+  operationOutcome,
+  type OpName,
+  RunnerCallError,
+} from "@dispatch/runner-protocol/contract";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  existsSync,
+  readFileSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+const roots: string[] = [];
+const root = () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "engine-port-fixture-"));
+  roots.push(dir);
+  return dir;
+};
+afterEach(() => {
+  vi.useRealTimers();
+  for (const dir of roots.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+const request = (requestId: string, timeoutMs = 1000) => ({
+  requestId,
+  engine: "claude",
+});
+import { localEngineCalls } from "../../runner-host/src/runners/local.js";
+import { scriptedCarrier } from "./helpers/scripted-carrier.js";
+const fencedMutations = [
+  [
+    "engine.quota.reset",
+    "quotaReset",
+    { engine: "codex", account: "", requestId: "fixture" },
+  ],
+  [
+    "engine.update",
+    "update",
+    {
+      requestId: "fixture",
+      engine: "claude",
+    },
+  ],
+  ["engine.install", "install", { engine: "claude", requestId: "fixture" }],
+  [
+    "engine.plugin.apply",
+    "pluginApply",
+    {
+      engine: "codex",
+      plugin: "dispatch@dispatch",
+      action: "install",
+      requestId: "fixture",
+    },
+  ],
+] as const;
+it.each([
+  ["engine.update", request("lost-ack", 20)],
+  [
+    "engine.quota.reset",
+    {
+      engine: "codex",
+      account: "",
+      requestId: "a8b3cda6-7890-4a17-a031-9affc78a1eba",
+    },
+  ],
+] as const)(
+  "does not replay %s after losing its acknowledgement",
+  async (op, input) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const carrier = scriptedCarrier();
+    try {
+      await carrier.ready();
+      const sent = carrier.sent();
+      const pending = expect(
+        localEngineCalls(() => carrier.session)
+          .call(op, input)
+          .then(applied)
+      ).rejects.toMatchObject({ code: "unknown_outcome" });
+      expect(await sent).toMatchObject({ op, input });
+      carrier.disconnect();
+      await pending;
+      carrier.replace();
+      await carrier.ready();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(carrier.requests).toHaveLength(1);
+    } finally {
+      carrier.close();
+      vi.useRealTimers();
+    }
+  }
+);
+it.each(fencedMutations)(
+  "a child fence on %s never reaches the fallback host",
+  async (op, method, input) => {
+    const call = vi.fn(async () => {
+      throw new RunnerCallError({ code: "fenced", message: "fixture frozen" });
+    });
+
+    const calls = localEngineCalls(
+      () => ({ connection: { state: "ready" }, call }) as never
+    );
+    await expect(
+      calls.call(op, input as never).then(applied)
+    ).rejects.toMatchObject({
+      code: "fenced",
+    });
+    expect(call).toHaveBeenCalledWith(op, input, { wait: false });
+  }
+);
+it.each(fencedMutations)(
+  "a disconnected child reports unavailable for %s",
+  async (op, _method, input) => {
+    await expect(
+      localEngineCalls(() => undefined)
+        .call(op, input as never)
+        .then(applied)
+    ).rejects.toMatchObject({ code: "unavailable" });
+  }
+);
+it("model discovery preserves a child fence and reports an absent child", async () => {
+  const call = vi.fn(async () => {
+    throw new RunnerCallError({ code: "fenced", message: "fixture frozen" });
+  });
+  await expect(
+    localEngineCalls(() => ({ call }) as never).call("engine.models", {
+      engine: "codex",
+    })
+  ).rejects.toMatchObject({ code: "fenced" });
+  expect(call).toHaveBeenCalledTimes(1);
+  await expect(
+    localEngineCalls(() => undefined).call("engine.models", { engine: "codex" })
+  ).rejects.toMatchObject({ code: "unavailable" });
+});

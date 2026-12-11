@@ -1,6 +1,7 @@
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import { personaCatalog } from "../src/personas/catalog.js";
 import { randomUUID } from "node:crypto";
-import type { AgentManager } from "../src/agents/manager.js";
+import type { AgentManager } from "./helpers/agent-manager.js";
 import { JobStore } from "../src/jobs/store.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -10,11 +11,12 @@ import type { Pool } from "pg";
 import { setupTestDb, teardownTestDb, runTestMigrations } from "./db/setup.js";
 import { TemplateService } from "../src/templates/service.js";
 import { JobService } from "../src/jobs/service.js";
-import { upsertPersona } from "../src/personas/authoring.js";
+import { upsertPersona } from "./helpers/native-persona-authoring.js";
 
 let pool: Pool;
 let directory: string;
 const manager = {
+  checkoutReadRunners: () => testCheckoutRunners(),
   createAgent: vi.fn<AgentManager["createAgent"]>(async (_input, options) => {
     const id = randomUUID();
     await pool.query(

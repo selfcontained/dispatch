@@ -13,6 +13,18 @@ import type {
 } from "./block-types.js";
 import type { MacAppUpdateSnapshot } from "./mac-app-update-types.js";
 
+/** The kinds of report the server keeps from each runner. */
+export type RunnerSnapshotKind =
+  | "github-login"
+  | "engine-logins"
+  | "engines"
+  | "engine-status"
+  | "model-catalogs"
+  | "plugins"
+  | "github"
+  | "health"
+  | "pull-requests";
+
 /**
  * The SSE members both sides agree on.
  *
@@ -28,8 +40,48 @@ import type { MacAppUpdateSnapshot } from "./mac-app-update-types.js";
  *     runtime server module, so it cannot move here as-is; web type-imports
  *     it across the boundary instead.
  */
+/** Long-running engine or plugin action started from the UI. */
+export type EngineActionKind =
+  | "install"
+  | "update"
+  | "plugin_install"
+  | "plugin_update";
+
+/** Lifecycle phase reported by the server for an engine/plugin action. */
+export type EngineActionPhase =
+  | "starting"
+  | "running"
+  | "verifying"
+  | "done"
+  | "failed";
+
+/** Server→web progress event for engine and plugin install/update work. */
+export type EngineActionEvent = {
+  type: "engine_action.changed";
+  runnerId: string;
+  engine: string;
+  action: EngineActionKind;
+  phase: EngineActionPhase;
+  label: string;
+  /** Zero-based current step when discrete steps are known. */
+  step?: number;
+  /** Total steps when discrete steps are known. */
+  totalSteps?: number;
+  error?: string;
+};
+
 export type SharedUiEvent =
+  | { type: "agent.checkout_changed"; agentId: string }
   | { type: "heartbeat" }
+  | {
+      type: "runners.changed";
+      /**
+       * The runner report that changed; absent when something else about the
+       * runners did (a connection, an update), so a client rereads them all.
+       */
+      snapshot?: RunnerSnapshotKind;
+    }
+  | EngineActionEvent
   | { type: "attention.history_changed" }
   | {
       type: "routing.pending";
@@ -48,6 +100,7 @@ export type SharedUiEvent =
       pullRequests: import("./pull-requests.js").AgentPullRequest[];
     }
   | { type: "agent.deleted"; agentId: string }
+  | { type: "archive_cleanup.changed"; agentId: string }
   | { type: "files.changed"; agentId: string }
   | { type: "files.seen"; agentId: string; keys: string[] }
   /**

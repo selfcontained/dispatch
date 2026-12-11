@@ -1,3 +1,4 @@
+import { defaultRunnerId } from "./helpers/runner-host-public.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useInjectApp } from "./helpers/inject-app.js";
@@ -29,7 +30,7 @@ beforeEach(async () => {
 });
 
 async function mcpToolsList(url: string, token: string) {
-  return ctx.app.inject({
+  return ctx.mcpInject({
     method: "POST",
     url,
     headers: {
@@ -46,9 +47,9 @@ async function mcpToolCall(
   toolName: string,
   args: Record<string, unknown>
 ) {
-  return ctx.app.inject({
+  return ctx.mcpInject({
     method: "POST",
-    url: `/api/mcp/${agentId}`,
+    url: `/mcp/${agentId}`,
     headers: {
       authorization: `Bearer ${ctx.auth.createAgentMcpToken(authToken, agentId)}`,
       accept: "application/json, text/event-stream",
@@ -69,9 +70,9 @@ async function mcpJobToolCall(
   toolName: string,
   args: Record<string, unknown>
 ) {
-  return ctx.app.inject({
+  return ctx.mcpInject({
     method: "POST",
-    url: `/api/mcp/jobs/${runId}/${agentId}`,
+    url: `/mcp/jobs/${runId}/${agentId}`,
     headers: {
       authorization: `Bearer ${ctx.auth.createJobMcpToken(authToken, runId, agentId)}`,
       accept: "application/json, text/event-stream",
@@ -130,7 +131,7 @@ describe("MCP CRUD tools", () => {
       );
 
       const response = await mcpToolsList(
-        "/api/mcp/agt_crud_agent",
+        "/mcp/agt_crud_agent",
         ctx.auth.createAgentMcpToken(authToken, "agt_crud_agent")
       );
 
@@ -151,12 +152,16 @@ describe("MCP CRUD tools", () => {
       );
       await ctx.pool.query(
         `INSERT INTO job_runs (id, job_id, status, started_at, status_updated_at, agent_id)
-         VALUES ('run_crud', 'job_crud', 'running', NOW(), NOW(), 'agt_crud_job')`
+         VALUES ('11111111-1111-4111-8111-000000000001', 'job_crud', 'running', NOW(), NOW(), 'agt_crud_job')`
       );
 
       const response = await mcpToolsList(
-        "/api/mcp/jobs/run_crud/agt_crud_job",
-        ctx.auth.createJobMcpToken(authToken, "run_crud", "agt_crud_job")
+        "/mcp/jobs/11111111-1111-4111-8111-000000000001/agt_crud_job",
+        ctx.auth.createJobMcpToken(
+          authToken,
+          "11111111-1111-4111-8111-000000000001",
+          "agt_crud_job"
+        )
       );
 
       expect(response.statusCode).toBe(200);
@@ -169,7 +174,7 @@ describe("MCP CRUD tools", () => {
   // ── Job-scoped route CRUD ────────────────────────────────────────
   describe("job-scoped route CRUD", () => {
     const agentId = "agt_jobscope_crud";
-    const runId = "run_jobscope";
+    const runId = "11111111-1111-4111-8111-000000000003";
 
     beforeEach(async () => {
       await ctx.pool.query(
@@ -215,9 +220,9 @@ describe("MCP CRUD tools", () => {
     });
 
     it("rejects job-scoped CRUD calls with an invalid token", async () => {
-      const res = await ctx.app.inject({
+      const res = await ctx.mcpInject({
         method: "POST",
-        url: `/api/mcp/jobs/${runId}/${agentId}`,
+        url: `/mcp/jobs/${runId}/${agentId}`,
         headers: {
           authorization: `Bearer bad-token`,
           accept: "application/json, text/event-stream",
@@ -245,6 +250,119 @@ describe("MCP CRUD tools", () => {
         [agentId]
       );
     });
+
+    it.each(["create_job", "create_template"])(
+      "%s keeps an explicit repository-only project pathless instead of using the caller folder",
+      async (tool) => {
+        const id = `mcp-repository-${tool}`;
+        await ctx.pool.query(
+          "INSERT INTO projects(id,name,repo_root,repository) VALUES($1,'MCP repository',NULL,$2)",
+          [id, `https://github.com/mcp-fixture/${tool}`]
+        );
+        const response = await mcpToolCall(agentId, tool, {
+          name: `repository-${tool}`,
+          projectId: id,
+          prompt: "Repository work",
+        });
+        expect(response.statusCode).toBe(200);
+        const result = JSON.parse(parseToolText(response.body));
+        expect(result.id).toBeTruthy();
+        const table = tool === "create_job" ? "jobs" : "templates";
+        const stored = (
+          await ctx.pool.query(
+            `SELECT directory,location FROM ${table} WHERE id=$1`,
+            [result.id]
+          )
+        ).rows[0];
+        expect(stored).toEqual({
+          directory: "",
+          location: { runner: defaultRunnerId(), projectId: id },
+        });
+      }
+    );
+
+    it.each(["job", "template"])(
+      "uses a repository-only Local project's identity for implicit %s defaults and name lookups",
+      async (kind) => {
+        const projectId = `implicit-${kind}`;
+        const otherId = `other-${kind}`;
+        await ctx.pool.query(
+          "INSERT INTO projects(id,name,repository) VALUES($1,'Own',$2),($3,'Other',$4)",
+          [
+            projectId,
+            `https://github.com/mcp-fixture/${projectId}`,
+            otherId,
+            `https://github.com/mcp-fixture/${otherId}`,
+          ]
+        );
+        await ctx.pool.query(
+          "UPDATE agents SET project_id=$2,cwd='/managed/cache/checkout' WHERE id=$1",
+          [agentId, projectId]
+        );
+        const create = async (name: string, extra = {}) =>
+          JSON.parse(
+            parseToolText(
+              (
+                await mcpToolCall(agentId, `create_${kind}`, {
+                  name,
+                  prompt: "Work",
+                  ...extra,
+                })
+              ).body
+            )
+          );
+        const own = await create("own");
+        expect(own.id).toBeTruthy();
+        const table = kind === "job" ? "jobs" : "templates";
+        expect(
+          (
+            await ctx.pool.query(
+              `SELECT directory,location FROM ${table} WHERE id=$1`,
+              [own.id]
+            )
+          ).rows[0]
+        ).toEqual({
+          directory: "",
+          location: { runner: defaultRunnerId(), projectId },
+        });
+        const other = await create("other", { projectId: otherId });
+        expect(other.id).toBeTruthy();
+        const listed = JSON.parse(
+          parseToolText((await mcpToolCall(agentId, `list_${kind}s`, {})).body)
+        );
+        expect(listed.map((entry: { id: string }) => entry.id)).toContain(
+          own.id
+        );
+        expect(listed.map((entry: { id: string }) => entry.id)).not.toContain(
+          other.id
+        );
+        expect(
+          JSON.parse(
+            parseToolText(
+              (await mcpToolCall(agentId, `get_${kind}`, { name: "own" })).body
+            )
+          ).id
+        ).toBe(own.id);
+        expect(
+          parseToolText(
+            (await mcpToolCall(agentId, `get_${kind}`, { name: "other" })).body
+          )
+        ).toContain("not found");
+        const folder = await create("folder", { directory: "/tmp" });
+        expect(folder.id).toBeTruthy();
+        expect(
+          (
+            await ctx.pool.query(
+              `SELECT directory,location FROM ${table} WHERE id=$1`,
+              [folder.id]
+            )
+          ).rows[0]
+        ).toEqual({
+          directory: "/tmp",
+          location: { runner: defaultRunnerId(), path: "/tmp" },
+        });
+      }
+    );
 
     async function privilegedJob() {
       await ctx.pool.query(

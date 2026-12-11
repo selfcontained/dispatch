@@ -5,8 +5,9 @@ import type { Pool } from "pg";
 /**
  * Agent subscriptions to a provider's remaining usage crossing a threshold.
  *
- * The measured value is get_usage's `headroomPercent`: the tightest quota
- * window's remaining percentage (100 − usedPercent, clamped 0..100). A watch
+ * The measured value is the tightest engine-wide quota window's remaining
+ * percentage (100 − usedPercent, clamped 0..100); model-scoped windows
+ * ("Fable weekly") limit one model and are not counted. A watch
  * fires once per episode — the first usable reading that matches while it is
  * armed — and rearms only after a reading moves REARM_MARGIN points back past
  * the threshold, so noisy readings around the line do not re-notify. A
@@ -34,6 +35,27 @@ export const MAX_WATCHES_PER_AGENT = 20;
 export const USAGE_WATCH_TICK_MS = 2 * 60_000;
 
 export type RemainingWindow = PlanWindow & { remainingPercent: number };
+
+/**
+ * The model a window is limited to, from the provider's window id
+ * (`weekly_scoped:Fable`); null for an engine-wide window.
+ */
+export function windowModel(id: string): string | null {
+  const at = id.indexOf(":");
+  const model = at > 0 ? id.slice(at + 1).trim() : "";
+  return model || null;
+}
+
+/**
+ * The windows that bound every model: a spent model-scoped window leaves
+ * the engine's other models running. All windows when none is engine-wide.
+ */
+export function engineWideWindows<W extends { id: string }>(
+  windows: readonly W[]
+): W[] {
+  const shared = windows.filter((window) => !windowModel(window.id));
+  return shared.length > 0 ? shared : [...windows];
+}
 
 /** The same per-window remaining percentage get_usage reports. */
 export function withRemaining(
@@ -82,8 +104,9 @@ export function usageReading(
   const windows = withRemaining(plan?.windows ?? []).filter((window) =>
     Number.isFinite(window.remainingPercent)
   );
-  const tightest = windows.length
-    ? windows.reduce((a, b) =>
+  const bounding = engineWideWindows(windows);
+  const tightest = bounding.length
+    ? bounding.reduce((a, b) =>
         b.remainingPercent < a.remainingPercent ? b : a
       )
     : null;
@@ -196,7 +219,7 @@ export function noticeText(watch: UsageWatch, reading: UsageReading): string {
   const tight = reading.tightestWindow;
   return [
     `USAGE WATCH — ${watch.id}: ${watch.type} ${describeCondition(watch.comparison, watch.remainingPercent)} reached.`,
-    `Remaining ${reading.headroomPercent}% in its tightest window` +
+    `Remaining ${reading.headroomPercent}% in its tightest engine-wide window` +
       (tight
         ? ` "${tight.label}" (${tight.id})${tight.resetsAt ? `, resets ${tight.resetsAt}` : ", no reset time reported"}`
         : "") +
@@ -218,6 +241,7 @@ export type UsageWatchDelivery = {
 
 type Deps = {
   pool: Pick<Pool, "query">;
+  providerPlansForAgent?: (agentId: string) => Promise<ProviderPlansResponse>;
   providerPlans: (request?: {
     force?: boolean;
   }) => Promise<ProviderPlansResponse>;
@@ -306,7 +330,8 @@ export class UsageWatchService {
     )
       throw new UsageWatchError("remainingPercent must be between 0 and 100.");
     const reading = usageReading(
-      await this.deps.providerPlans(),
+      await (this.deps.providerPlansForAgent?.(agentId) ??
+        this.deps.providerPlans()),
       type,
       this.now()
     );
@@ -400,11 +425,30 @@ export class UsageWatchService {
     if (!rows.length) return;
     // The reporter's cache and in-flight join decide whether this asks the
     // provider. Evaluate even a cached report: a resumed agent may be owed it.
-    await this.evaluate(await this.deps.providerPlans());
+    await this.evaluate();
   }
 
   /** Apply one report to every watch. Safe to call concurrently and repeatedly. */
-  async evaluate(report: ProviderPlansResponse): Promise<void> {
+  async evaluate(report?: ProviderPlansResponse): Promise<void> {
+    if (this.deps.providerPlansForAgent) {
+      const { rows } = await this.deps.pool.query<{ agent_id: string }>(
+        `SELECT DISTINCT w.agent_id FROM usage_watches w JOIN agents a ON a.id = w.agent_id WHERE a.deleted_at IS NULL AND a.status = 'running'`
+      );
+      for (const { agent_id } of rows) {
+        await this.evaluateScoped(
+          await this.deps.providerPlansForAgent(agent_id),
+          agent_id
+        );
+      }
+      return;
+    }
+    await this.evaluateScoped(report ?? (await this.deps.providerPlans()));
+  }
+
+  private async evaluateScoped(
+    report: ProviderPlansResponse,
+    agentId?: string
+  ): Promise<void> {
     if (this.disposed) return;
     const now = this.now();
     for (const type of USAGE_WATCH_TYPES) {
@@ -423,26 +467,27 @@ export class UsageWatchService {
                 delivered_at = NULL, last_observed_at = $2, last_headroom = $3
            FROM agents a
           WHERE a.id = w.agent_id AND a.status = 'running' AND a.deleted_at IS NULL
+            AND ($5::text IS NULL OR w.agent_id = $5)
             AND w.engine = $1 AND w.armed AND NOT (w.id = ANY($4::text[]))
             AND (w.last_observed_at IS NULL OR w.last_observed_at <= $2)
             AND ((w.comparison = 'at_or_below' AND $3 <= w.threshold)
               OR (w.comparison = 'at_or_above' AND $3 >= w.threshold))
           RETURNING w.*`,
-        [...params, backingOff]
+        [...params, backingOff, agentId ?? null]
       );
       await this.deps.pool.query(
         `UPDATE usage_watches
             SET armed = true, last_observed_at = $2, last_headroom = $3
-          WHERE engine = $1 AND NOT armed
+          WHERE ($5::text IS NULL OR agent_id = $5) AND engine = $1 AND NOT armed
             AND (last_observed_at IS NULL OR last_observed_at <= $2)
             AND ((comparison = 'at_or_below' AND $3 > threshold AND $3 >= LEAST(threshold + $4, 100))
               OR (comparison = 'at_or_above' AND $3 < threshold AND $3 <= GREATEST(threshold - $4, 0)))`,
-        [...params, REARM_MARGIN]
+        [...params, REARM_MARGIN, agentId ?? null]
       );
       await this.deps.pool.query(
         `UPDATE usage_watches SET last_observed_at = $2, last_headroom = $3
-          WHERE engine = $1 AND (last_observed_at IS NULL OR last_observed_at < $2)`,
-        params
+          WHERE ($4::text IS NULL OR agent_id = $4) AND engine = $1 AND (last_observed_at IS NULL OR last_observed_at < $2)`,
+        [...params, agentId ?? null]
       );
       for (const row of claimed) this.track(this.notify(row, reading));
     }

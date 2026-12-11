@@ -90,6 +90,51 @@ if [ -e "$RUNTIME_PATH" ] || [ -e "$ENV_FILE" ] || { [ "$PLATFORM" = linux ] && 
   echo "error: Dispatch is already installed at $INSTALL_DIR; update it from Settings → Updates" >&2
   exit 1
 fi
+# Remote runners download builds that this machine verifies with
+# `gh attestation verify`; the rule below is shared with the controller.
+# >>> dispatch gh version check (generated from apps/server/src/server/gh-version-check.ts)
+dispatch_gh_min_version=2.57.0
+dispatch_gh_version_ok() {
+  dispatch_gh_found=$("$@" --version 2> /dev/null | sed -n 's/^gh version \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | sed -n 1p) || dispatch_gh_found=
+  printf '%s\n' "$dispatch_gh_found"
+  [ -n "$dispatch_gh_found" ] || return 1
+  printf '%s\n%s\n' "$dispatch_gh_min_version" "$dispatch_gh_found" | sort -t. -k1,1n -k2,2n -k3,3n -C
+}
+# Select only trusted system candidates. The caller supplies a clean version
+# probe and handles the diagnostic; untrusted binaries are never executed.
+dispatch_select_release_gh() {
+  dispatch_gh_rejected=
+  dispatch_gh_newest=
+  dispatch_gh_newest_version=
+  for dispatch_gh_candidate do
+    [ -f "$dispatch_gh_candidate" ] && [ -x "$dispatch_gh_candidate" ] || continue
+    trusted_system_path "$dispatch_gh_candidate" || { dispatch_gh_rejected=1; continue; }
+    gh_bin=$(command /usr/bin/readlink -f -- "$dispatch_gh_candidate") || continue
+    if dispatch_gh_version=$(system_gh_version); then
+      return 0
+    fi
+    if [ -z "$dispatch_gh_newest" ] || { [ -n "$dispatch_gh_version" ] && printf '%s\n%s\n' "$dispatch_gh_newest_version" "$dispatch_gh_version" | command /usr/bin/sort -t. -k1,1n -k2,2n -k3,3n -C; }; then
+      dispatch_gh_newest=$gh_bin
+      dispatch_gh_newest_version=$dispatch_gh_version
+    fi
+  done
+  gh_bin=
+  dispatch_gh_selection_error="Missing system-wide gh. Install GitHub CLI from cli.github.com using your Linux package manager."
+  if [ -n "$dispatch_gh_newest" ]; then
+    dispatch_gh_selection_error="Newest trusted GitHub CLI at $dispatch_gh_newest is ${dispatch_gh_newest_version:-unknown}; requires $dispatch_gh_min_version or newer."
+  fi
+  if [ -n "$dispatch_gh_rejected" ] || [ -f "${HOME:-/root}/.local/bin/gh" ]; then
+    printf '%s\n' 'A newer user-writable gh must be copied to a root-controlled system location; user-writable copies are not used for release verification.' >&2
+  fi
+  return 1
+}
+# <<< dispatch gh version check
+if [ "$PLATFORM" = linux ]; then GH_INSTALL_DOC=https://github.com/cli/cli/blob/trunk/docs/install_linux.md; else GH_INSTALL_DOC=https://github.com/cli/cli#installation; fi
+if ! command -v gh >/dev/null; then
+  echo "warning: GitHub CLI not found. Remote runners need gh $dispatch_gh_min_version or newer on this machine: $GH_INSTALL_DOC" >&2
+elif ! GH_FOUND="$(dispatch_gh_version_ok gh)"; then
+  echo "warning: GitHub CLI ${GH_FOUND:-here} is too old to verify runner downloads. Remote runners need gh $dispatch_gh_min_version or newer: $GH_INSTALL_DOC" >&2
+fi
 if [ -e "$OLD_UNIT" ] || [ -e "$OLD_PLIST" ] || [ -d "$HOME_DIR/.dispatch/server" ]; then
   echo "==> found Dispatch 0.x (~/.dispatch); it is left untouched and keeps its own data"
   if [ -z "$HOST" ] && grep -Eqs '^DISPATCH_HOST="?0\.0\.0\.0"?$' "$HOME_DIR/.dispatch/server/.env" "$HOME_DIR/.dispatch/env"; then

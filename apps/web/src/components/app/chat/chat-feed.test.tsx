@@ -1546,6 +1546,7 @@ describe("ChatFeed", () => {
   );
 
   it("shows a sending hint while delivery is pending, and nothing once delivered", async () => {
+    vi.useFakeTimers();
     renderFeed([
       blockEntry(
         block({ id: "u1", authorKind: "user", text: "one", delivered: null })
@@ -1556,7 +1557,10 @@ describe("ChatFeed", () => {
     ]);
     // A send in transit must not flash queue controls and resize the row.
     expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
-    const pending = await screen.findAllByTestId("chat-delivery-pending");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    const pending = screen.getAllByTestId("chat-delivery-pending");
     expect(pending).toHaveLength(1);
     expect(
       pending[0]!.closest("[data-block-id]")?.getAttribute("data-block-id")
@@ -2187,6 +2191,7 @@ describe("ChatFeed", () => {
   });
 
   it("sets agent-to-agent messages apart as a side conversation", async () => {
+    vi.useFakeTimers();
     const side = (
       id: string,
       direction: "in" | "out",
@@ -2304,11 +2309,12 @@ describe("ChatFeed", () => {
     expect(ownPosts[1]!.getAttribute("data-grouped")).toBeNull();
 
     // Slow delivery markers appear after the anti-flicker delay.
-    await waitFor(() =>
-      expect(
-        first.querySelector("[data-testid='chat-delivery-pending']")
-      ).not.toBeNull()
-    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(
+      first.querySelector("[data-testid='chat-delivery-pending']")
+    ).not.toBeNull();
     expect(first.textContent).toContain("Sending");
   });
 

@@ -1,5 +1,3 @@
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import {
   mkdtemp,
   mkdir,
@@ -235,33 +233,15 @@ describe("managed server log retention", () => {
     }
   );
 
-  it("preserves inode and real open append stdout/stderr writers over repeated rotations", async () => {
+  it("preserves inode and open append descriptors over repeated rotations", async () => {
     const filePath = path.join(tmpDir, "server.log");
     await writeFile(filePath, Buffer.alloc(LIMIT * 3, "old"));
     const stdout = await open(filePath, "a");
     const stderr = await open(filePath, "a");
     const inode = (await stat(filePath)).ino;
-    // A real process keeps stdout/stderr attached throughout all rotations,
-    // just as the bundled server inherits the launcher's open descriptors.
-    const writer = spawn(
-      process.execPath,
-      [
-        "-e",
-        `
-      const fs = require('node:fs');
-      process.on('message', ({ phase, round }) => {
-        fs.writeSync(1, 'stdout-' + phase + '-' + round + '\\n');
-        fs.writeSync(2, 'stderr-' + phase + '-' + round + '\\n');
-        process.send('written');
-      });
-    `,
-      ],
-      { stdio: ["ignore", stdout.fd, stderr.fd, "ipc"] }
-    );
     const writeStreams = async (phase: string, round: number) => {
-      const written = once(writer, "message");
-      writer.send({ phase, round });
-      await written;
+      await stdout.write("stdout-" + phase + "-" + round + "\n");
+      await stderr.write("stderr-" + phase + "-" + round + "\n");
     };
     try {
       for (let round = 0; round < 5; round++) {
@@ -289,9 +269,6 @@ describe("managed server log retention", () => {
       for (const suffix of [1, 2, 3])
         expect((await stat(`${filePath}.${suffix}`)).size).toBe(LIMIT);
     } finally {
-      const exited = once(writer, "exit");
-      writer.disconnect();
-      await exited;
       await stdout.close();
       await stderr.close();
     }

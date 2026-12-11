@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import {
   afterAll,
   beforeAll,
@@ -22,7 +23,7 @@ import type {
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 import { QuestionAlerts } from "../src/notifications/question-alerts.js";
 import { notifyForm } from "../src/notifications/notify-form.js";
-import type { AgentRecord } from "../src/agents/manager.js";
+import type { AgentRecord } from "./helpers/agent-manager.js";
 
 const A = "agt_slack_asker";
 const binding: SlackBinding = {
@@ -251,6 +252,7 @@ describe("answerer binding", () => {
       queueMicrotask(() =>
         socket.onmessage?.({
           data: JSON.stringify({
+            events: { version: 1 },
             type: "hello",
             connection_info: { app_id: "A1" },
             num_connections: 1,

@@ -30,4 +30,12 @@ describe("isVersionNewer", () => {
   it("returns false for equal versions with v prefix", () => {
     expect(isVersionNewer("v0.23.0", "0.23.0")).toBe(false);
   });
+
+  it("orders prerelease builds numerically and below their release", () => {
+    expect(isVersionNewer("2.0.0-beta.10", "2.0.0-beta.9")).toBe(true);
+    expect(isVersionNewer("2.0.0-beta.1", "1.8.164")).toBe(true);
+    expect(isVersionNewer("2.0.0", "2.0.0-beta.10")).toBe(true);
+    expect(isVersionNewer("2.0.0-beta.10", "2.0.0")).toBe(false);
+    expect(isVersionNewer("2.0.0-beta.2", "2.0.0-beta.2")).toBe(false);
+  });
 });

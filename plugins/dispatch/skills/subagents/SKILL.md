@@ -27,6 +27,9 @@ agent — see the `review-workflow` and `personas` skills.
 launch_agent  prompt, ... (see the tool schema for the full option set)
 ```
 
+Use `list_runners` to discover runner IDs, status and reported load; pass `runner` to select placement (review personas stay on your runner).
+Use `list_projects` and pass `projectId` (not `cwd`) to launch into a project as the UI does; for another project, pass `child: false`.
+
 The prompt is the child's entire world. Write it as a standalone briefing:
 
 - What the task is, stated as a deliverable rather than a topic.
@@ -69,7 +72,9 @@ launching — its `summary` says whether any type is low or exhausted and names
 the one to prefer (`suggestedType`); pass that as `type`. When every type is
 fine, or nothing reports usage, the default is as good as any. `get_usage` also
 lists each type's supported model ids. Pass one as `model`, or omit `model` for
-the template's model or the CLI default. If every reported
+the template's model or the CLI default. When a model-scoped window has spent
+one model (its entry shows `status: exhausted`), pass a model whose status is
+`ok`; do not omit `model` or use `default`. If every reported
 type is low, say so to the user before launching rather than queueing work that
 cannot run. To wait for a type to run low or recover, subscribe with
 `usage_watch` rather than polling `get_usage`; remove it with `usage_unwatch`.

@@ -1,8 +1,8 @@
+import "./setup-runner-identity.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { ProviderPlansResponse } from "@dispatch/shared";
-import { createProviderPlansReporter } from "../src/agents/provider-plans.js";
 import { createDispatchMcpServer } from "../src/shared/mcp/server.js";
 import { summarizeUsage } from "../src/shared/mcp/usage-tools.js";
 import {
@@ -351,6 +351,179 @@ describe("get_usage", () => {
     });
   });
 
+  it("rates models apart when a window is model-scoped (Fable weekly spent, weekly open)", async () => {
+    const fableSpent: ProviderPlansResponse = {
+      checkedAt: report.checkedAt,
+      providers: [
+        {
+          engine: "claude",
+          plan: "Max",
+          observedAt: report.checkedAt,
+          windows: [
+            { id: "session", label: "5-hour", usedPercent: 10, resetsAt: null },
+            {
+              id: "weekly_all",
+              label: "Weekly",
+              usedPercent: 67,
+              resetsAt: null,
+            },
+            {
+              id: "weekly_scoped:Fable",
+              label: "Fable weekly",
+              usedPercent: 100,
+              resetsAt: "2026-09-25T00:00:00Z",
+            },
+          ],
+        },
+        {
+          engine: "codex",
+          plan: "Pro",
+          observedAt: report.checkedAt,
+          windows: [
+            { id: "primary", label: "5-hour", usedPercent: 92, resetsAt: null },
+          ],
+        },
+      ],
+    };
+    setLearnedAgentModels("claude", [
+      { id: "opus", label: "Opus" },
+      { id: "claude-fable-5-2", label: "Fable 5.2" },
+    ]);
+    await withClient(
+      { ...base, providerPlans: vi.fn(async () => fableSpent) },
+      async (client) => {
+        const result = await client.callTool({
+          name: "get_usage",
+          arguments: {},
+        });
+        expect(result.structuredContent).toMatchObject({
+          suggestedType: "claude",
+          summary:
+            "Prefer claude: codex is low. " +
+            "claude: 33% headroom (ok; claude-fable-5-2 exhausted); codex: 8% headroom (low); opencode: unknown; antigravity: unknown.",
+          providers: [
+            {
+              type: "claude",
+              status: "ok",
+              headroomPercent: 33,
+              models: [
+                { id: "opus", status: "ok", headroomPercent: 33 },
+                {
+                  id: "claude-fable-5-2",
+                  status: "exhausted",
+                  headroomPercent: 0,
+                },
+              ],
+            },
+            { type: "codex", status: "low", headroomPercent: 8 },
+            { type: "opencode" },
+            { type: "antigravity" },
+          ],
+        });
+      }
+    );
+  });
+
+  it("rates the default alias against every model-scoped window and says to pick an ok model", async () => {
+    const opusSpent: ProviderPlansResponse = {
+      checkedAt: report.checkedAt,
+      providers: [
+        {
+          engine: "claude",
+          plan: "Max",
+          observedAt: report.checkedAt,
+          windows: [
+            {
+              id: "weekly_all",
+              label: "Weekly",
+              usedPercent: 40,
+              resetsAt: null,
+            },
+            {
+              id: "weekly_scoped:Opus",
+              label: "Opus weekly",
+              usedPercent: 100,
+              resetsAt: null,
+            },
+          ],
+        },
+      ],
+    };
+    setLearnedAgentModels("claude", [
+      { id: "default", label: "Default (recommended)" },
+      { id: "sonnet", label: "Sonnet" },
+    ]);
+    await withClient(
+      { ...base, providerPlans: vi.fn(async () => opusSpent) },
+      async (client) => {
+        const result = await client.callTool({
+          name: "get_usage",
+          arguments: { type: "claude" },
+        });
+        expect(result.structuredContent).toMatchObject({
+          summary:
+            "Every reported type has headroom, but some models are low or spent: pass a model whose status is ok as model. claude: 60% headroom (ok; default exhausted).",
+          providers: [
+            {
+              status: "ok",
+              models: [
+                { id: "default", status: "exhausted" },
+                { id: "sonnet", status: "ok", headroomPercent: 60 },
+              ],
+            },
+          ],
+        });
+      }
+    );
+  });
+
+  it("is exhausted only when no model has headroom", async () => {
+    const allSpent: ProviderPlansResponse = {
+      checkedAt: report.checkedAt,
+      providers: [
+        {
+          engine: "claude",
+          plan: "Max",
+          observedAt: report.checkedAt,
+          windows: [
+            {
+              id: "weekly_all",
+              label: "Weekly",
+              usedPercent: 50,
+              resetsAt: null,
+            },
+            {
+              id: "weekly_scoped:Fable",
+              label: "Fable weekly",
+              usedPercent: 100,
+              resetsAt: null,
+            },
+          ],
+        },
+      ],
+    };
+    setLearnedAgentModels("claude", [{ id: "fable", label: "Fable" }]);
+    await withClient(
+      { ...base, providerPlans: vi.fn(async () => allSpent) },
+      async (client) => {
+        const result = await client.callTool({
+          name: "get_usage",
+          arguments: { type: "claude" },
+        });
+        expect(result.structuredContent).toMatchObject({
+          providers: [
+            {
+              type: "claude",
+              status: "exhausted",
+              headroomPercent: 0,
+              models: [{ id: "fable", status: "exhausted" }],
+            },
+          ],
+        });
+      }
+    );
+  });
+
   it("keeps zero headroom low when credits remain and the provider says the limit is not reached", async () => {
     const plans: ProviderPlansResponse = {
       checkedAt: report.checkedAt,
@@ -457,55 +630,45 @@ describe("get_usage", () => {
     );
   });
 
-  it("does not re-probe Antigravity across repeated get_usage force calls within its 15m TTL", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      vi.setSystemTime(new Date("2026-12-02T22:00:00Z"));
-      const probe = vi.fn(async () => ({
-        email: "person@example.com",
-        planTier: "Pro",
-        agentState: "initializing",
-        quota: {
-          "gemini-weekly": {
-            remainingFraction: 0.75,
-            resetsAt: "2026-12-09T22:00:00Z",
-          },
+  it("forwards repeated Antigravity force requests to the runner's usage port", async () => {
+    const providerPlans = vi.fn(async (_options?: { force?: boolean }) => ({
+      checkedAt: "2026-12-02T22:00:00Z",
+      providers: [
+        {
+          engine: "antigravity" as const,
+          plan: "Pro",
+          observedAt: "2026-12-02T22:00:00Z",
+          source: "live" as const,
+          windows: [
+            {
+              id: "gemini-weekly",
+              label: "weekly",
+              usedPercent: 25,
+              resetsAt: "2026-12-09T22:00:00Z",
+            },
+          ],
         },
-      }));
-      const reporter = createProviderPlansReporter({
-        homeDir: "/nobody",
-        env: {},
-        platform: "linux",
-        antigravityBin: "agy",
-        read: async () => {
-          throw new Error("ENOENT");
-        },
-        codexFiles: async () => [],
-        probeAntigravity: probe,
+      ],
+    }));
+    await withClient({ ...base, providerPlans }, async (client) => {
+      await client.callTool({
+        name: "get_usage",
+        arguments: { type: "antigravity" },
       });
-
-      await withClient({ ...base, providerPlans: reporter }, async (client) => {
-        await client.callTool({
-          name: "get_usage",
-          arguments: { type: "antigravity" },
-        });
-        expect(probe).toHaveBeenCalledTimes(1);
-
-        vi.setSystemTime(new Date("2026-12-02T22:03:00Z"));
-        await client.callTool({
-          name: "get_usage",
-          arguments: { type: "antigravity", force: true },
-        });
-        vi.setSystemTime(new Date("2026-12-02T22:08:00Z"));
-        await client.callTool({
-          name: "get_usage",
-          arguments: { type: "antigravity", force: true },
-        });
-        expect(probe).toHaveBeenCalledTimes(1);
+      await client.callTool({
+        name: "get_usage",
+        arguments: { type: "antigravity", force: true },
       });
-    } finally {
-      vi.useRealTimers();
-    }
+      await client.callTool({
+        name: "get_usage",
+        arguments: { type: "antigravity", force: true },
+      });
+    });
+    expect(providerPlans.mock.calls.map(([options]) => options)).toEqual([
+      { force: undefined },
+      { force: true },
+      { force: true },
+    ]);
   });
 
   it("does not expose usage on the unscoped endpoint", async () => {

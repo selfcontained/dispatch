@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 
 import { SlackNotifier } from "../src/notifications/slack.js";
-import type { AgentRecord } from "../src/agents/manager.js";
+import type { AgentRecord } from "./helpers/agent-manager.js";
 
 // Stub the DB settings module so SlackNotifier never hits a real DB.
 vi.mock("../src/db/settings.js", () => ({

@@ -1,0 +1,41 @@
+{
+  "name": "@dispatch/runner-client",
+  "version": "2.0.0-beta.21",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./v1/host": "./src/v1/host.ts",
+    "./v1/node": "./src/v1/node.ts",
+    "./launcher": "./src/launcher/index.ts",
+    "./transport/local-socket": "./src/transport/local-socket.ts",
+    "./session": "./src/session/local-runner.ts",
+    "./host-client": "./src/host-client.ts",
+    "./host-framing": "./src/host-framing.ts",
+    "./session/operations": "./src/session/operations.ts",
+    "./session-files": "./src/session-files.ts",
+    "./checkout": "./src/checkout.ts",
+    "./transport/websocket": "./src/transport/websocket.ts",
+    "./transport/tunnel": "./src/transport/tunnel.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "dependencies": {
+    "@dispatch/runner-protocol": "workspace:*"
+  },
+  "scripts": {
+    "check": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "vitest run --root .",
+    "surface": "tsx scripts/write-launcher-surface.ts",
+    "test:native": "vitest run --config vitest.native.config.ts --passWithNoTests"
+  },
+  "peerDependencies": {},
+  "devDependencies": {
+    "vitest": "^4.1.2",
+    "fastify": "^5.8.5",
+    "@fastify/websocket": "^11.2.0",
+    "ws": "8.20.0",
+    "@types/ws": "^8.18.1",
+    "bun-types": "1.3.13"
+  }
+}

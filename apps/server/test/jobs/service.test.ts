@@ -1,3 +1,8 @@
+import path from "node:path";
+import os from "node:os";
+import { loadRunnerDirectory } from "../helpers/runner-host-public.js";
+
+import { testCheckoutRunners } from "../helpers/public-checkout-runner.js";
 import {
   describe,
   it,
@@ -9,11 +14,12 @@ import {
   vi,
 } from "vitest";
 import type { Pool } from "pg";
+import { placementForRunner } from "../helpers/runner-host-public.js";
 
 import { setupTestDb, teardownTestDb, runTestMigrations } from "../db/setup.js";
 import { JobService, WebhookNotFoundError } from "../../src/jobs/service.js";
 import { JobStore } from "../../src/jobs/store.js";
-import type { AgentManager } from "../../src/agents/manager.js";
+import type { AgentManager } from "../helpers/agent-manager.js";
 import {
   forgetLearnedAgentModels,
   setAgentModelAvailability,
@@ -34,6 +40,7 @@ const mockLog = {
 } as unknown as import("fastify").FastifyBaseLogger;
 
 const mockAgentManager = {
+  checkoutReadRunners: () => testCheckoutRunners(),
   getLastEngineActivity: vi.fn(),
   hasOpenTurn: vi.fn(() => true),
   stopAgent: vi.fn(),
@@ -735,6 +742,134 @@ describe("JobService", () => {
     });
   });
 
+  it.each(["local", "runner-jobs"])(
+    "creates, edits and runs a repository-only project job on %s",
+    async (runner) => {
+      const id = `job-repository-${runner}`;
+      await pool.query(
+        "INSERT INTO projects(id,name,repo_root,repository) VALUES($1,'Repository job',NULL,$2) ON CONFLICT(id) DO NOTHING",
+        [id, `https://github.com/job-fixture/${runner}`]
+      );
+      const service = new JobService(
+        pool,
+        mockAgentManager,
+        mockLog,
+        mockConfig
+      );
+      try {
+        const job = await service.addJob({
+          name: `repository-${runner}`,
+          directory: "",
+          projectId: id,
+          runner,
+          prompt: "Repository work",
+          useWorktree: true,
+          baseBranch: "main",
+          branchName: "feature/job",
+        });
+        expect(job.directory).toBe("");
+        expect(
+          (
+            await pool.query("SELECT project_id FROM templates WHERE id = $1", [
+              job.templateId,
+            ])
+          ).rows[0].project_id
+        ).toBe(id);
+        const edited = await service.updateJob({
+          jobId: job.id,
+          directory: "",
+          name: `repository-${runner}-edited`,
+        });
+        expect(edited.directory).toBe("");
+        expect((await service.getJobByName("", edited.name, runner))?.id).toBe(
+          job.id
+        );
+        vi.mocked(mockAgentManager.createAgent).mockResolvedValue({
+          id: "agt_job_repository",
+          status: "running",
+          cwd: "/managed/checkout",
+        } as never);
+        await service.runJob({ jobId: job.id, wait: false });
+        expect(mockAgentManager.createAgent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            cwd: "",
+            projectId: id,
+            placement: placementForRunner(runner),
+            useWorktree: true,
+            worktreeBranch: "feature/job",
+          }),
+          expect.anything()
+        );
+      } finally {
+        await service.shutdown();
+      }
+    }
+  );
+
+  it.each([
+    [null, false],
+    ["another-runner", false],
+    [null, true],
+    ["another-runner", true],
+  ] as const)(
+    "preserves the saved folder runner on settings save with default %s and project %s",
+    async (nextDefault, hasProject) => {
+      const { rows: original } = await pool.query(
+        "SELECT id,name,built_in,revoked_at FROM runner_registrations"
+      );
+      const builtin = original.find((row) => row.built_in)!.id;
+      const service = new JobService(
+        pool,
+        mockAgentManager,
+        mockLog,
+        mockConfig
+      );
+      try {
+        if (hasProject)
+          await pool.query(
+            "INSERT INTO projects(id,name,repo_root) VALUES('saved-folder-project','Saved folder project','/tmp/saved-folder-default') ON CONFLICT(id) DO NOTHING"
+          );
+        const job = await service.addJob({
+          name: `saved-folder-${nextDefault ?? "none"}-${hasProject}`,
+          ...(hasProject && { projectId: "saved-folder-project" }),
+          directory: "/tmp/saved-folder-default",
+          runner: builtin,
+          prompt: "Keep the saved placement",
+        });
+        await loadRunnerDirectory({
+          query: async () => ({
+            rows: original.map((row) => ({
+              ...row,
+              default_runner_id: nextDefault,
+            })),
+          }),
+        } as never);
+        const saved = await service.updateJob({
+          jobId: job.id,
+          directory: job.directory,
+          schedule: "0 9 * * *",
+        });
+        expect(saved.directory).toBe(job.directory);
+        for (const [table, id] of [
+          ["jobs", job.id],
+          ["templates", job.templateId],
+        ]) {
+          const { rows } = await pool.query(
+            "SELECT location FROM " + table + " WHERE id=$1",
+            [id]
+          );
+          expect(rows[0].location).toEqual({
+            runner: builtin,
+            path: job.directory,
+          });
+        }
+      } finally {
+        await loadRunnerDirectory(pool);
+        await service.shutdown();
+      }
+    }
+  );
+
   describe("addJob validation", () => {
     it("rejects invalid cron expression", async () => {
       const service = new JobService(
@@ -825,6 +960,41 @@ describe("JobService", () => {
       expect(rows[0].use_worktree).toBe(true);
 
       await service.shutdown();
+    });
+
+    it.each([
+      " ~ ",
+      " ~/saved/../space name/ ",
+      " relative/../folder ",
+      "/tmp/a//b/../c/",
+      "/",
+      "/tmp/backslash\\",
+    ])("stores job path bytes exactly as main for %j", async (directory) => {
+      const service = new JobService(
+        pool,
+        mockAgentManager,
+        mockLog,
+        mockConfig
+      );
+      try {
+        const job = await service.addJob({
+          name: "directory-parity",
+          directory,
+          prompt: "p",
+        });
+        const trimmed = directory.trim();
+        const expanded =
+          trimmed === "~"
+            ? os.homedir()
+            : trimmed.startsWith("~/")
+              ? path.join(os.homedir(), trimmed.slice(2))
+              : trimmed;
+        const resolved = path.resolve(expanded);
+        const mainStored = resolved.replace(/[\\/]+$/, "") || resolved;
+        expect(Buffer.from(job.directory)).toEqual(Buffer.from(mainStored));
+      } finally {
+        await service.shutdown();
+      }
     });
 
     it("uses provided defaults for optional fields", async () => {

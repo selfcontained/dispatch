@@ -1,3 +1,4 @@
+import { LaunchTargetError } from "./launch-target-error";
 import { Check, GitBranch } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 
@@ -34,6 +35,7 @@ type PersonaSummary = {
 
 export function PersonaLauncherDialog({
   open,
+  launchQueries = [],
   onOpenChange,
   reviewerTypes,
   selectedAgentType,
@@ -56,6 +58,7 @@ export function PersonaLauncherDialog({
   onResetLaunchError,
   onSubmit,
 }: {
+  launchQueries?: React.ComponentProps<typeof LaunchTargetError>["queries"];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   reviewerTypes: AgentType[];
@@ -101,7 +104,10 @@ export function PersonaLauncherDialog({
       {open ? (
         <DialogContent busy={isLaunching}>
           <DialogHeader>
-            <DialogTitle>Launch personas</DialogTitle>
+            <div className="flex min-w-0 items-center gap-2">
+              <DialogTitle className="shrink-0">Launch personas</DialogTitle>
+              <LaunchTargetError compact queries={launchQueries} />
+            </div>
             <DialogDescription>
               Let the code owners of the changed files review, pick personas by
               hand, or both. Each one runs as a child of this agent and posts

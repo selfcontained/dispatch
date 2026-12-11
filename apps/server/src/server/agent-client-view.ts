@@ -1,8 +1,12 @@
 import type { AgentRecord } from "../agents/manager.js";
 import { PERSONA_CONTEXT_ARG } from "../agents/acp/persona-context.js";
+import { runnerIdForPlacement } from "../runners/host.js";
 
 /** API responses and SSE share this projection; launch metadata stays server-side. */
-export function agentForClient<T extends AgentRecord>(agent: T): T {
+export function agentForClient<T extends AgentRecord>(
+  agent: T,
+  ideOpen = false
+): T & { ideOpen: boolean } {
   const agentArgs: string[] = [];
   for (let index = 0; index < agent.agentArgs.length; index++) {
     if (agent.agentArgs[index] === PERSONA_CONTEXT_ARG) {
@@ -11,5 +15,11 @@ export function agentForClient<T extends AgentRecord>(agent: T): T {
       agentArgs.push(agent.agentArgs[index]!);
     }
   }
-  return { ...agent, agentArgs };
+  return {
+    ...agent,
+    agentArgs,
+    engineScope: { runnerId: runnerIdForPlacement(agent.placement) },
+    runnerId: runnerIdForPlacement(agent.placement),
+    ideOpen,
+  };
 }

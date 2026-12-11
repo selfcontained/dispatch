@@ -1,0 +1,34 @@
+{
+  "name": "@dispatch/runner-conformance",
+  "version": "2.0.0-beta.21",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./reference-client": "./src/reference-client.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "dependencies": {
+    "@dispatch/runner-client": "workspace:*",
+    "@dispatch/runner-protocol": "workspace:*",
+    "fastify": "^5.8.5",
+    "@fastify/websocket": "^11.2.0",
+    "ws": "8.20.0"
+  },
+  "scripts": {
+    "check": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "bash ../../scripts/server-tests-isolated.sh run --root .",
+    "lane": "tsx src/cli.ts",
+    "test:native": "vitest run --config vitest.native.config.ts --passWithNoTests"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.2",
+    "@dispatch/runner": "workspace:*",
+    "@dispatch/runner-host": "workspace:*",
+    "bun-types": "1.3.13",
+    "@dispatch/runner-utils": "workspace:*",
+    "@types/ws": "^8.18.1"
+  }
+}

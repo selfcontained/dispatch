@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { ChatTurnEntry, StreamBlockEntry } from "@dispatch/shared";
+import { AUTHENTICATION_REQUIRED } from "@dispatch/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   cleanup,
@@ -27,6 +28,7 @@ vi.mock("@/components/ui/markdown-mermaid-theme", () => ({
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   Reflect.deleteProperty(navigator, "clipboard");
   localStorage.clear();
 });
@@ -614,6 +616,60 @@ describe("TurnEntryView", () => {
       expect(screen.queryByTestId("harness-retried")).toBeNull();
     });
   });
+
+  it.each([
+    ["controller agent", false, undefined],
+    ["runner agent", false, "runner-42"],
+    ["runner peer", true, "runner-42"],
+    ["local peer", true, undefined],
+  ] as const)(
+    "links sign-in to the owning runner for a %s",
+    async (_label, peer, runnerId) => {
+      const resend = vi.fn();
+      const fetch = vi.fn();
+      vi.stubGlobal("fetch", fetch);
+      const engineScope = runnerId
+        ? { runnerId }
+        : { runnerId: "fixture-default" };
+      renderTurn(
+        turn({
+          agentId: peer ? "agt_child" : AGENT_ID,
+          error: "Sign-in expired",
+          errorKind: AUTHENTICATION_REQUIRED,
+          retry: "open",
+        }),
+        {
+          ...ctx,
+          agentType: "claude",
+          engineScope,
+          peers: {
+            agt_child: {
+              name: "Child",
+              agentType: "claude",
+              relation: "child",
+              engineScope,
+            },
+          },
+          onResendAfterSignIn: resend,
+        }
+      );
+      expect(
+        screen
+          .getByRole("link", { name: "Sign in on runner" })
+          .getAttribute("href")
+      ).toBe(
+        `/settings/runners?runner=${runnerId ?? "fixture-default"}&engine=claude&signin=1`
+      );
+      expect(screen.queryByTestId("engine-sign-in-start")).toBeNull();
+      expect(
+        fetch.mock.calls.some(([url]) =>
+          String(url).includes("engine-management")
+        )
+      ).toBe(false);
+      fireEvent.click(screen.getByTestId("harness-send-again"));
+      expect(resend).toHaveBeenCalledTimes(1);
+    }
+  );
 
   describe("the response placeholder", () => {
     const RUN_STEP: ChatTurnEntry["trace"]["steps"][number] = {

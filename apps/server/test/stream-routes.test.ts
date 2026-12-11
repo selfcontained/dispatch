@@ -1264,9 +1264,9 @@ describe("agent MCP route exposes the stream tools", () => {
       "SELECT value FROM settings WHERE key = 'auth_token'"
     );
     const authToken = authTokenResult.rows[0]!.value;
-    const res = await ctx.app.inject({
+    const res = await ctx.mcpInject({
       method: "POST",
-      url: `/api/mcp/${agentId}`,
+      url: `/mcp/${agentId}`,
       headers: {
         "content-type": "application/json",
         accept: "application/json, text/event-stream",

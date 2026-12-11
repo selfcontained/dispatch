@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { describe, expect, it, vi } from "vitest";
 import * as z from "zod/v4";
 
@@ -81,7 +82,8 @@ describe("job CRUD loop schema", () => {
         maxIterations: 12,
         completionCriteria: ["All planned work is shipped", "Tests pass"],
         recoveryInstructions: null,
-      })
+      }),
+      false
     );
   });
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import json
 import base64
 import functools
 import http.server
@@ -63,6 +64,10 @@ def independent_verify(content, signature, public_key):
               "[Buffer.from('302a300506032b6570032100','hex'),Buffer.from(p,'base64')]),format:'der',type:'spki'});"
               "process.exit(c.verify(null,Buffer.concat(d),k,Buffer.from(s,'base64'))?0:1)})")
     return subprocess.run(['node', '-e', script, signature, public_key], input=content).returncode == 0
+
+
+def archive_url_for(version):
+    return appcast.archive_url({'version': version, 'build': '100.1'})
 
 
 def item(build, version='1.0.0'):
@@ -500,6 +505,17 @@ class MajorGateTests(unittest.TestCase):
             add([], item(V2_BUILD, '3.0.0'))
         self.assertEqual(add([], item(V2_BUILD, '2.0.0'))[0]['build'], V2_BUILD)
 
+    def test_build_numbers_and_minimums_share_one_range_table(self):
+        def built(version):
+            return subprocess.run(['node', str(appcast.ROOT / 'scripts/macos-build-number.mjs'), version, '47545232204', '1'],
+                                  capture_output=True, text=True, check=True).stdout.strip()
+        v1, v2, v3 = built('1.8.4'), built('2.0.0'), built('3.0.0')
+        found = self.elements([item(v1, '1.8.4'), item(v2, '2.0.0'), item(v3, '3.0.0')])
+        self.assertTrue(is_major_upgrade(v1, found['2.0.0']))
+        self.assertFalse(is_major_upgrade(v2, found['2.0.0']))
+        self.assertTrue(is_major_upgrade(v2, found['3.0.0']))
+        self.assertFalse(is_major_upgrade(v3, found['3.0.0']))
+
     def test_a_live_build_from_before_the_ranges_still_parses(self):
         legacy = item(V1_BUILD, '2.0.0')
         self.assertEqual(parse(render([legacy])), [legacy])
@@ -576,24 +592,98 @@ class PublicationTests(unittest.TestCase):
             with patch.object(appcast, 'ROOT', root), patch.object(appcast.subprocess, 'run', side_effect=run), patch.object(appcast, 'verify') as verify:
                 appcast.deploy(items)
             self.assertEqual(len(wrangler), 1)
+            self.assertEqual(wrangler[0][-1], str(root / 'apps/update-feeds/wrangler.jsonc'))
             built = dist / appcast.FEED_PATH.lstrip('/')
+            v2 = dist / appcast.V2_FEED_PATH.lstrip('/')
             # The deployed bytes are signed before deploy and verified byte-for-byte.
             self.assertEqual(sparkle_extract(built.read_bytes())[0], render(items))
-            verify.assert_called_once_with(built.read_bytes())
+            self.assertEqual(sparkle_extract(v2.read_bytes())[0], render(appcast.v2_view(items)))
+            self.assertEqual(verify.call_args_list, [((built.read_bytes(), appcast.FEED_PATH),), ((v2.read_bytes(), appcast.V2_FEED_PATH),)])
             self.assertEqual(parse(built.read_bytes()), sorted(items, key=lambda i: build_version(i['build']), reverse=True))
             self.assertEqual({str(path.relative_to(dist)) for path in dist.rglob('*') if path.is_file()},
-                             {appcast.FEED_PATH.lstrip('/'), '_headers'})
+                             {appcast.FEED_PATH.lstrip('/'), appcast.V2_FEED_PATH.lstrip('/'), '_headers'})
+
+    @patch.dict(os.environ, KEYS)
+    def test_publish_and_promote_keep_the_v2_path_in_step(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            dist = root / 'apps/update-feeds/dist'
+            main_file, v2_file = (dist / path.lstrip('/') for path in (appcast.FEED_PATH, appcast.V2_FEED_PATH))
+            metadata = root / 'macos-item.json'
+            real_run = subprocess.run
+            def run(command, **kwargs):
+                if command[0] == 'node':
+                    return real_run(command, **kwargs)
+                self.assertEqual(command[-1], str(root / 'apps/update-feeds/wrangler.jsonc'))
+            def fetch(path):
+                # Only the main feed is ever read back as the source of truth.
+                self.assertEqual(path, appcast.FEED_PATH)
+                return main_file.read_bytes() if main_file.exists() else None
+            stable = {**item(V1_BUILD, '1.8.5'), 'channel': None}
+            with patch.object(appcast, 'ROOT', root), patch.object(appcast.subprocess, 'run', side_effect=run), \
+                    patch.object(appcast, 'fetch_public', side_effect=fetch), patch.object(appcast, 'verify'):
+                appcast.deploy([stable])
+                metadata.write_text(json.dumps(item(V2_BUILD, '2.0.0')))
+                with patch('sys.argv', ['publisher', 'publish', '--item', str(metadata)]):
+                    appcast.main()
+                preview = {**item(V2_BUILD, '2.0.0')}
+                self.assertEqual(parse(main_file.read_bytes()), [preview, stable])
+                self.assertEqual(parse(v2_file.read_bytes()), [{**preview, 'channel': None}, stable])
+                with patch('sys.argv', ['publisher', 'publish', '--v2', '--item', str(metadata)]):
+                    with self.assertRaises(SystemExit): appcast.main()
+                with self.assertRaisesRegex(ValueError, 'not newer'):
+                    with patch('sys.argv', ['publisher', 'publish', '--item', str(metadata)]): appcast.main()
+
+    def test_v2_view_untags_only_major_two(self):
+        items = [item(V3_BUILD, '3.0.0'), item(V2_BUILD, '2.0.0'), {**item('48625431299.1', '1.8.5'), 'channel': None}, item(V1_BUILD, '1.8.4')]
+        view = appcast.v2_view(items)
+        # "v2" never meant 3.x: a 3.0 preview stays tagged there too.
+        self.assertEqual([i['channel'] for i in view], ['preview', None, None, 'preview'])
+        self.assertEqual([i['channel'] for i in items], ['preview', 'preview', None, 'preview'])
+
+    def test_beta_macs_take_2x_from_the_v2_path_without_an_ask(self):
+        """A 2.0 beta allows no extra channels and reads the v2 path: it must see the
+        newest 2.x preview, rank it above itself, and install it without the major ask."""
+        beta = str(appcast.MAJOR_BUILD_OFFSET + 48591432401) + '.1'
+        release = str(appcast.MAJOR_BUILD_OFFSET + 48700000000) + '.1'
+        items = [item(release, '2.0.0'), {**item('48625431299.1', '1.8.5'), 'channel': None}]
+        def offered(feed, host):
+            visible = [e for e in ET.fromstring(render(feed)).findall('./channel/item') if e.find(f'{{{NS}}}channel') is None]
+            newest = max(visible, key=functools.cmp_to_key(lambda a, b: sparkle_compare(a.findtext(f'{{{NS}}}version'), b.findtext(f'{{{NS}}}version'))))
+            return newest if sparkle_compare(newest.findtext(f'{{{NS}}}version'), host) > 0 else None
+        self.assertIsNone(offered(items, beta))
+        found = offered(appcast.v2_view(items), beta)
+        self.assertEqual(found.findtext(f'{{{NS}}}version'), release)
+        self.assertFalse(is_major_upgrade(beta, found))
+        # A 1.x Mac that picked "v2 beta" sees it too, behind the major ask.
+        self.assertTrue(is_major_upgrade('48625431299.1', offered(appcast.v2_view(items), '48625431299.1')))
+
+    def test_beta_tags_are_no_longer_published(self):
+        with self.assertRaises(ValueError): archive_url_for('2.0.0-beta.21')
+        data = render([item(V2_BUILD, '2.0.0')]).replace(b'download/v2.0.0/', b'download/v2.0.0-beta.20/')
+        with self.assertRaisesRegex(ValueError, 'archive URL'): parse(data)
 
     def test_runner_and_recovery_contract(self):
-        subprocess.run(['node', '--test', 'scripts/test-release-workflow.mjs'], cwd=appcast.ROOT, check=True)
+        subprocess.run(['node', '--test', 'scripts/macos-build-number.test.mjs', 'scripts/test-release-workflow.mjs'], cwd=appcast.ROOT, check=True)
+
+    def test_offset_builds_keep_the_legacy_feed_independent(self):
+        stable = {**new_item('47595555601.1', '1.8.3', SIGNATURE, 7, 1), 'channel': None}
+        self.assertEqual(add([stable], new_item('47595555602.1', '1.8.4', SIGNATURE, 7, 1))[-1], stable)
+        self.assertIn('dispatch-macos-1047545232204.1-arm64.zip', appcast.archive_url(new_item('1047545232204.1', '2.0.0', SIGNATURE, 7, 1)))
+        with self.assertRaisesRegex(ValueError, 'Int64'):
+            build_version('9223372036854775808.1')
 
     def test_release_workflow_contract(self):
         workflow = (appcast.ROOT / '.github/workflows/release.yml').read_text()
         self.assertIn('tags: ["v*.*.*"]', workflow)
         self.assertIn('group: dispatch-release', workflow)
         self.assertIn('cancel-in-progress: false', workflow)
-        self.assertIn('${{ github.run_id }}.${{ github.run_attempt }}', workflow)
+        self.assertIn('node scripts/macos-build-number.mjs', workflow)
         self.assertIn('https://dispatch.berad.dev/updates/macos/appcast-arm64.xml', workflow)
+        # The v2 beta channel is closed: every build bakes and publishes to the main feed.
+        self.assertNotIn('/updates/v2/', workflow)
+        self.assertNotIn('--v2', workflow)
+        self.assertNotIn('-beta.', workflow)
         self.assertIn('macos_appcast.py publish', workflow)
         self.assertLess(workflow.index('Download verified Sparkle SDK'), workflow.index('Test appcast publisher'))
         self.assertLess(workflow.index('Sign, notarize, and verify app'), workflow.index('Sign archive'))

@@ -26,7 +26,15 @@ process.on("exit", () => {
 
 export default defineConfig({
   test: {
+    reporters: process.env.CI
+      ? ["default", "../../scripts/test-support/slow-tests-reporter.mjs"]
+      : ["default"],
     globals: true,
+    globalSetup: ["./test/helpers/database-templates.ts"],
+    setupFiles: [
+      "../../scripts/test-support/isolated-git.mjs",
+      "./test/setup-isolated-state.ts",
+    ],
     testTimeout: 30_000,
     hookTimeout: 30_000,
     env: {
@@ -34,6 +42,7 @@ export default defineConfig({
     },
     include: ["test/**/*.test.ts"],
     exclude: [
+      "**/*.native.test.ts",
       "**/node_modules/**",
       "**/.claude/**",
       // Legacy non-vitest test

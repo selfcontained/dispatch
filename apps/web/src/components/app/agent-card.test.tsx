@@ -1,3 +1,4 @@
+import { localAgentPlacement } from "@/test-utils/__fixtures__/agent-placement";
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -6,9 +7,9 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react";
+import { waitFor } from "@/test-utils/wait-for";
 import type { ReactElement, ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -108,6 +109,7 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
     name: "worker-1",
     type: "claude",
     status: "running",
+    placement: localAgentPlacement,
     cwd: "/repo/app",
     worktreePath: null,
     worktreeBranch: null,
@@ -503,6 +505,55 @@ describe("AgentCardHeader wiring", () => {
     expect(screen.queryByTestId(`agent-prompt-rename-${AGENT_ID}`)).toBeNull();
   });
 
+  it("keeps an update-interrupted agent waiting to resume without a host-alive claim or countdown", () => {
+    const { rerender } = renderCard({
+      agent: makeAgent({
+        status: "running",
+        reconnect: { phase: "waiting", nextRetryAt: null, reason: "update" },
+      }),
+    });
+    expect(screen.getByText("Waiting to resume")).toBeTruthy();
+    expect(hintText(screen.getByText("Waiting to resume"))).toBe(
+      "Resumes after the Local runner recovers."
+    );
+    expect(screen.queryByText("Checking soon")).toBeNull();
+    rerender({ agent: makeAgent({ status: "running", reconnect: null }) });
+    expect(screen.queryByText("Waiting to resume")).toBeNull();
+  });
+
+  it("shows an agent the usage limit stopped, with the engine's reset, in the status line", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-12-09T13:11:00.000Z"));
+    try {
+      const { rerender } = renderCard({
+        agent: makeAgent({
+          status: "running",
+          activity: "blocked",
+          usageLimit: { resetsAt: "2026-12-09T17:18:00.000Z" },
+        }),
+      });
+      const line = screen.getByTestId(`agent-status-line-${AGENT_ID}`);
+      expect(line.textContent).toBe("Usage limitresets in 4h 7m");
+      expect(hintText(screen.getByText("Usage limit"))).toBe(
+        "Blocked by usage limit · resets in 4h 7m"
+      );
+      rerender({
+        agent: makeAgent({
+          status: "running",
+          activity: "blocked",
+          usageLimit: { resetsAt: null },
+        }),
+      });
+      expect(
+        screen.getByTestId(`agent-usage-limit-${AGENT_ID}`).textContent
+      ).toBe("Usage limit");
+      rerender({ agent: makeAgent({ status: "running", usageLimit: null }) });
+      expect(screen.queryByText("Usage limit")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("badges agents that need attention, come from a job, or are updaters", () => {
     const { rerender } = renderCard({
       agent: makeAgent({ status: "error", lastError: "tmux session died" }),
@@ -790,6 +841,96 @@ describe("AgentCardStatus wiring", () => {
       recordTurnLabel(client, turnEntry({ settled: true }));
     });
     await waitFor(() => expect(activity()).toBeNull());
+  });
+
+  it("keeps a usage-limited parent's own line over a working sub agent's step", () => {
+    const client = new QueryClient();
+    const parent = makeAgent({
+      activity: "blocked",
+      usageLimit: { resetsAt: null },
+    });
+    const busyChild = makeChild({
+      role: "standard",
+      persona: null,
+      currentTurn: { blockId: "blk_child", threadId: null },
+    });
+    render(
+      wrap(
+        client,
+        <AgentCard
+          {...baseProps(parent)}
+          agents={[parent, busyChild]}
+          childAgents={[busyChild]}
+        />
+      )
+    );
+    act(() => {
+      recordTurnLabel(
+        client,
+        turnEntry({
+          settled: false,
+          running: true,
+          blockId: "blk_child",
+          agentId: "agt_child",
+        })
+      );
+    });
+    const line = screen.getByTestId(`agent-status-line-${AGENT_ID}`);
+    expect(
+      line.querySelector(`[data-testid="agent-usage-limit-${AGENT_ID}"]`)
+    ).not.toBeNull();
+    expect(
+      line.querySelector('[data-testid="agent-activity-agt_child"]')
+    ).toBeNull();
+  });
+
+  it("shows a sub agent the usage limit stopped, collapsed and expanded, without a Reviewing chip", () => {
+    const parent = makeAgent();
+    const limited = makeChild({
+      activity: "blocked",
+      usageLimit: { resetsAt: null },
+    });
+    renderCard({
+      agent: parent,
+      agents: [parent, limited],
+      childAgents: [limited],
+      expandedAgentId: AGENT_ID,
+    });
+    const toggle = screen.getByTestId("sub-agents-toggle");
+    expect(toggle.textContent).toContain("1 at usage limit");
+    const row = () => screen.getByTestId("sub-agent-row-agt_child");
+    expect(
+      row().querySelector('[data-testid="agent-usage-limit-agt_child"]')
+    ).not.toBeNull();
+    expect(row().textContent).not.toContain("Reviewing");
+    fireEvent.click(toggle);
+    expect(
+      row().querySelector('[data-testid="agent-usage-limit-agt_child"]')
+    ).not.toBeNull();
+  });
+
+  it("counts working and usage-limited sub agents side by side while collapsed", () => {
+    const parent = makeAgent();
+    const working = makeChild({
+      id: "agt_working",
+      role: "standard",
+      persona: null,
+      currentTurn: { blockId: "blk_w", threadId: null },
+    });
+    const limited = makeChild({
+      activity: "blocked",
+      usageLimit: { resetsAt: null },
+    });
+    renderCard({
+      agent: parent,
+      agents: [parent, working, limited],
+      childAgents: [working, limited],
+      expandedAgentId: AGENT_ID,
+    });
+    const toggle = screen.getByTestId("sub-agents-toggle").textContent;
+    expect(toggle).toContain("· 1 working");
+    expect(toggle).toContain("· 1 at usage limit");
+    expect(toggle).not.toContain("idle");
   });
 
   it("shows the first sub agent with a step while collapsed and idle", async () => {
@@ -1178,6 +1319,26 @@ describe("AgentCardActions and child agents", () => {
     expect(props.setDeleteTarget).toHaveBeenCalledWith(props.agent);
     expect(props.setDeleteConfirmOpen).toHaveBeenCalledWith(true);
     expect(props.setStopTarget).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Open in IDE only for a checkout on this machine", async () => {
+    const { rerender } = renderCard({ expandedAgentId: AGENT_ID });
+    await openActions();
+    expect(
+      screen
+        .getByRole("menu")
+        .querySelector('[data-testid^="agent-action-ide"]')
+    ).not.toBeNull();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+    rerender({ agent: makeAgent({ ideOpen: false }) });
+    await openActions();
+    expect(
+      screen
+        .getByRole("menu")
+        .querySelector('[data-testid^="agent-action-ide"]')
+    ).toBeNull();
+    expect(screen.queryByText(/Open in/)).toBeNull();
   });
 
   it("keeps the overflow menu last, and repeats archive inside it", async () => {

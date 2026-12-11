@@ -189,6 +189,14 @@ export const createAgentLocationPrefAtom = atomWithLocalStorage<{
       (value.projectId === null ||
         (typeof value.projectId === "string" && value.projectId.length > 0))),
 });
+
+// Per-runner last-used folder for the Create Agent dialog, keyed by opaque
+// launch target key so one runner's path never leaks onto another.
+export const createAgentLastCwdAtomFamily = atomFamily((targetKey: string) =>
+  atomWithLocalStorage<string>(`dispatch:lastUsedAgentCwd:${targetKey}`, "", {
+    validate: (value): value is string => typeof value === "string",
+  })
+);
 // The right-hand drawer's width, dragged by its left edge. One width for the
 // client: the sidebar and every agent's thread drawer share it. null until
 // someone resizes it, so the default in drawer-constants stays the default.
@@ -239,10 +247,21 @@ export const createUseWorktreePrefAtom = atomFamily((cwd: string) =>
 export const createFullAccessPrefAtom = atomFamily((cwd: string) =>
   atomWithLocalStorage<boolean>(`dispatch:fullAccess:${cwd}`, true)
 );
-export const createBaseBranchPrefAtom = atomFamily((cwd: string) =>
-  atomWithLocalStorage<string>(`dispatch:baseBranch:${cwd}`, "main", {
-    legacyRawString: true,
-  })
+type BranchPreference = string | { key: string; defaultValue: string };
+const branchPreference = (value: BranchPreference) =>
+  typeof value === "string" ? { key: value, defaultValue: "" } : value;
+export const createBaseBranchPrefAtom = atomFamily(
+  (value: BranchPreference) => {
+    const config = branchPreference(value);
+    return atomWithLocalStorage<string>(
+      `dispatch:baseBranch:${config.key}`,
+      config.defaultValue,
+      { legacyRawString: true }
+    );
+  },
+  (a, b) =>
+    branchPreference(a).key === branchPreference(b).key &&
+    branchPreference(a).defaultValue === branchPreference(b).defaultValue
 );
 
 // Per-project, per-runtime model preference for the Create Agent dialog.

@@ -1,0 +1,58 @@
+{
+  "request": {
+    "session": "agt_golden_claude",
+    "launchId": "<uuid>",
+    "engine": "claude",
+    "model": null,
+    "effort": null,
+    "access": "full",
+    "resume": null,
+    "systemText": "Be brief.\nÜnïcode ✓ — \"quoted\" and\ttabbed.",
+    "firstText": "<persona-context>",
+    "overflowNotice": "The complete persona instructions, ownership scope, and briefing exceed the inline message budget. Nothing has been trimmed. Before beginning the task, read the entire UTF-8 launch context file at {path}. If your file tool limits output, read it in chunks until you reach the end. If you cannot read it, report the problem to the launching agent instead of reviewing with incomplete instructions.",
+    "env": {
+      "DISPATCH_AGENT_ID": {
+        "from": "session.id"
+      },
+      "DISPATCH_FILES_DIR": {
+        "from": "session.filesDir"
+      },
+      "RECORD_DIR": "<record>",
+      "DISPATCH_GOLDEN_LAUNCH_VALUE": "kept",
+      "FAKE_ACP_ENGINE": "claude"
+    },
+    "mcp": [
+      {
+        "name": "dispatch",
+        "token": "tok",
+        "local": {
+          "path": "/mcp/agt_golden_claude"
+        }
+      }
+    ],
+    "owner": null,
+    "directory": "<cwd>",
+    "programs": {
+      "claude": {
+        "path": "/opt/golden/claude"
+      },
+      "codex": {
+        "path": "/opt/golden/codex"
+      },
+      "opencode": {
+        "path": "/opt/golden/opencode"
+      },
+      "adapter": {
+        "path": "<recorder>",
+        "args": ["--golden-arg"]
+      }
+    },
+    "pathPrefix": ["/opt/golden/prefix-bin"]
+  },
+  "settings": {
+    "filesRoot": "<record>/files",
+    "helperBin": "",
+    "env": {},
+    "bins": {}
+  }
+}

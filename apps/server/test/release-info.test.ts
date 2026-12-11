@@ -128,7 +128,7 @@ beforeEach(() => {
 });
 
 describe("deriveCurrentTag chain", () => {
-  it("prefers the release-store tag and never consults version info", async () => {
+  it("prefers the release-store tag for a plain build", async () => {
     readReleaseStoreMock.mockResolvedValue({ tag: "v0.17.5" });
     const deps = makeDeps();
     stubCommands({ ghReleases: [{ tagName: "v0.17.5", isPrerelease: false }] });
@@ -137,7 +137,6 @@ describe("deriveCurrentTag chain", () => {
 
     expectOk(result);
     expect(result.snapshot.currentTag).toBe("v0.17.5");
-    expect(deps.getAppVersionInfo).not.toHaveBeenCalled();
   });
 
   it("falls back to a v-prefixed app version when the store is empty", async () => {
@@ -155,7 +154,7 @@ describe("deriveCurrentTag chain", () => {
   it("returns null currentTag when the app version is not plain semver", async () => {
     readReleaseStoreMock.mockResolvedValue(null);
     const deps = makeDeps({
-      getAppVersionInfo: vi.fn(async () => ({ version: "1.2.3-beta.1" })),
+      getAppVersionInfo: vi.fn(async () => ({ version: "1.2.3-rc.1" })),
     });
 
     const result = await computeReleaseInfo(deps);
@@ -178,7 +177,6 @@ describe("channel and latest-tag selection", () => {
   it.each([
     ["stable", "v1.8.2"],
     ["preview", "v1.8.3"],
-    ["v2", "v2.0.0-beta.10"],
   ])("selects an eligible release for %s", async (channel, latestTag) => {
     getSettingMock.mockResolvedValue(channel);
     stubCommands({
@@ -194,10 +192,11 @@ describe("channel and latest-tag selection", () => {
     expect(result.snapshot).toMatchObject({
       latestTag,
       absoluteLatestTag: "v1.8.3",
-      hasV2Beta: true,
+      channel,
     });
   });
   const releases: GhRelease[] = [
+    { tagName: "v2.0.0-beta.4", isPrerelease: true },
     { tagName: "v0.19.0", isPrerelease: true },
     { tagName: "v0.18.2", isPrerelease: false },
     { tagName: "v0.18.1", isPrerelease: false },
@@ -390,4 +389,63 @@ describe("resolveReleaseChannel", () => {
   it("reads the pre-1.0 'latest' value as preview", () => {
     expect(resolveReleaseChannel("latest", undefined)).toBe("preview");
   });
+
+  it("moves the closed v2 beta channel onto preview", () => {
+    expect(resolveReleaseChannel("v2", "stable")).toBe("preview");
+    expect(resolveReleaseChannel(null, "v2")).toBe("preview");
+  });
+});
+
+describe("after the v2 beta channel closed", () => {
+  it("never offers a beta, and a saved v2 channel follows preview", async () => {
+    getSettingMock.mockResolvedValue("v2");
+    readReleaseStoreMock.mockResolvedValue(null);
+    stubCommands({
+      ghReleases: [
+        { tagName: "v2.0.0-beta.21", isPrerelease: true },
+        { tagName: "v2.0.0", isPrerelease: true },
+        { tagName: "v1.8.5", isPrerelease: false },
+      ],
+    });
+    const result = await computeReleaseInfo(
+      makeDeps({ getAppVersionInfo: async () => ({ version: "2.0.0" }) })
+    );
+    expectOk(result);
+    expect(result.snapshot).toMatchObject({
+      currentTag: "v2.0.0",
+      channel: "preview",
+      latestTag: "v2.0.0",
+      absoluteLatestTag: "v2.0.0",
+      updateAvailable: false,
+    });
+  });
+
+  it.each([
+    ["stable", "v1.8.5", false],
+    ["preview", "v2.0.0", true],
+  ] as const)(
+    "ranks a running beta below its release on %s",
+    async (saved, latestTag, updateAvailable) => {
+      getSettingMock.mockResolvedValue(saved);
+      readReleaseStoreMock.mockResolvedValue({ tag: "v2.0.0-beta.20" });
+      stubCommands({
+        ghReleases: [
+          { tagName: "v2.0.0", isPrerelease: true },
+          { tagName: "v1.8.5", isPrerelease: false },
+        ],
+      });
+      const result = await computeReleaseInfo(
+        makeDeps({
+          getAppVersionInfo: async () => ({ version: "2.0.0-beta.20" }),
+        })
+      );
+      expectOk(result);
+      expect(result.snapshot).toMatchObject({
+        currentTag: "v2.0.0-beta.20",
+        channel: saved,
+        latestTag,
+        updateAvailable,
+      });
+    }
+  );
 });

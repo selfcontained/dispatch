@@ -3,9 +3,8 @@
  *
  * Both apps have to agree on this member list: the server validates settings,
  * job and persona launches against it, and the web client builds its agent
- * pickers and settings toggles from it. Predicates and the server-only
- * plugin-agent subset stay in `apps/server/src/shared/agent-types.ts`, which
- * re-exports these so its existing importers are untouched.
+ * pickers and settings toggles from it. The server re-exports these constants
+ * and predicates alongside its server-only plugin-agent subset.
  */
 
 export const AGENT_TYPES = [
@@ -27,6 +26,24 @@ export const CLI_AGENT_TYPES = [
 ] as const;
 export type CliAgentType = (typeof CLI_AGENT_TYPES)[number];
 
+export function isCliAgentType(value: unknown): value is CliAgentType {
+  return (
+    typeof value === "string" && CLI_AGENT_TYPES.includes(value as CliAgentType)
+  );
+}
+
+export function isAgentType(value: unknown): value is AgentType {
+  return typeof value === "string" && AGENT_TYPES.includes(value as AgentType);
+}
+
+export function sanitizeEnabledAgentTypes(value: unknown): AgentType[] {
+  if (!Array.isArray(value)) return [...AGENT_TYPES];
+  const unique = value
+    .filter(isAgentType)
+    .filter((type, index, types) => types.indexOf(type) === index);
+  return unique.length > 0 ? unique : [...AGENT_TYPES];
+}
+
 /** An engine-owned effort value, validated against its model capabilities. */
 export type Effort = string;
 
@@ -42,6 +59,7 @@ export type AgentWorktreeStatus = {
 
 export type AgentArchivePreview = {
   worktreeStatus: AgentWorktreeStatus | null;
+  worktreeStatusUnreadable?: true;
   subAgentCount: number;
   cleanupDescriptions: string[];
 };

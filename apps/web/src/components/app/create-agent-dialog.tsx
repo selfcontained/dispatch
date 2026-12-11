@@ -1,4 +1,9 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { agentListQuery } from "@/hooks/use-agents";
+import { useParams } from "react-router-dom";
+import { LaunchTargetError } from "./launch-target-error";
+import { RunnerPicker } from "./runner-picker";
+import { RunnerProjectPicker } from "./runner-project-picker";
 import { taskAgentName } from "@dispatch/shared";
 import { panelFrame } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -46,7 +51,7 @@ type CreateAgentDialogProps = {
   enabledAgentTypes: AgentType[];
   initialAgentType: AgentType | null;
   setOpen: (open: boolean) => void;
-  resolveDefaultCwd: () => string;
+  resolveDefaultCwd: (runnerId?: string) => string;
   onCreated: (agent: Agent, agentType: AgentType) => Promise<void>;
   /** Creating for a task: briefed on it, assigned to it, in its project. */
   task?: { id: string; title: string; projectId: string } | null;
@@ -97,16 +102,26 @@ function CreateAgentDialogContent({
   mayClose: MutableRefObject<() => boolean>;
   onDiscard: () => void;
 }): JSX.Element {
-  const { project, projectId } = useProjectScope();
+  const { agentId } = useParams();
+  const { data: agents = [] } = useQuery<Agent[]>({
+    ...agentListQuery,
+    enabled: false,
+  });
+  const { projectId } = useProjectScope();
   const form = useCreateAgentForm({
+    sourceAgentId:
+      !task && agents.some((agent) => agent.id === agentId)
+        ? agentId
+        : undefined,
     enabledAgentTypes,
     initialAgentType,
-    resolveDefaultCwd: () => project?.repoRoot ?? resolveDefaultCwd(),
+    resolveDefaultCwd,
     initialProjectId: projectId,
     task,
     onCreated,
   });
 
+  const [localProjectMode, setLocalProjectMode] = useState(false);
   const draft = describeDraft(
     form.initialPrompt,
     form.startupFiles.length,
@@ -135,6 +150,7 @@ function CreateAgentDialogContent({
 
   return (
     <DialogContent
+      className="max-sm:px-4"
       aria-describedby={
         form.step === "config" ? undefined : "create-agent-context-description"
       }
@@ -152,8 +168,22 @@ function CreateAgentDialogContent({
     >
       {form.step === "config" ? (
         <>
-          <DialogHeader>
-            <DialogTitle>New agent</DialogTitle>
+          <DialogHeader className="h-8 flex-row items-center gap-0 space-y-0 pointer-coarse:pr-9 sm:gap-2">
+            <DialogTitle className="shrink-0">New agent</DialogTitle>
+            <LaunchTargetError
+              compact
+              queries={[
+                form.launch.list,
+                form.launch.projection,
+                form.targetData,
+              ]}
+            />
+            <RunnerPicker
+              live
+              targets={form.launch.list.data ?? []}
+              value={form.launch.key}
+              onChange={form.chooseTarget}
+            />
           </DialogHeader>
 
           <DialogForm
@@ -164,7 +194,13 @@ function CreateAgentDialogContent({
               <AgentEngineFields
                 agentType={form.createType}
                 onAgentTypeChange={form.setCreateType}
-                agentTypes={enabledAgentTypes}
+                agentTypes={form.agentTypes}
+                target={{
+                  name: form.launch.target?.name,
+                  engines: form.engines,
+                  effort: form.workloadEffort,
+                  engineSettingsUrl: form.launch.target?.engineSettingsUrl,
+                }}
                 effort={form.createEffort}
                 onEffortChange={form.setCreateEffort}
                 model={form.createModel}
@@ -190,11 +226,35 @@ function CreateAgentDialogContent({
 
               {task ? (
                 <TaskContextCard task={task} />
+              ) : form.launch.target?.location.folders === false ? (
+                <RunnerProjectPicker
+                  searchUrl={form.launch.target.location.repositorySearchUrl}
+                  projects={form.launch.target.location.projects ?? []}
+                  projectId={form.createProjectId}
+                  loading={form.launch.list.isLoading}
+                  error={Boolean(form.launch.target.location.error)}
+                  onProject={form.setCreateProjectId}
+                />
               ) : (
                 <div className="space-y-1">
                   <ProjectLocation
                     projectId={form.createProjectId}
                     rememberedProjectId={form.lastProjectId}
+                    onModeChange={setLocalProjectMode}
+                    projectPicker={
+                      form.launch.target?.location.repositorySearchUrl ? (
+                        <RunnerProjectPicker
+                          searchUrl={
+                            form.launch.target.location.repositorySearchUrl
+                          }
+                          projects={form.launch.target.location.projects ?? []}
+                          projectId={form.createProjectId}
+                          loading={form.launch.list.isLoading}
+                          error={Boolean(form.launch.target.location.error)}
+                          onProject={form.setCreateProjectId}
+                        />
+                      ) : undefined
+                    }
                     onChange={(p) => {
                       form.setCreateProjectId(p?.id ?? null);
                     }}
@@ -203,6 +263,9 @@ function CreateAgentDialogContent({
                       value={form.createCwd}
                       onChange={form.setCreateCwd}
                       history={form.cwdHistory}
+                      historyUrl={form.historyUrl}
+                      pathInfoUrl={form.pathInfoUrl}
+                      pathCompletionsUrl={form.pathCompletionsUrl}
                       removableHistory={form.removableCwdHistory}
                       historyMetadata={form.cwdHistoryMetadata}
                       onRemoveHistory={form.removeCwdHistory}
@@ -216,11 +279,23 @@ function CreateAgentDialogContent({
 
               <AgentPersonaSelect
                 cwd={form.createCwd}
+                endpoint={
+                  form.createCwd.trim() || form.createProjectId
+                    ? (form.targetData.data?.personasUrl ?? "")
+                    : undefined
+                }
                 value={form.createPersona}
                 onChange={form.setCreatePersona}
               />
               <WorktreeSection
                 cwd={form.createCwd}
+                branchesUrl={form.targetData.branchesUrl}
+                defaultBaseBranch={form.targetData.defaultBaseBranch}
+                reserveExpandedSpace={
+                  form.launch.target?.location.folders === false ||
+                  (localProjectMode && !form.createProjectId) ||
+                  Boolean(form.createProjectId && !form.createCwd)
+                }
                 worktreeAvailable={form.worktreeAvailable}
                 useWorktree={form.createUseWorktree}
                 onUseWorktreeChange={form.setCreateUseWorktree}
@@ -231,8 +306,8 @@ function CreateAgentDialogContent({
                 createNewBranch={form.createNewBranch}
                 onCreateNewBranchChange={form.setCreateNewBranch}
               />
+              {accessCard}
             </DialogBody>
-            {accessCard}
             <CreateFailure error={form.submitError} />
             <DialogFooter
               start={
@@ -240,7 +315,9 @@ function CreateAgentDialogContent({
                   type="button"
                   tabIndex={0}
                   disabled={
-                    form.creating || !form.launchReady || !form.createCwd.trim()
+                    form.creating ||
+                    !form.launchReady ||
+                    (!form.createProjectId && !form.createCwd.trim())
                   }
                   data-testid="create-agent-with-context"
                   onClick={form.enterContextStep}
@@ -255,7 +332,10 @@ function CreateAgentDialogContent({
                 variant="primary"
                 tabIndex={0}
                 pending={form.creating}
-                disabled={!form.launchReady}
+                disabled={
+                  !form.launchReady ||
+                  (!form.createProjectId && !form.createCwd.trim())
+                }
                 data-testid="create-agent-submit"
               >
                 Create agent
@@ -347,7 +427,11 @@ function CreateAgentDialogContent({
                 variant="primary"
                 tabIndex={0}
                 pending={form.creating}
-                disabled={!form.launchReady || form.contextDraftInvalid}
+                disabled={
+                  !form.launchReady ||
+                  form.contextDraftInvalid ||
+                  (!form.createProjectId && !form.createCwd.trim())
+                }
                 data-testid="create-agent-context-submit"
               >
                 Create agent
@@ -410,7 +494,7 @@ function TaskContextCard({
         </span>
         <span
           className="shrink-0 truncate font-mono text-body-sm text-muted-foreground"
-          title={project?.repoRoot}
+          title={project?.repoRoot ?? undefined}
         >
           {project?.name ?? "…"}
         </span>

@@ -14,7 +14,6 @@ import {
   cleanExpiredSessions,
   getOrCreateAuthToken,
   getOrCreateCookieSecret,
-  isScopedMcpRoute,
   shouldAcceptApiBearerToken,
   createAgentMcpToken,
   validateAgentMcpToken,
@@ -182,15 +181,6 @@ describe("auth token and cookie secret", () => {
     expect(shouldAcceptApiBearerToken(agentToken, secret)).toBe(false);
     expect(shouldAcceptApiBearerToken(agentToken, secret)).toBe(false);
     expect(shouldAcceptApiBearerToken(agentToken, secret)).toBe(false);
-  });
-
-  it("identifies only agent and job MCP routes as scoped routes", () => {
-    expect(isScopedMcpRoute("/api/mcp")).toBe(false);
-    expect(isScopedMcpRoute("/api/mcp/agt_123456abcdef")).toBe(true);
-    expect(isScopedMcpRoute("/api/mcp/jobs/run_123/agt_123456abcdef")).toBe(
-      true
-    );
-    expect(isScopedMcpRoute("/api/v1/agents")).toBe(false);
   });
 
   it("still accepts the raw server auth token on non-MCP routes", async () => {

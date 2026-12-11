@@ -1,102 +1,102 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
+import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import {
   EngineUpdateOperations,
-  observedUpdateRunner,
-  type EngineOperationStore,
-} from "../src/agents/engine-updates.js";
-
-describe("fake installer recovery with real owned subprocesses", () => {
-  it.each(["claude", "codex"] as const)(
-    "%s handles slow download, loss, hang and successful retry without releasing a live job",
-    async (id) => {
-      const dir = await mkdtemp(
-        path.join(os.tmpdir(), "dispatch-update-recovery-")
-      );
-      const version = path.join(dir, "version");
-      const script = path.join(dir, "installer.sh");
-      let mode = "slow";
-      let records = {};
-      let queue = Promise.resolve();
-      const store: EngineOperationStore = {
-        exclusive(work) {
-          const result = queue.then(async () => {
-            const copy = structuredClone(records);
-            const value = await work(copy);
-            records = copy;
-            return value;
-          });
-          queue = result.then(
-            () => {},
-            () => {}
-          );
-          return result;
-        },
-      };
-      try {
-        await writeFile(version, "1.0.0");
-        await writeFile(
-          script,
-          [
-            'case "$1" in',
-            'slow) echo downloading; sleep 0.2; echo 2.0.0 > "$2";;',
-            'loss) echo "connection reset" >&2; exit 1;;',
-            "hang) echo waiting; sleep 30;;",
-            'retry) echo 3.0.0 > "$2";;',
-            "esac",
-          ].join("\n")
-        );
-        const manager = new EngineUpdateOperations(store, {
-          prepare: async () => ({
-            source: "npm",
-            realPath: script,
-            probePath: version,
-            target: dir,
-            canUpdate: true,
-            reason: "Isolated fixture",
-            command: "fixture",
-            latestKey: "unknown:fixture",
-            run: { executable: "/bin/sh", args: [script, mode, version] },
-          }),
-          verify: async (bin) => (await readFile(bin, "utf8")).trim(),
-          runner: (observer) => (command, args, options) =>
-            observedUpdateRunner(observer)(command, args, {
-              ...options,
-              timeoutMs: mode === "hang" ? 100 : 3_000,
-            }),
-        });
-        const terminal = async (status: string) => {
-          await vi.waitFor(
-            async () => expect((await manager.read())[id]?.status).toBe(status),
-            { timeout: 5_000 }
-          );
-          expect((await manager.read())[id]?.retryBlocked).toBe(false);
-        };
-        const operation = await manager.start(id, {});
-        // A client that discards this acknowledgement can recover from GET.
-        expect((await manager.read())[id]?.id).toBe(operation.id);
-        await expect(manager.start(id, {})).rejects.toThrow("running");
-        await terminal("succeeded");
-        mode = "loss";
-        await manager.start(id, {});
-        await terminal("failed");
-        expect((await manager.read())[id]?.output).toContain(
-          "connection reset"
-        );
-        expect((await readFile(version, "utf8")).trim()).toBe("2.0.0");
-        mode = "hang";
-        await manager.start(id, {});
-        await terminal("failed");
-        expect((await manager.read())[id]?.output).toContain("timed out");
-        mode = "retry";
-        await manager.start(id, {});
-        await terminal("succeeded");
-        expect((await readFile(version, "utf8")).trim()).toBe("3.0.0");
-      } finally {
-        await rm(dir, { recursive: true, force: true });
-      }
-    }
-  );
+  fixtureUpdates,
+} from "./helpers/engine-update-coordinator.js";
+it("reattaches from a new server coordinator without respawning", async () => {
+  const f = fixtureUpdates();
+  try {
+    const started = await f.manager.start("claude", {});
+    await f.fake.spawned;
+    const replacement = new EngineUpdateOperations(f.store, f.options);
+    expect((await replacement.read()).claude).toMatchObject({
+      id: started.id,
+      status: "running",
+    });
+    f.fake.finish();
+    await f.fake.done;
+    expect((await replacement.read()).claude).toMatchObject({
+      id: started.id,
+      status: "succeeded",
+    });
+    expect(f.fake.commands).toHaveLength(1);
+  } finally {
+    f.close();
+  }
 });
+it.each(["young", "expired"] as const)(
+  "verifies a %s legacy row once and clears it after fifteen minutes",
+  async (age) => {
+    const f = fixtureUpdates();
+    try {
+      let probes = 0;
+      const original = f.calls.call;
+      f.calls.call = async (op, input) => {
+        if (op !== "engine.status") return original(op, input);
+        probes++;
+        return {
+          engines: [{ id: "claude", version: "2.0.0" }],
+          updateBlocked: false,
+        };
+      };
+      f.records.claude = {
+        id: "legacy",
+        engineId: "claude",
+        status: "running",
+        phase: "updating",
+        output: "old",
+        message: "",
+        startedAt: new Date(
+          Date.now() - (age === "expired" ? 900_001 : 1000)
+        ).toISOString(),
+        updatedAt: "",
+        finishedAt: null,
+        retryBlocked: true,
+      };
+      Object.assign(f.records.claude, { ownerPid: 10, childPid: 11 });
+      const first = (await f.manager.read()).claude;
+      if (age === "young") {
+        expect(first).toMatchObject({ status: "running", retryBlocked: true });
+        expect(first!.message).toContain("2.0.0 verified");
+        expect(f.records.claude).not.toHaveProperty("childPid");
+        await f.manager.read();
+        expect(probes).toBe(1);
+      } else {
+        expect(first).toBeUndefined();
+        expect(f.records).not.toHaveProperty("claude");
+        await f.manager.read();
+        expect(probes).toBe(1);
+      }
+    } finally {
+      f.close();
+    }
+  }
+);
+it.each(["unknown_outcome", "not_found"] as const)(
+  "allows a new attempt after %s only when the runner reports no blocked update",
+  async (code) => {
+    const f = fixtureUpdates();
+    try {
+      const started = await f.manager.start("claude", {});
+      const original = f.calls.call;
+      f.calls.call = async (op, input) => {
+        if (op === "engine.operation")
+          throw new RunnerCallError({
+            code,
+            message: "Fixture missing result",
+          });
+        return original(op, input);
+      };
+      expect((await f.manager.read()).claude).toMatchObject({
+        id: started.id,
+        status: "interrupted",
+        retryBlocked: false,
+      });
+      await f.manager.start("codex", {});
+      expect(f.fake.commands).toHaveLength(2);
+    } finally {
+      f.close();
+    }
+  }
+);

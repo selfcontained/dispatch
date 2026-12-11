@@ -8,6 +8,16 @@ import {
   useFirstAgentWithTurnLabel,
 } from "@/hooks/use-agent-turn-label";
 import { useLocalDay } from "@/hooks/use-local-day";
+import { usageLimitResetIn } from "@dispatch/shared";
+
+/** The provider's usage limit stopped the agent's last turn, and nothing runs now. */
+export function isUsageLimited(agent: Agent): boolean {
+  return (
+    Boolean(agent.usageLimit) &&
+    !agent.currentTurn &&
+    agent.status === "running"
+  );
+}
 
 export type AgentActivityTone =
   | "starting"
@@ -53,8 +63,9 @@ export function useAgentActivity(
     agent.id,
     agent.currentTurn?.blockId ?? null
   );
+  const limited = isUsageLimited(agent);
   const hasOwnActivity = Boolean(
-    phase || agent.reconnect || (agent.currentTurn && ownStep)
+    phase || agent.reconnect || limited || (agent.currentTurn && ownStep)
   );
   const activeChild = useFirstAgentWithTurnLabel(
     hasOwnActivity ? [] : childAgents.filter((child) => child.currentTurn)
@@ -83,6 +94,18 @@ export function useAgentActivity(
           : ("clock" as const),
       sourceAgent: agent,
       kind: "reconnect" as const,
+    };
+  }
+  // Stopped by the usage limit: the agent's own state, which a working
+  // sub agent's step must not stand in for.
+  if (limited) {
+    const reset = usageLimitResetIn(agent.usageLimit?.resetsAt ?? null);
+    return {
+      label: reset ? `Usage limit · ${reset}` : "Usage limit",
+      tone: "blocked" as const,
+      glyph: "none" as const,
+      sourceAgent: agent,
+      kind: "usageLimit" as const,
     };
   }
   if (agent.currentTurn && ownStep) {

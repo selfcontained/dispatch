@@ -1,3 +1,4 @@
+import { runnerRuntimeDirectory } from "@dispatch/runner-utils/shared/process/runner-runtime";
 import { randomUUID, createHash } from "node:crypto";
 import {
   chmod,
@@ -14,7 +15,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  linuxCrossingHistory,
+  startCrossingCopy,
   assertLinuxRecoveryBoundary,
+  assertLinuxRunnerReadiness,
   prepareLinuxUpdate,
   pruneLinuxRecovery,
   cleanupLinuxAfterStartup,
@@ -22,6 +26,7 @@ import {
 import { RecoveryStore } from "../src/update-recovery/store.js";
 const roots: string[] = [];
 afterEach(async () => {
+  vi.unstubAllGlobals();
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))
   );
@@ -396,4 +401,57 @@ it("cleans installer-mode 0755 displaced state and preserves unsafe entries with
       )
     ).id
   ).toBe(current.id);
+});
+
+it("requires a Local answer from the ordinary Linux service runtime directory", () => {
+  const localRunner = {
+    sessions: 0,
+    runtimeDirectory: runnerRuntimeDirectory("linux"),
+  };
+  expect(() => assertLinuxRunnerReadiness({ localRunner })).not.toThrow();
+  for (const proof of [
+    {},
+    { localRunner: { ...localRunner, sessions: 1 } },
+    { localRunner: { ...localRunner, runtimeDirectory: "/trial/runner" } },
+  ])
+    expect(() => assertLinuxRunnerReadiness(proof)).toThrow(
+      "location mismatch"
+    );
+});
+
+it("resolves directory symlinks before crossing checks and fails closed on missing paths", async () => {
+  const f = await fixture();
+  const link = path.join(f.root, "linked-bin");
+  await symlink(path.dirname(f.runtime), link);
+  // Exercise Linux recovery on every CI host with an executable in this fixture.
+  vi.stubGlobal(
+    "process",
+    Object.create(process, {
+      platform: { value: "linux" },
+      execPath: { value: f.runtime },
+    })
+  );
+  const env = {
+    DISPATCH_STATE_DIR: f.installation.stateRoot,
+    DISPATCH_INSTANCE_ID: f.installation.instanceId,
+    DISPATCH_RUNTIME_PATH: path.join(link, path.basename(f.runtime)),
+    DISPATCH_RECOVERY_PROBATION: "1",
+  };
+  // Reaching the private installation load proves the symlink did not skip it.
+  await chmod(f.config, 0o644);
+  await expect(linuxCrossingHistory(env)).rejects.toThrow();
+  const tx = await f.store.begin({
+    instanceId: f.installation.instanceId,
+    wasRunning: true,
+    previous: { version: "1.8.0", sha256: "a".repeat(64) },
+    target: { version: "2.0.0", sha256: "b".repeat(64) },
+  });
+  const txPath = path.join(f.store.root, "transactions", tx.id);
+  await writeFile(txPath, JSON.stringify({ ...tx, phase: "probation" }), {
+    mode: 0o600,
+  });
+  await expect(startCrossingCopy(env, tx.id)).rejects.toThrow();
+  env.DISPATCH_RUNTIME_PATH = path.join(f.root, "missing");
+  await expect(linuxCrossingHistory(env)).resolves.toEqual([]);
+  await expect(startCrossingCopy(env, "crossing-fixture")).resolves.toBe(false);
 });

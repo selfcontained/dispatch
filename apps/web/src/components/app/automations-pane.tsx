@@ -165,7 +165,7 @@ function TemplateListContent({
   );
 }
 
-function TemplateListItem({
+export function TemplateListItem({
   template,
   enabledAgentTypes,
   selected,
@@ -212,9 +212,9 @@ function TemplateListItem({
             ) : (
               <div
                 className="truncate font-mono text-label-sm text-muted-foreground"
-                title={template.directory}
+                title={template.locationLabel}
               >
-                {shortPath(template.directory)}
+                {shortPath(template.locationLabel ?? "")}
               </div>
             )}
           </div>

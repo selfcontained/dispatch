@@ -1,14 +1,17 @@
-import { AgentConfigRow } from "./agent-config-row";
+import { AgentEngineFields } from "./agent-engine-fields";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { LaunchTargetError } from "./launch-target-error";
+import type { TemplateTarget } from "./use-template-target";
+import { RunnerPicker } from "./runner-picker";
+import { RunnerProjectPicker } from "./runner-project-picker";
 import { Panel } from "@/components/ui/card";
 import type { Effort } from "@dispatch/shared";
-import { AgentEffortSelect } from "./agent-effort-select";
 import { ProjectLocation } from "./project-location";
 import { useId, useMemo } from "react";
 import { GitBranch, Paperclip } from "lucide-react";
 
-import { AgentTypeSelect } from "@/components/app/agent-type-select";
 import { AgentPersonaSelect } from "@/components/app/agent-persona-select";
-import { AgentModelSelect } from "@/components/app/agent-model-select";
 import { useAgentModelCatalog } from "@/hooks/use-agent-model-catalog";
 import { BranchSelect } from "@/components/app/branch-select";
 import { useCwdHistory } from "@/components/app/create-agent-dialog-utils";
@@ -29,8 +32,12 @@ export function TemplateWorktreeOption({
   onCheckedChange,
   onBaseBranchChange,
   onBranchNameChange,
+  branchesUrl,
+  defaultBaseBranch,
 }: {
   checked: boolean;
+  branchesUrl?: string;
+  defaultBaseBranch?: string;
   cwd: string;
   baseBranch: string;
   branchName: string;
@@ -52,6 +59,8 @@ export function TemplateWorktreeOption({
           <div className="ml-8">
             <BranchSelect
               cwd={cwd}
+              sourceUrl={branchesUrl}
+              defaultBaseBranch={defaultBaseBranch}
               baseBranch={baseBranch}
               onBaseBranchChange={onBaseBranchChange}
               worktreeBranch={branchName}
@@ -91,6 +100,7 @@ export function TemplateFullAccessOption({
 }
 
 export interface TemplateConfigFieldsProps {
+  target?: TemplateTarget;
   agentType: AgentType;
   onAgentTypeChange: (value: AgentType) => void;
   persona?: string | null;
@@ -126,7 +136,7 @@ export interface TemplateConfigFieldsProps {
   onPromptChange: (value: string) => void;
   autoFocusName?: boolean;
   /** Shows this location read-only instead of the project/folder picker. */
-  lockedLocation?: { name?: string; repoRoot: string };
+  lockedLocation?: { name?: string; repoRoot: string | null };
 }
 
 export function TemplateConfigFields({
@@ -165,19 +175,35 @@ export function TemplateConfigFields({
   onPromptChange,
   autoFocusName,
   lockedLocation,
+  target,
 }: TemplateConfigFieldsProps): JSX.Element {
   const effortId = useId();
   const {
     options: modelOptions,
     savedOption,
     loading: modelCatalogLoading,
-  } = useAgentModelCatalog(agentType);
+  } = useAgentModelCatalog(
+    agentType,
+    true,
+    target
+      ? { data: target.data.info?.catalog, loading: target.models.loading }
+      : undefined
+  );
   const {
     history: cwdHistory,
     removableHistory: removableCwdHistory,
     historyMetadata: cwdHistoryMetadata,
     remove: removeCwdHistory,
   } = useCwdHistory();
+
+  const historyUrl = target?.launch.target?.historyUrl
+    ? `${target.launch.target.historyUrl}?${new URLSearchParams({ candidates: JSON.stringify(cwdHistory) })}`
+    : "";
+  const folderHistory = useQuery({
+    queryKey: ["launch-folder-history", historyUrl],
+    enabled: Boolean(target && historyUrl),
+    queryFn: () => api<{ projects: string[] }>(historyUrl),
+  });
 
   const detectedArgs = useMemo(
     () => (prompt ? parseTemplateArgs(prompt) : []),
@@ -186,39 +212,41 @@ export function TemplateConfigFields({
 
   return (
     <div className="space-y-3">
-      <AgentConfigRow
-        showModel={modelOptions.length > 0 || modelCatalogLoading}
-      >
-        <AgentTypeSelect
-          label="Agent type"
-          // The template detail page keeps this form mounted behind the launch
-          // dialog, so both agent-type selects need distinct ids.
-          id="template-config-agent-type"
-          value={agentType}
-          onChange={(nextAgentType) => {
-            onAgentTypeChange(nextAgentType);
-            onModelChange(null);
-            onEffortChange(null);
-          }}
-          agentTypes={enabledAgentTypes}
+      {target ? (
+        <RunnerPicker
+          targets={target.launch.list.data ?? []}
+          value={target.launch.key}
+          onChange={target.choose}
         />
-        {modelOptions.length > 0 || modelCatalogLoading ? (
-          <AgentModelSelect
-            value={model}
-            options={modelOptions}
-            savedOption={savedOption(model)}
-            onChange={onModelChange}
-            loading={modelCatalogLoading}
-          />
-        ) : null}
-        <AgentEffortSelect
-          model={model}
-          value={effort ?? null}
-          onChange={onEffortChange}
-          agentType={agentType}
-          id={`template-config-effort-${effortId}`}
-        />
-      </AgentConfigRow>
+      ) : null}
+      {target ? (
+        <LaunchTargetError queries={[target.launch.list, target.data]} />
+      ) : null}
+      <AgentEngineFields
+        className="md:col-span-2"
+        idPrefix={`template-config-${effortId}`}
+        typeLabel="Agent type"
+        agentType={agentType}
+        onAgentTypeChange={(nextAgentType) => {
+          onAgentTypeChange(nextAgentType);
+          onModelChange(null);
+          onEffortChange(null);
+        }}
+        agentTypes={target?.data.info?.agentTypes ?? enabledAgentTypes}
+        target={{
+          name: target?.launch.target?.name,
+          engines: target?.data.info?.engineOptions ?? null,
+          engineSettingsUrl: target?.launch.target?.engineSettingsUrl,
+          effort: target?.data.effort,
+        }}
+        model={model}
+        onModelChange={onModelChange}
+        modelOptions={modelOptions}
+        modelLoading={modelCatalogLoading}
+        savedOption={savedOption(model)}
+        effort={effort ?? null}
+        onEffortChange={onEffortChange}
+      />
 
       <Field label="Name">
         <Input
@@ -237,7 +265,16 @@ export function TemplateConfigFields({
         />
       </Field>
 
-      {lockedLocation ? (
+      {target?.launch.target?.location.folders === false ? (
+        <RunnerProjectPicker
+          searchUrl={target.launch.target.location.repositorySearchUrl}
+          projects={target.launch.target.location.projects ?? []}
+          projectId={projectId ?? null}
+          loading={target.launch.list.isLoading}
+          error={Boolean(target.launch.target.location.error)}
+          onProject={(id) => onProjectChange?.(id, "")}
+        />
+      ) : lockedLocation ? (
         <div className="space-y-1.5" data-testid="locked-location">
           <p className="text-body-sm font-medium">Project</p>
           <Panel className="py-2 text-body-md">
@@ -253,15 +290,45 @@ export function TemplateConfigFields({
         <div className="space-y-1">
           <ProjectLocation
             projectId={projectId}
+            projectPicker={
+              target?.launch.target?.location.repositorySearchUrl ? (
+                <RunnerProjectPicker
+                  searchUrl={target.launch.target.location.repositorySearchUrl}
+                  projects={target.launch.target.location.projects ?? []}
+                  projectId={projectId ?? null}
+                  loading={target.launch.list.isLoading}
+                  error={Boolean(target.launch.target.location.error)}
+                  onProject={(id) =>
+                    onProjectChange?.(
+                      id,
+                      target.launch.target?.location.projects?.find(
+                        (p) => p.id === id
+                      )?.repoRoot ?? ""
+                    )
+                  }
+                />
+              ) : undefined
+            }
             onChange={(p) =>
               onProjectChange?.(p?.id ?? null, p?.repoRoot ?? directory)
             }
           >
             <PathInput
+              pathInfoUrl={
+                target ? (target.launch.target?.pathInfoUrl ?? "") : undefined
+              }
+              pathCompletionsUrl={
+                target
+                  ? (target.launch.target?.pathCompletionsUrl ?? "")
+                  : undefined
+              }
               value={directory}
               onChange={onDirectoryChange}
               placeholder="/path/to/repo"
-              history={cwdHistory}
+              history={
+                target ? (folderHistory.data?.projects ?? []) : cwdHistory
+              }
+              historyUrl={target ? historyUrl : undefined}
               removableHistory={removableCwdHistory}
               historyMetadata={cwdHistoryMetadata}
               onRemoveHistory={removeCwdHistory}
@@ -272,6 +339,11 @@ export function TemplateConfigFields({
 
       <AgentPersonaSelect
         cwd={directory}
+        endpoint={
+          target && (directory.trim() || projectId)
+            ? (target.data.data?.personasUrl ?? "")
+            : undefined
+        }
         value={persona ?? null}
         onChange={onPersonaChange}
       />
@@ -279,6 +351,8 @@ export function TemplateConfigFields({
       <>
         <TemplateWorktreeOption
           checked={useWorktree}
+          branchesUrl={target?.data.branchesUrl}
+          defaultBaseBranch={target?.data.defaultBaseBranch}
           cwd={directory}
           baseBranch={baseBranch}
           branchName={branchName}

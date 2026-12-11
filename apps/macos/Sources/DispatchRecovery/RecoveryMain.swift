@@ -98,6 +98,8 @@ import DispatchCore
                     guard Date() < j.deadline else { throw ConfigurationError("Sparkle activation did not complete before its deadline.") }
                     try NativeRecoveryStore.verifySignedApp(URL(fileURLWithPath: j.appPath))
                     try NativeRecoveryStore.requireCompatibleApp(URL(fileURLWithPath: j.appPath))
+                    // A pathologically slow start rolls back to the healthy previous version;
+                    // readiness is event-based and never waits out this budget on success.
                     j.phase = .probation; j.deadline = Date(timeIntervalSinceNow: 180); try store.save(j); tracker = RecoveryDeadline()
                 }
                 if j.phase == .probation {
@@ -146,6 +148,7 @@ import DispatchCore
         let worker = Process(); worker.executableURL = app.appendingPathComponent("Contents/MacOS/Dispatch Worker")
         worker.arguments = ["--worker"]
         worker.environment = ["PATH": "/usr/bin:/bin", "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
+                              "TMPDIR": try RunnerRuntime.temporaryDirectory(),
                               "DISPATCH_UPDATE_RECOVERY_ID": journal.id, "DISPATCH_UPDATE_RECOVERY_NONCE": journal.nonce]
         let log = try RecoveryWorkerLog(url: store.workerLog(journal))
         defer { log.close() }

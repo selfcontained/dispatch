@@ -1,3 +1,4 @@
+import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import type { BlockFormData } from "@dispatch/shared";
 import {
   registerPullRequestRiskTool,
@@ -8,6 +9,7 @@ import type { ScheduledMessageService } from "../../scheduled-messages/service.j
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import * as z from "zod/v4";
 
@@ -39,7 +41,8 @@ import {
   registerPersonaInteractionTools,
   type LaunchPersonaAgentType,
 } from "./persona-interaction-tools.js";
-import { loadRepoTools, type RepoToolParam } from "./repo-tools.js";
+import { type RepoToolDefinition, type RepoToolParam } from "./repo-tools.js";
+import type { PersonaFiles } from "../../personas/authoring.js";
 import { jsonText } from "./response.js";
 import { toToolError } from "./tool-error.js";
 import { registerStreamTools } from "./stream-tools.js";
@@ -105,6 +108,8 @@ const AGENT_TOOLS = new Set([
   "list_agents",
   "get_pull_request_risk",
   "launch_agent",
+  "list_runners",
+  "list_projects",
   "launch_owner_reviews",
   "archive_agent",
   "post",
@@ -175,6 +180,8 @@ const JOB_TOOLS = new Set([
   "job_log",
   "list_agents",
   "launch_agent",
+  "list_runners",
+  "list_projects",
   "launch_owner_reviews",
   "archive_agent",
   "post",
@@ -285,11 +292,19 @@ export type McpRequestContext = UsageCallbacks & {
   scheduledMessages?: ScheduledMessageService;
   agent: McpAgent | null;
   repoRoot: string | null;
+  discoverRepoTools?: () => Promise<RepoToolDefinition[]>;
+  toolsRoot?: string;
+  brainRepoRoot?: string | null;
   worktreeRoot: string | null;
+  /** Current workspace when it can identify a project on the controller. */
+  taskWorkspaceKey?: string | null;
+  /** Persona authoring through the caller's checkout on its runner. */
+  personaFiles?: PersonaFiles;
+  personaWrites?: boolean;
   /**
    * Publishes `agent.tool_invoked` for every tool call on this server
    * (dynamic repo tools included). Optional so
-   * the token-less `/api/mcp` route and unit tests can omit it.
+   * unit tests can omit it.
    */
   publishUiEvent?: (event: ToolInvokedEvent) => void;
   /** The stream: post / update / react. */
@@ -330,6 +345,7 @@ export type McpRequestContext = UsageCallbacks & {
       personas?: string[];
     }
   ) => Promise<import("../../personas/codeowners.js").OwnerReviewResult>;
+  listSessionPersonas?: boolean;
   listPersonas?: (agentCwd: string) => Promise<
     | Array<{ slug: string; name: string; description: string }>
     | {
@@ -372,6 +388,8 @@ export type McpRequestContext = UsageCallbacks & {
   deletePersonality?: (id: string) => Promise<void>;
   setActivePersonality?: (id: string) => Promise<void>;
   clearActivePersonality?: () => Promise<void>;
+  listLaunchRunners?: () => Promise<unknown>;
+  listLaunchProjects?: () => Promise<unknown>;
   launchAgent?: (
     agentId: string,
     input: {
@@ -387,6 +405,8 @@ export type McpRequestContext = UsageCallbacks & {
       templateId?: string;
       templateArgs?: Record<string, string>;
       cwd?: string;
+      projectId?: string;
+      runner?: string;
       child?: boolean;
     }
   ) => Promise<{ agentId: string; name: string; note?: string }>;
@@ -426,15 +446,39 @@ export type McpRequestContext = UsageCallbacks & {
 export async function handleMcpRequest(
   req: IncomingMessage,
   res: ServerResponse,
-  parsedBody?: unknown,
-  context: McpRequestContext = {
-    agent: null,
-    repoRoot: null,
-    worktreeRoot: null,
-  }
+  parsedBody: unknown,
+  context: McpRequestContext
 ): Promise<void> {
   const requestWork = new Set<Promise<unknown>>();
-  const server = await createDispatchMcpServer(context, requestWork);
+  let server: McpServer;
+  try {
+    server = await createDispatchMcpServer(context, requestWork);
+  } catch (error) {
+    if (!(error instanceof RunnerCallError) || error.code !== "too_large")
+      throw error;
+    // Routes have already hijacked the response before catalog discovery.
+    // Send the manifest diagnostic explicitly instead of leaving initialization open.
+    const id =
+      parsedBody &&
+      typeof parsedBody === "object" &&
+      "id" in parsedBody &&
+      (typeof parsedBody.id === "string" || typeof parsedBody.id === "number")
+        ? parsedBody.id
+        : null;
+    res.writeHead(413, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        error: {
+          code: -32000,
+          message: error.message,
+          data: { code: error.code },
+        },
+      })
+    );
+    return;
+  }
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
   });
@@ -450,6 +494,66 @@ export async function handleMcpRequest(
     // The SDK dispatches callbacks without awaiting them. A closed transport
     // is not settlement: tools may still be writing after the client leaves.
     while (requestWork.size) await Promise.allSettled([...requestWork]);
+  }
+}
+
+/** Web-standard entry for runner upcalls; it never fabricates a Node HTTP request. */
+export async function handleWebMcpRequest(
+  request: Request,
+  parsedBody: unknown,
+  context: McpRequestContext,
+  responseFinished: Promise<void>
+): Promise<Response> {
+  const requestWork = new Set<Promise<unknown>>();
+  let server: McpServer;
+  try {
+    server = await createDispatchMcpServer(context, requestWork);
+  } catch (error) {
+    if (!(error instanceof RunnerCallError) || error.code !== "too_large")
+      throw error;
+    const id =
+      parsedBody &&
+      typeof parsedBody === "object" &&
+      "id" in parsedBody &&
+      (typeof parsedBody.id === "string" || typeof parsedBody.id === "number")
+        ? parsedBody.id
+        : null;
+    return Response.json(
+      {
+        jsonrpc: "2.0",
+        id,
+        error: {
+          code: -32000,
+          message: error.message,
+          data: { code: error.code },
+        },
+      },
+      { status: 413 }
+    );
+  }
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+  });
+  const close = () => {
+    void transport.close();
+    void server.close();
+  };
+  request.signal.addEventListener("abort", close, { once: true });
+  await server.connect(transport);
+  if (request.signal.aborted) close();
+  void responseFinished
+    .then(async () => {
+      request.signal.removeEventListener("abort", close);
+      close();
+      // Lost delivery does not cancel already-admitted tool work.
+      while (requestWork.size) await Promise.allSettled([...requestWork]);
+    })
+    .catch(() => {});
+  try {
+    return await transport.handleRequest(request, { parsedBody });
+  } catch (error) {
+    close();
+    throw error;
   }
 }
 
@@ -563,7 +667,10 @@ export async function createDispatchMcpServer(
       parentAgentId: context.agent.parentAgentId,
       worktreeRoot: context.worktreeRoot,
       repoRoot: context.repoRoot,
+      personaFiles: context.personaFiles,
+      personaWrites: context.personaWrites,
       listPersonas: context.listPersonas,
+      listSessionPersonas: context.listSessionPersonas,
       launchOwnerReviews: context.launchOwnerReviews,
     });
   }
@@ -585,6 +692,8 @@ export async function createDispatchMcpServer(
     registerAgentLaunchTools(server, allowed, {
       agentId: context.agent.id,
       launchAgent: context.launchAgent,
+      listLaunchRunners: context.listLaunchRunners,
+      listLaunchProjects: context.listLaunchProjects,
     });
   }
 
@@ -613,8 +722,11 @@ export async function createDispatchMcpServer(
   }
 
   // ── Brain tools (shared memory for agents) ────────────────────────
-  if (context.agent && context.repoRoot && context.brainStore) {
-    const brainRepoRoot = context.repoRoot;
+  const brainRepoRoot =
+    context.brainRepoRoot === undefined
+      ? context.repoRoot
+      : context.brainRepoRoot;
+  if (context.agent && brainRepoRoot && context.brainStore) {
     registerBrainTools(server, allowed, {
       repoRoot: brainRepoRoot,
       agentId: context.agent.id,
@@ -638,7 +750,13 @@ export async function createDispatchMcpServer(
       resolveProject: () =>
         taskService.projectForAgent(
           // The routes set the agent's cwd to its current workspace.
-          taskScopeInput(agent.projectId, agent.cwd, context.repoRoot)
+          taskScopeInput(
+            agent.projectId,
+            context.taskWorkspaceKey === undefined
+              ? agent.cwd
+              : context.taskWorkspaceKey,
+            context.repoRoot
+          )
         ),
       service: taskService,
     });
@@ -666,9 +784,10 @@ export async function createDispatchMcpServer(
     registerJobTools(server, context.agent.id, context.jobTools);
   }
 
-  const toolsRoot = context.worktreeRoot ?? context.repoRoot;
-  if (context.agent && toolsRoot) {
-    const allRepoTools = await loadRepoTools(toolsRoot);
+  const toolsRoot =
+    context.toolsRoot ?? context.worktreeRoot ?? context.repoRoot;
+  if (context.agent && toolsRoot && context.discoverRepoTools) {
+    const allRepoTools = await context.discoverRepoTools();
     const scope = context.toolScope ?? "agent";
     const repoTools = allRepoTools.filter(
       (tool) => !tool.scope || tool.scope.includes(scope)
@@ -681,12 +800,13 @@ export async function createDispatchMcpServer(
           description: tool.description,
           inputSchema,
         },
-        async (args) => {
+        async (args, { signal }) => {
           try {
             const result = await tool.run({
               agentId: context.agent!.id,
               repoRoot: toolsRoot,
               params: args as Record<string, unknown>,
+              signal,
             });
             // `message` is the command's stdout, which is already the text
             // content — carrying it in the structured payload too sent every

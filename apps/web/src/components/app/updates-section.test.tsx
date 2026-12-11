@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { api } from "@/lib/api";
 import type {
   ReleaseInfo,
   UseReleaseStreamResult,
@@ -85,7 +86,6 @@ function stubHook(overrides: Partial<ReleaseUpdates> = {}): void {
     return {
       status: { tag: "v1.0.0", deployedAt: null },
       infoProgress: null,
-      postRestartPolling: false,
       versionInfo: {
         releaseTag: "v1.0.0",
         version: "1.0.0",
@@ -96,21 +96,18 @@ function stubHook(overrides: Partial<ReleaseUpdates> = {}): void {
       versionInfoError: false,
       notesExpanded: false,
       channel: "stable",
-      showV2: false,
       channelStatus: { state: "idle" },
       autoUpdateMode: "check",
       autoUpdateStatus: { state: "idle" },
       infoLoading: false,
       infoError: null,
+      updateStarting: false,
       updateError: null,
       preferencesError: undefined,
       lastCheckMessage: null,
       displayInfo: null,
       updateJob: null,
-      isDone: false,
-      isFailed: false,
-      isRestarting: false,
-      showTakeover: false,
+      updatedTag: null,
       ...handlers,
       ...overrides,
     };
@@ -121,13 +118,86 @@ function renderSection(): void {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
-  client.setQueryData(["system-engines"], { engines: [], canManage: false });
+  client.setQueryData(["engine-status", "runnerId=fixture-default"], {
+    engines: [],
+    canManage: false,
+  });
   render(
     <QueryClientProvider client={client}>
       <UpdatesSection stream={{} as UseReleaseStreamResult} />
     </QueryClientProvider>
   );
 }
+
+it.each(["stable", "preview"] as const)(
+  "shows a background update on saved channel %s without a manual check",
+  async (channel) => {
+    const { useReleaseUpdates: realHook } = await vi.importActual<
+      typeof import("@/hooks/use-release-updates")
+    >("@/hooks/use-release-updates");
+    hookMock.mockImplementation(realHook);
+    const { api } = await import("@/lib/api");
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === "/api/v1/app/version") return { version: "2.0.0" };
+      if (path === "/api/v1/release/channel") return { channel };
+      if (path === "/api/v1/release/auto-update-mode") return { mode: "check" };
+      if (path === "/api/v1/release/cached-info")
+        return {
+          snapshot: makeInfo({
+            channel,
+            currentTag: "v2.0.0",
+            latestTag: "v2.0.1",
+          }),
+        };
+      if (path.includes("recovery")) return [];
+      return { engines: [], canManage: false };
+    });
+    renderSection();
+    expect(await screen.findByTestId("update-button")).toBeTruthy();
+    // The v2 beta channel is closed: only the two normal channels remain.
+    expect(screen.queryByText("v2 beta")).toBeNull();
+    expect(
+      screen.getByRole("radio", {
+        name: channel === "stable" ? "Stable" : "Preview",
+      })
+    ).toBeTruthy();
+    expect(
+      vi
+        .mocked(api)
+        .mock.calls.some(([path]) => path === "/api/v1/release/info")
+    ).toBe(false);
+  }
+);
+
+it.each(["stable", "preview"] as const)(
+  "preserves plain-build cache filtering for %s",
+  async (channel) => {
+    const { useReleaseUpdates: realHook } = await vi.importActual<
+      typeof import("@/hooks/use-release-updates")
+    >("@/hooks/use-release-updates");
+    hookMock.mockImplementation(realHook);
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === "/api/v1/app/version") return { version: "1.8.1" };
+      if (path === "/api/v1/release/channel") return { channel };
+      if (path === "/api/v1/release/auto-update-mode") return { mode: "check" };
+      if (path === "/api/v1/release/cached-info")
+        return {
+          snapshot: makeInfo({ channel }),
+        };
+      if (path.includes("recovery")) return [];
+      return { engines: [], canManage: false };
+    });
+    renderSection();
+    expect(await screen.findByTestId("update-button")).toBeTruthy();
+    expect(
+      screen
+        .getByRole("radio", {
+          name: channel === "stable" ? "Stable" : "Preview",
+        })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+  }
+);
 
 it("keeps web installation controls out of app-managed installations", () => {
   stubHook({
@@ -176,6 +246,10 @@ afterEach(() => {
   cleanup();
   Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   hookMock.mockReset();
+  vi.mocked(api).mockImplementation(async () => ({
+    engines: [],
+    canManage: false,
+  }));
   for (const handler of Object.values(handlers)) handler.mockReset();
 });
 
@@ -191,7 +265,7 @@ describe("installing an available update", () => {
 
   it("asks before updating from 1.x onto v2, and only then updates", async () => {
     stubHook({
-      displayInfo: makeInfo({ latestTag: "v2.0.0-beta.1", channel: "v2" }),
+      displayInfo: makeInfo({ latestTag: "v2.0.0", channel: "preview" }),
     });
     renderSection();
 
@@ -204,10 +278,8 @@ describe("installing an available update", () => {
       "Rolling back requires the backup, kept 30 days"
     );
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Update to v2.0.0-beta.1" })
-    );
-    expect(handlers.handleUpdate).toHaveBeenCalledWith("v2.0.0-beta.1");
+    fireEvent.click(screen.getByRole("button", { name: "Update to v2.0.0" }));
+    expect(handlers.handleUpdate).toHaveBeenCalledWith("v2.0.0");
     await waitFor(() =>
       expect(screen.queryByTestId("v2-update-confirm")).toBeNull()
     );
@@ -231,24 +303,23 @@ describe("installing an available update", () => {
     expect(details.textContent).toContain("New major");
     expect(details.textContent).toContain("You have");
     expect(details.textContent).toContain("v1.0.0");
-    expect(details.textContent).toContain("Released");
     expect(details.textContent).toContain("Migrates your database");
+    // The card above already carries the release link.
     expect(
-      screen.getByRole("link", { name: "Release notes" }).getAttribute("href")
+      screen.getByRole("link", { name: "What’s new" }).getAttribute("href")
     ).toBe("https://example.test/releases/v2.0.0");
     expect(handlers.handleUpdate).not.toHaveBeenCalled();
   });
 
-  it("keeps the plain release row for an update within one major", () => {
+  it("adds no major details for an update within one major", () => {
     stubHook({ displayInfo: makeInfo() });
     renderSection();
     expect(screen.queryByTestId("major-update-details")).toBeNull();
-    screen.getByRole("link", { name: "View release on GitHub" });
   });
 
   it("does nothing when the v2 confirmation is cancelled", async () => {
     stubHook({
-      displayInfo: makeInfo({ latestTag: "v2.0.0-beta.1", channel: "v2" }),
+      displayInfo: makeInfo({ latestTag: "v2.0.0", channel: "preview" }),
     });
     renderSection();
 
@@ -276,23 +347,17 @@ describe("installing an available update", () => {
   });
 });
 
-describe("an update in flight takes over the section", () => {
-  // Leaving the settings column mounted underneath a running update is how a
-  // second update gets launched on top of the first one.
-  it("replaces the controls while an update runs", () => {
-    stubHook({
-      displayInfo: makeInfo(),
-      updateJob: UPDATE_JOB,
-      showTakeover: true,
-    });
+describe("an update in flight", () => {
+  // A second update must not be launchable on top of the first.
+  it("runs in the card, with nothing else to press", () => {
+    stubHook({ displayInfo: makeInfo(), updateJob: UPDATE_JOB });
     renderSection();
 
     expect(screen.queryByTestId("update-button")).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Check for updates" })
     ).toBeNull();
-    expect(screen.getByText("Fetching")).toBeTruthy();
-    expect(screen.getByText("Deploying")).toBeTruthy();
+    expect(screen.getByText("Downloading v1.1.0")).toBeTruthy();
   });
 });
 
@@ -321,9 +386,9 @@ describe("checking for updates", () => {
     stubHook({ infoError: "github unreachable" });
     renderSection();
 
-    fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(handlers.handleCheckForUpdates).toHaveBeenCalled();
-    expect(screen.getByText("github unreachable")).toBeTruthy();
+    expect(screen.getByText(/github unreachable/)).toBeTruthy();
   });
 });
 
@@ -362,4 +427,38 @@ describe("preferences and reload", () => {
     fireEvent.click(screen.getByTestId("auto-update-mode-switch"));
     expect(handlers.handleAutoUpdateModeChange).toHaveBeenCalledWith("off");
   });
+});
+
+it("shows a retry as starting, with nothing of the failure left", () => {
+  stubHook({
+    updateJob: { ...UPDATE_JOB, phase: "failed", error: "Download failed" },
+    updateStarting: true,
+  });
+  renderSection();
+
+  const card = screen.getByTestId("update-card");
+  expect(card.dataset.updateState).toBe("available");
+  expect(card.textContent).toContain("Update available");
+  expect(card.textContent).toContain("Starting update…");
+  expect(card.textContent).not.toContain("Update didn’t finish");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByTestId("update-button").hasAttribute("disabled")).toBe(
+    true
+  );
+});
+
+it("asks again before retrying a failed update onto v2", () => {
+  stubHook({
+    updateJob: {
+      ...UPDATE_JOB,
+      phase: "failed",
+      tag: "v2.0.0-beta.1",
+      error: "Download failed",
+    },
+  });
+  renderSection();
+
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(handlers.handleUpdate).not.toHaveBeenCalled();
+  expect(screen.getByTestId("v2-update-confirm")).toBeTruthy();
 });

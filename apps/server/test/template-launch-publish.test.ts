@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 /** The launch route publishes the client agent payload. */
 import {
   afterAll,

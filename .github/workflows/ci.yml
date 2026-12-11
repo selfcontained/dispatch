@@ -18,8 +18,15 @@ jobs:
   # whereas a step that is skipped here still leaves `ci` as the one result.
   ci:
     runs-on: self-hosted
+    # Baseline is ~10 minutes; lower to 5 after the fixture rewrites land.
+    timeout-minutes: 15
 
     steps:
+      - name: Start CI clock
+        run: |
+          echo "DISPATCH_CI_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+          echo "DISPATCH_CI_TIMINGS=$RUNNER_TEMP/dispatch-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.jsonl" >> "$GITHUB_ENV"
+
       # PR metadata is independently required and checks current title/body.
       # Keep the code job's required identity static on every subscribed event.
       - uses: actions/checkout@v6
@@ -55,6 +62,9 @@ jobs:
       - name: Test owned command cleanup
         run: node --test scripts/run-owned.test.mjs
 
+      - name: Test parallel test lanes
+        run: node --test scripts/test-lanes.test.mjs
+
       - uses: pnpm/action-setup@v6
         with:
           version: 9.15.9
@@ -71,8 +81,20 @@ jobs:
           echo "container=$CONTAINER" >> "$GITHUB_OUTPUT"
           PORT=$((RANDOM % 10000 + 10000))
           echo "port=$PORT" >> "$GITHUB_OUTPUT"
+          # A runner runs one job at a time, so a container it labelled is
+          # left from an earlier job whose stop step never ran (a cancelled
+          # job the runner lost). RUNNER_TEMP lives in the runner install's
+          # own work directory, so the key is unique per installation even
+          # when two registrations share a RUNNER_NAME.
+          CI_RUNNER_KEY="${RUNNER_NAME:-}@${RUNNER_TEMP:-}"
+          if [ -n "${RUNNER_NAME:-}" ] && [ -n "${RUNNER_TEMP:-}" ]; then
+            for stale in $(docker ps -aq --filter "label=dev.dispatch.ci-runner=$CI_RUNNER_KEY"); do
+              docker rm -f -v "$stale" >/dev/null || true
+            done
+          fi
           docker run --rm -d \
             --name "$CONTAINER" \
+            --label "dev.dispatch.ci-runner=$CI_RUNNER_KEY" \
             -e POSTGRES_USER=dispatch \
             -e POSTGRES_PASSWORD=dispatch \
             -e POSTGRES_DB=postgres \
@@ -89,8 +111,6 @@ jobs:
       - name: Test CI event policy
         run: node --test scripts/ci-event-policy.test.mjs
 
-      # This guard runs for every PR, including the docs fast path. It reads
-      # ownership definitions from the PR head, not the merge checkout.
       - name: Require explicit PR owner coverage
         run: bun scripts/ci-owner-coverage.ts
         env:
@@ -116,12 +136,16 @@ jobs:
         run: node scripts/run-owned.mjs pnpm run ci
         env:
           E2E_SKIP_WEB_BUILD: "1"
+          E2E_SKIP_BROWSER_INSTALL: "1"
           DISPATCH_TEST_POSTGRES_CONTAINER: ${{ steps.postgres.outputs.container }}
           TEST_DATABASE_URL: postgres://dispatch:dispatch@127.0.0.1:${{ steps.postgres.outputs.port }}/postgres
 
       - name: Build Bun binaries
         if: steps.scope.outputs.scope != 'docs'
         run: node scripts/run-owned.mjs pnpm run build:bun
+        env:
+          # CI checks already produced the web build used by the E2E tests.
+          DISPATCH_BUN_REUSE_WEB_DIST: "1"
 
       - name: Smoke test compiled binary for host platform
         if: steps.scope.outputs.scope != 'docs'
@@ -156,3 +180,7 @@ jobs:
       - name: Stop Postgres
         if: always()
         run: docker stop ${{ steps.postgres.outputs.container }} 2>/dev/null || true
+
+      - name: Report CI time budget
+        if: always()
+        run: node scripts/ci-phases.mjs --report

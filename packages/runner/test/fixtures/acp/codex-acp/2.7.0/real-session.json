@@ -1,0 +1,238 @@
+{
+  "provenance": {
+    "kind": "real",
+    "engine": "codex",
+    "recordedAt": "2026-12-04",
+    "model": "gpt-6-luna",
+    "notes": "Noncontiguous excerpts of the recorded session; repeated events removed and payload prefixes retained. See ../../README.md."
+  },
+  "initialize": {
+    "protocolVersion": 1,
+    "agentInfo": {
+      "name": "@agentclientprotocol/codex-acp",
+      "title": "Codex",
+      "version": "2.7.0"
+    }
+  },
+  "notifications": [
+    {
+      "update": {
+        "sessionUpdate": "notice",
+        "severity": "warning",
+        "title": "This session was recorded with model `gpt-6-luna` but is resuming with `gpt-6-astra`. Consider switc"
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "usage_update",
+        "used": 32973,
+        "size": 258400
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "config_option_update",
+        "configOptions": [
+          {
+            "id": "model",
+            "name": "Model",
+            "description": "Model Codex uses for the session",
+            "category": "model",
+            "type": "select",
+            "currentValue": "gpt-6-luna",
+            "options": [
+              {
+                "value": "gpt-6.2-sol",
+                "name": "6.2 Sol",
+                "description": "Fast, go-to model for coding and everyday work."
+              }
+            ]
+          },
+          {
+            "id": "reasoning_effort",
+            "name": "Reasoning effort",
+            "description": "How much reasoning effort the model should use",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "medium",
+            "options": [
+              {
+                "value": "low",
+                "name": "Low",
+                "description": "Fast responses with lighter reasoning"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
+        "content": {
+          "type": "text",
+          "text": "Hello"
+        }
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "exec-00000000-0000-4000-8000-000000000006",
+        "kind": "edit",
+        "title": "Editing files",
+        "status": "in_progress",
+        "content": [
+          {
+            "type": "diff",
+            "oldText": "after\n",
+            "newText": "",
+            "path": "/workspace/sample.txt"
+          }
+        ]
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "exec-00000000-0000-4000-8000-000000000006",
+        "status": "completed"
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
+        "content": {
+          "type": "text",
+          "text": "Done"
+        }
+      }
+    }
+  ],
+  "promptResponses": [
+    {
+      "stopReason": "end_turn",
+      "usage": {
+        "totalTokens": 243487,
+        "inputTokens": 5403,
+        "cachedReadTokens": 237824,
+        "cachedWriteTokens": 0,
+        "outputTokens": 260,
+        "thoughtTokens": 0
+      },
+      "_meta": {
+        "quota": {
+          "model_usage": [
+            {
+              "model": "gpt-6-luna"
+            }
+          ]
+        },
+        "dispatch/turn": {
+          "turnId": "00000000-0000-4000-8000-000000000002"
+        }
+      }
+    }
+  ],
+  "configResponses": [],
+  "expected": [
+    {
+      "type": "notice",
+      "title": "This session was recorded with model `gpt-6-luna` but is resuming with `gpt-6-astra`. Consider switc",
+      "severity": "warning"
+    },
+    {
+      "type": "context_usage",
+      "used": 32973,
+      "size": 258400
+    },
+    {
+      "type": "settings",
+      "settings": [
+        {
+          "id": "model",
+          "name": "Model",
+          "description": "Model Codex uses for the session",
+          "role": "model",
+          "kind": "select",
+          "current": "gpt-6-luna",
+          "choices": [
+            {
+              "value": "gpt-6.2-sol",
+              "name": "6.2 Sol",
+              "description": "Fast, go-to model for coding and everyday work."
+            }
+          ]
+        },
+        {
+          "id": "reasoning_effort",
+          "name": "Reasoning effort",
+          "description": "How much reasoning effort the model should use",
+          "role": "effort",
+          "kind": "select",
+          "current": "medium",
+          "choices": [
+            {
+              "value": "low",
+              "name": "Low",
+              "description": "Fast responses with lighter reasoning"
+            }
+          ]
+        }
+      ],
+      "source": "engine"
+    },
+    {
+      "type": "message_chunk",
+      "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
+      "part": {
+        "type": "text",
+        "text": "Hello"
+      }
+    },
+    {
+      "type": "tool_call",
+      "id": "exec-00000000-0000-4000-8000-000000000006",
+      "title": "Editing files",
+      "kind": "edit",
+      "status": "in_progress",
+      "content": [
+        {
+          "type": "diff",
+          "path": "/workspace/sample.txt",
+          "oldText": "after\n",
+          "newText": ""
+        }
+      ],
+      "locations": []
+    },
+    {
+      "type": "tool_call_update",
+      "id": "exec-00000000-0000-4000-8000-000000000006",
+      "status": "completed"
+    },
+    {
+      "type": "message_chunk",
+      "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
+      "part": {
+        "type": "text",
+        "text": "Done"
+      }
+    }
+  ],
+  "expectedSettings": [],
+  "expectedUsage": [
+    {
+      "inputTokens": 5403,
+      "outputTokens": 260,
+      "totalTokens": 243487,
+      "thoughtTokens": 0,
+      "cachedReadTokens": 237824,
+      "cachedWriteTokens": 0
+    }
+  ]
+}

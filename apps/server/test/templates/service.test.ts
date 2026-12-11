@@ -1,7 +1,21 @@
+import path from "node:path";
+import os from "node:os";
+import {
+  SEEDED_RUNNER_IDENTITIES,
+  type RunnerIdentityFixture as RunnerIdentitySnapshot,
+} from "../setup-runner-identity.js";
+import { loadRunnerDirectory } from "../helpers/runner-host-public.js";
+
+import { storedLocation } from "../helpers/runner-host-public.js";
+import { testCheckoutRunners } from "../helpers/public-checkout-runner.js";
+import { teachKnownSeedCatalogs } from "../helpers/model-catalog-validation.js";
+import { beforeEach as beforeKnownCatalog } from "vitest";
+beforeKnownCatalog(teachKnownSeedCatalogs);
 import { describe, expect, it, vi } from "vitest";
 
 import * as personaResolver from "../../src/personas/resolve.js";
 import type { AgentRecord } from "../../src/agents/types.js";
+import { resolveSavedTarget } from "../helpers/runner-host-public.js";
 import { TemplateService } from "../../src/templates/service.js";
 import type { TemplateRecord } from "../../src/templates/store.js";
 
@@ -76,7 +90,10 @@ describe("TemplateService.launchTemplate", () => {
     const createAgent = vi.fn(async () => buildAgent());
     const service = new TemplateService(
       {} as never,
-      { createAgent } as never,
+      {
+        createAgent,
+        checkoutReadRunners: () => testCheckoutRunners(),
+      } as never,
       { info: vi.fn() } as never
     );
     vi.spyOn(service.store, "getTemplate").mockResolvedValue(buildTemplate());
@@ -94,7 +111,10 @@ describe("TemplateService.launchTemplate", () => {
     const createAgent = vi.fn(async () => buildAgent());
     const service = new TemplateService(
       {} as never,
-      { createAgent } as never,
+      {
+        createAgent,
+        checkoutReadRunners: () => testCheckoutRunners(),
+      } as never,
       { info: vi.fn() } as never
     );
 
@@ -119,7 +139,10 @@ describe("TemplateService.launchTemplate", () => {
     const createAgent = vi.fn(async () => buildAgent());
     const service = new TemplateService(
       {} as never,
-      { createAgent } as never,
+      {
+        createAgent,
+        checkoutReadRunners: () => testCheckoutRunners(),
+      } as never,
       { info: vi.fn() } as never
     );
 
@@ -146,7 +169,10 @@ describe("TemplateService.launchTemplate", () => {
     const createAgent = vi.fn(async () => buildAgent());
     const service = new TemplateService(
       {} as never,
-      { createAgent } as never,
+      {
+        createAgent,
+        checkoutReadRunners: () => testCheckoutRunners(),
+      } as never,
       { info: vi.fn() } as never
     );
     vi.spyOn(service.store, "getTemplate").mockResolvedValue(
@@ -176,7 +202,10 @@ describe("TemplateService.launchTemplate without a saved prompt", () => {
     const createAgent = vi.fn(async () => buildAgent());
     const service = new TemplateService(
       {} as never,
-      { createAgent } as never,
+      {
+        createAgent,
+        checkoutReadRunners: () => testCheckoutRunners(),
+      } as never,
       { info: vi.fn() } as never
     );
     vi.spyOn(service.store, "getTemplate").mockResolvedValue(
@@ -243,7 +272,10 @@ describe("TemplateService.launchTemplate model resolution", () => {
     const createAgent = vi.fn(async () => buildAgent());
     const service = new TemplateService(
       {} as never,
-      { createAgent } as never,
+      {
+        createAgent,
+        checkoutReadRunners: () => testCheckoutRunners(),
+      } as never,
       { info: vi.fn() } as never
     );
     vi.spyOn(service.store, "getTemplate").mockResolvedValue(template);
@@ -345,7 +377,7 @@ it("duplicates persona and project configuration through the existing creation v
   const createAgent = vi.fn();
   const service = new TemplateService(
     {} as never,
-    { createAgent } as never,
+    { createAgent, checkoutReadRunners: () => testCheckoutRunners() } as never,
     { info: vi.fn() } as never
   );
   const source = buildTemplate({
@@ -369,7 +401,7 @@ it("duplicates persona and project configuration through the existing creation v
     repoRoot: source.directory,
   } as never);
   const resolve = vi
-    .spyOn(personaResolver, "resolveLaunchPersona")
+    .spyOn(personaResolver, "resolvePersona")
     .mockResolvedValue({ slug: "builder" } as never);
   const create = vi.spyOn(service.store, "createTemplate").mockImplementation(
     async (config) =>
@@ -391,10 +423,15 @@ it("duplicates persona and project configuration through the existing creation v
     });
     expect(create).toHaveBeenCalledTimes(1);
     expect(resolve).toHaveBeenCalledWith(
-      source.directory,
+      {
+        kind: "folder",
+        placement: { runner: "local" },
+        cwd: source.directory,
+        source: "catalog",
+        runners: expect.any(Function),
+      },
       "builder",
-      "task",
-      "catalog"
+      "task"
     );
     expect(source).toEqual(snapshot);
     expect(createAgent).not.toHaveBeenCalled();
@@ -413,7 +450,10 @@ describe("template launch effort", () => {
     const createAgent = vi.fn(async () => buildAgent());
     const service = new TemplateService(
       {} as never,
-      { createAgent } as never,
+      {
+        createAgent,
+        checkoutReadRunners: () => testCheckoutRunners(),
+      } as never,
       { info: vi.fn() } as never
     );
     vi.spyOn(service.store, "getTemplate").mockResolvedValue(
@@ -433,7 +473,10 @@ describe("template launch effort", () => {
     const createAgent = vi.fn(async () => buildAgent());
     const service = new TemplateService(
       {} as never,
-      { createAgent } as never,
+      {
+        createAgent,
+        checkoutReadRunners: () => testCheckoutRunners(),
+      } as never,
       { info: vi.fn() } as never
     );
     vi.spyOn(service.store, "getTemplate").mockResolvedValue(
@@ -457,9 +500,11 @@ it.each([{ agentType: "opencode" as const }, { model: null }])(
     const { resolveTemplateLaunch } =
       await import("../../src/templates/resolve-launch.js");
     expect(
-      resolveTemplateLaunch(
-        buildTemplate({ agentType: "claude", model: "opus", effort: "max" }),
-        override
+      (
+        await resolveTemplateLaunch(
+          buildTemplate({ agentType: "claude", model: "opus", effort: "max" }),
+          override
+        )
       ).effort
     ).toBeNull();
   }
@@ -469,16 +514,56 @@ it("normalizes saved restricted templates and task runtime overrides to OpenCode
   const { resolveTemplateLaunch } =
     await import("../../src/templates/resolve-launch.js");
   expect(
-    resolveTemplateLaunch(
-      buildTemplate({ agentType: "opencode", fullAccess: false })
+    (
+      await resolveTemplateLaunch(
+        buildTemplate({ agentType: "opencode", fullAccess: false })
+      )
     ).fullAccess
   ).toBe(true);
   expect(
-    resolveTemplateLaunch(
-      buildTemplate({ agentType: "claude", fullAccess: false }),
-      { agentType: "opencode" }
+    (
+      await resolveTemplateLaunch(
+        buildTemplate({ agentType: "claude", fullAccess: false }),
+        { agentType: "opencode" }
+      )
     ).fullAccess
   ).toBe(true);
+});
+
+it("launches a saved Local repository-only template by project without a folder", async () => {
+  const createAgent = vi.fn(async () => buildAgent());
+  const service = new TemplateService(
+    {} as never,
+    { createAgent, checkoutReadRunners: () => testCheckoutRunners() } as never,
+    { info: vi.fn() } as never
+  );
+  vi.spyOn(service.store, "getTemplate").mockResolvedValue({
+    ...buildTemplate({ projectId: "repo", directory: "", prompt: "Work" }),
+    ...resolveSavedTarget("", { runner: "local", projectId: "repo" }),
+  });
+  await service.launchTemplate({ templateId: "tmpl_123", args: {} });
+  expect(createAgent).toHaveBeenCalledWith(
+    expect.objectContaining({ cwd: "", projectId: "repo" })
+  );
+});
+
+it("leaves an unpicked template base for the runner to resolve", async () => {
+  const { resolveTemplateLaunch } =
+    await import("../../src/templates/resolve-launch.js");
+  expect(
+    (
+      await resolveTemplateLaunch(
+        buildTemplate({ useWorktree: true, baseBranch: null })
+      )
+    ).baseBranch
+  ).toBeNull();
+  expect(
+    (
+      await resolveTemplateLaunch(
+        buildTemplate({ useWorktree: true, baseBranch: "master" })
+      )
+    ).baseBranch
+  ).toBe("master");
 });
 
 it.each([
@@ -518,6 +603,88 @@ it("retains the saved access setting on a same-engine Antigravity template launc
     fullAccess: true,
   });
   expect(
-    resolveTemplateLaunch(template, { agentType: "antigravity" }).fullAccess
+    (await resolveTemplateLaunch(template, { agentType: "antigravity" }))
+      .fullAccess
   ).toBe(true);
+});
+
+it.each([null, "another-runner"])(
+  "retains an existing folder template placement with default %s",
+  async (nextDefault) => {
+    const original = SEEDED_RUNNER_IDENTITIES;
+    const builtin = SEEDED_RUNNER_IDENTITIES.runners.find(
+      (row) => row.builtIn
+    )!.id;
+    const existing = buildTemplate(
+      resolveSavedTarget("/tmp/repo", { runner: builtin })
+    );
+    const service = new TemplateService(
+      {} as never,
+      {} as never,
+      { info: vi.fn() } as never
+    );
+    vi.spyOn(service.store, "getTemplate").mockResolvedValue(existing);
+    const update = vi
+      .spyOn(service.store, "updateTemplate")
+      .mockImplementation(async (_id, changes) => ({
+        ...existing,
+        ...changes,
+      }));
+    const load = async (selected: string | null) =>
+      loadRunnerDirectory({
+        query: async () => ({
+          rows: original.runners.map((row) => ({
+            id: row.id,
+            name: row.name,
+            built_in: row.builtIn,
+            revoked_at: row.revoked ? new Date() : null,
+            default_runner_id: selected,
+          })),
+        }),
+      } as never);
+    try {
+      await load(nextDefault);
+      await service.updateTemplate(existing.id, {
+        directory: existing.directory,
+        description: "edited",
+      });
+      expect(update.mock.calls[0]?.[1]).toMatchObject({
+        directory: "/tmp/repo",
+      });
+      expect(update.mock.calls[0]?.[1][storedLocation]).toEqual({
+        runner: builtin,
+        path: "/tmp/repo",
+      });
+    } finally {
+      await load(original.defaultRunnerId);
+    }
+  }
+);
+
+it.each([
+  "~",
+  "~/saved/../space name/",
+  "relative/../folder",
+  "/tmp/a//b/../c/",
+  "/",
+  "/tmp/backslash\\",
+])("stores template path bytes exactly as main for %j", async (directory) => {
+  const service = new TemplateService(
+    {} as never,
+    { checkoutReadRunners: () => testCheckoutRunners() } as never,
+    { info: vi.fn() } as never
+  );
+  const create = vi
+    .spyOn(service.store, "createTemplate")
+    .mockImplementation(async (input) => buildTemplate(input));
+  await service.addTemplate({ name: "parity", directory });
+  const expanded =
+    directory === "~"
+      ? os.homedir()
+      : directory.startsWith("~/")
+        ? path.join(os.homedir(), directory.slice(2))
+        : directory;
+  expect(Buffer.from(create.mock.calls[0][0].directory)).toEqual(
+    Buffer.from(path.resolve(expanded))
+  );
 });

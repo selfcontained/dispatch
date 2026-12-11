@@ -42,16 +42,19 @@ export function AgentModelSelect({
   const fallback = catalogDefault ?? DEFAULT_VALUE;
   const selectedValue =
     value &&
-    (value === savedOption?.id || options.some((option) => option.id === value))
+    (loading ||
+      value === savedOption?.id ||
+      options.some((option) => option.id === value))
       ? value
       : fallback;
-  const fallbackLabel =
-    catalogDefault === null && options.length > 0
-      ? "Use engine setting"
-      : "Default";
+  const fallbackLabel = "Use engine setting";
   const selectedLabel =
     options.find((option) => option.id === selectedValue)?.label ??
-    (savedOption?.id === selectedValue ? savedOption.label : fallbackLabel);
+    (savedOption?.id === selectedValue
+      ? savedOption.label
+      : loading && value
+        ? value
+        : fallbackLabel);
 
   return (
     <Field id={id} label="Model">
@@ -69,13 +72,8 @@ export function AgentModelSelect({
           onChange(nextValue === fallback ? null : nextValue);
         }}
       >
-        <SelectTrigger
-          data-testid={testId}
-          disabled={loading || options.length === 0}
-        >
-          <SelectValue>
-            {loading ? "Loading models…" : selectedLabel}
-          </SelectValue>
+        <SelectTrigger data-testid={testId}>
+          <SelectValue>{selectedLabel}</SelectValue>
         </SelectTrigger>
         <SelectContent className="max-h-[clamp(4rem,var(--radix-select-content-available-height),24rem)]">
           {!catalogDefault && (

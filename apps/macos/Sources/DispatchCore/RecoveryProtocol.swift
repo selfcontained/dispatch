@@ -6,11 +6,13 @@ import CoreFoundation
 /// An authenticated server said active work prevents a safe boundary right now. Nothing
 /// was stopped or fenced; the update is postponed, never forced and never a recovery.
 public struct RecoveryDeferral: LocalizedError, Equatable {
-    public static let codes: Set<String> = ["BUSY", "DRAIN_TIMEOUT", "BUSY_AFTER_FENCE", "HOSTS_NOT_QUIESCED", "HOSTS_RUNNING"]
+    public static let codes: Set<String> = ["BUSY", "DRAIN_TIMEOUT", "BUSY_AFTER_FENCE", "HOSTS_NOT_QUIESCED", "HOSTS_RUNNING", "RUNNER_NOT_FROZEN"]
     public let code: String
     public let reasons: [String]
     public init(code: String, reasons: [String]) { self.code = code; self.reasons = reasons }
     public var errorDescription: String? {
+        if code == "HEALTH_UNAVAILABLE" { return "Dispatch could not reach the readiness server. Retry the update after the server starts." }
+        if code == "RUNNER_STARTING" { return "Dispatch postponed the update because the local runner is still starting. Retry the update after it starts." }
         if code == "ACTIVITY_UNVERIFIED" {
             return "Dispatch could not verify agent activity. Choose Check for Updates to try again."
         }
@@ -210,7 +212,8 @@ public enum RecoveryProtocol {
     }
     public static func ready(_ journal: NativeRecoveryJournal, root: URL, build: String) async -> Bool {
         guard let body = try? await request("readiness", journal: journal, root: root) else { return false }
-        return body["ready"] as? Bool == true && body["macBuild"] as? String == build && body["hostsStopped"] as? Bool == true
+        guard let expected = try? RunnerRuntime.directory() else { return false }
+        return body["ready"] as? Bool == true && body["macBuild"] as? String == build && body["hostsStopped"] as? Bool == true && (build != journal.targetBuild || RunnerRuntime.acceptsProof(body, expected: expected))
     }
 }
 

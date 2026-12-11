@@ -1,3 +1,4 @@
+import { useDefaultEngineScope } from "./use-default-engine-scope";
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -6,8 +7,16 @@ import type {
   EngineLogin,
   EngineLoginEngine,
 } from "@dispatch/shared";
+import type {
+  EngineOperation,
+  EngineScope,
+  EngineOperationAck,
+} from "@dispatch/shared";
 
 import { api } from "@/lib/api";
+import { runnerEnginesKey } from "@/hooks/use-runner-engines";
+import { engineStatusKey } from "@/hooks/use-engines";
+import { runnersQueryKey } from "@/hooks/use-runners";
 
 export const ENGINE_LOGIN_LABELS: Record<EngineLoginEngine, string> = {
   antigravity: "Antigravity",
@@ -21,13 +30,18 @@ export function isLoginEngine(
   return type === "claude" || type === "codex" || type === "antigravity";
 }
 
-const AUTH_KEY = ["system-engines-auth"] as const;
+import { engineScopeQuery } from "@/lib/engine-management";
+export const engineAuthKey = (scope: EngineScope) =>
+  ["engine-auth", engineScopeQuery(scope)] as const;
 
 /** Whether each engine's CLI is signed in on the server, and as whom. */
-export function useEngineAuth() {
+export function useEngineAuth(requestedScope?: EngineScope) {
+  const scope = useDefaultEngineScope(requestedScope);
   return useQuery<{ engines: EngineAuthStatus[] }>({
-    queryKey: AUTH_KEY,
-    queryFn: () => api("/api/v1/system/engines/auth"),
+    queryKey: engineAuthKey(scope),
+    enabled: !!scope.runnerId,
+    queryFn: () =>
+      api(`/api/v1/engine-management/auth?${engineScopeQuery(scope)}`),
     staleTime: 30_000,
   });
 }
@@ -40,8 +54,30 @@ export function isLoginActive(login: EngineLogin | null | undefined): boolean {
   );
 }
 
-export function engineLoginKey(engine: EngineLoginEngine) {
-  return ["engine-login", engine] as const;
+export function engineLoginKey(engine: EngineLoginEngine, scope: EngineScope) {
+  return ["engine-login", engine, engineScopeQuery(scope)] as const;
+}
+
+async function engineLoginRequest(
+  scope: EngineScope,
+  engine: EngineLoginEngine,
+  operation:
+    | Extract<EngineOperation, { type: `login_${string}` }>
+    | { type: "login_status"; engine: EngineLoginEngine }
+): Promise<{ login: EngineLogin | null }> {
+  const { ack } = await api<{ ack: EngineOperationAck }>(
+    "/api/v1/engine-management/operations",
+    {
+      method: "POST",
+      body: JSON.stringify({ scope, operation }),
+    }
+  );
+  if (!ack.ok) throw new Error(ack.error);
+  if (!ack.login) return { login: null };
+  if (ack.login.engine !== engine || ack.login.expiresAt === undefined) {
+    throw new Error("The runner did not return the requested sign-in.");
+  }
+  return { login: { ...ack.login, engine, expiresAt: ack.login.expiresAt } };
 }
 
 /**
@@ -51,60 +87,98 @@ export function engineLoginKey(engine: EngineLoginEngine) {
  * while it waits on the person. `start` gets the link (joining one under
  * way), `submitCode` hands Claude its code, `cancel` gives it up.
  */
-export function useEngineLogin(engine: EngineLoginEngine) {
+export function useEngineLogin(
+  engine: EngineLoginEngine,
+  requestedScope?: EngineScope,
+  enabled = true
+) {
+  const scope = useDefaultEngineScope(requestedScope);
   const queryClient = useQueryClient();
-  const key = engineLoginKey(engine);
+  const key = engineLoginKey(engine, scope);
   const current = useQuery<{ login: EngineLogin | null }>({
     queryKey: key,
-    queryFn: () => api(`/api/v1/system/engines/${engine}/login`),
-    refetchInterval: (query) =>
-      isLoginActive(query.state.data?.login) ? 1_500 : false,
+    enabled: enabled && !!scope.runnerId,
+    retry: false,
+    queryFn: () =>
+      engineLoginRequest(scope, engine, { type: "login_status", engine }),
   });
   const login = current.data?.login ?? null;
-  const set = (data: { login: EngineLogin }) =>
+  const set = async (data: { login: EngineLogin | null }) => {
+    await queryClient.cancelQueries({ queryKey: key, exact: true });
     queryClient.setQueryData(key, data);
+  };
   const start = useMutation<
-    { login: EngineLogin },
+    { login: EngineLogin | null },
     Error,
     { restart?: boolean }
   >({
     mutationFn: (body) =>
-      api(`/api/v1/system/engines/${engine}/login`, {
-        method: "POST",
-        body: JSON.stringify(body),
+      engineLoginRequest(scope, engine, {
+        type: "login_start",
+        engine,
+        ...body,
       }),
     onSuccess: set,
   });
-  const submitCode = useMutation<{ login: EngineLogin }, Error, string>({
-    mutationFn: (code) =>
-      api(`/api/v1/system/engines/logins/${login?.id}/code`, {
-        method: "POST",
-        body: JSON.stringify({ code }),
+  const submitCode = useMutation<
+    { login: EngineLogin | null },
+    Error,
+    { loginId: string; code: string }
+  >({
+    mutationFn: ({ loginId, code }) =>
+      engineLoginRequest(scope, engine, {
+        type: "login_submit",
+        loginId,
+        code,
       }),
     onSuccess: set,
   });
-  const cancel = useMutation<{ login: EngineLogin }, Error, void>({
-    mutationFn: () =>
-      api(`/api/v1/system/engines/logins/${login?.id}`, { method: "DELETE" }),
+  const cancel = useMutation<{ login: EngineLogin | null }, Error, string>({
+    mutationFn: (loginId) =>
+      engineLoginRequest(scope, engine, { type: "login_cancel", loginId }),
     onSuccess: set,
   });
   const succeeded = login?.status === "succeeded";
+  const runnerId = scope.runnerId;
   useEffect(() => {
-    if (succeeded) void queryClient.invalidateQueries({ queryKey: AUTH_KEY });
-  }, [succeeded, queryClient]);
+    const scope: EngineScope = { runnerId };
+    if (succeeded) {
+      void queryClient.invalidateQueries({ queryKey: runnerEnginesKey(scope) });
+      void queryClient.invalidateQueries({ queryKey: engineAuthKey(scope) });
+      // The server re-read the runner's snapshot before answering.
+      void queryClient.invalidateQueries({ queryKey: engineStatusKey(scope) });
+      void queryClient.invalidateQueries({ queryKey: runnersQueryKey });
+    }
+  }, [succeeded, queryClient, runnerId]);
   return {
     login,
-    loaded: current.data !== undefined,
+    loaded: current.data !== undefined || current.isError,
     error: start.error ?? submitCode.error ?? cancel.error ?? null,
     starting: start.isPending,
     submitting: submitCode.isPending,
+    cancelling: cancel.isPending,
     start: (restart = false) => {
       submitCode.reset();
       start.mutate({ restart });
     },
-    submitCode: (code: string) => submitCode.mutate(code),
+    startAsync: (restart = false) => {
+      submitCode.reset();
+      return start.mutateAsync({ restart });
+    },
+    submitCode: (code: string) => {
+      if (login) submitCode.mutate({ loginId: login.id, code });
+    },
+    submitCodeAsync: (code: string) => {
+      if (!login) return Promise.resolve({ login: null });
+      return submitCode.mutateAsync({ loginId: login.id, code });
+    },
     cancel: () => {
-      if (isLoginActive(login)) cancel.mutate();
+      if (login && isLoginActive(login)) cancel.mutate(login.id);
+    },
+    cancelAsync: () => {
+      if (!login || !isLoginActive(login))
+        return Promise.resolve({ login: null });
+      return cancel.mutateAsync(login.id);
     },
   };
 }

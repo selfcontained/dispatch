@@ -1,17 +1,18 @@
-import { useState } from "react";
-import { ArrowDownToLine, CheckCircle2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import type { MacAppUpdateState } from "@dispatch/shared";
 
-import { Button } from "@/components/ui/button";
+import { SettingsGroup } from "@/components/app/settings-layout";
+import { useActionFeedback } from "@/components/ui/action-feedback";
 import {
   Card,
   CardDescription,
   CardHeader,
   CardTitle,
+  Panel,
 } from "@/components/ui/card";
-import { Alert } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Spinner } from "@/components/ui/spinner";
+import { IconButton } from "@/components/ui/icon-button";
 import {
   useMacAppUpdate,
   useMacAppUpdateAction,
@@ -20,13 +21,49 @@ import { formatRelativeTime } from "@/lib/format";
 import { useCachedReleaseInfo } from "@/hooks/use-cached-release-info";
 import { MajorUpdateDetails } from "./major-update-details";
 import { isMajorCrossing, sameVersion } from "./release-utils";
+import { UpdateCard, type UpdateCardState } from "./update-card";
 import { V2UpdateFacts } from "./v2-update-confirm-dialog";
 
-const PROGRESS: Partial<Record<MacAppUpdateState["phase"], string>> = {
-  checking: "Checking for updates",
-  downloading: "Downloading update",
-  installing: "Installing update. Dispatch will restart",
+/** The install under way, kept across the restart (and reload) that ends it. */
+const INSTALL_KEY = "dispatch:updates:mac-app-install";
+
+type Install = {
+  target: string;
+  /** The version it started from; any other means it updated. */
+  from: string;
+  /** The Mac app got as far as installing, so an old version means failure. */
+  installing: boolean;
+  /** Retrying: the error still on show belongs to the previous attempt. */
+  retrying?: boolean;
+  /** The app began downloading, and so can call it off. */
+  started?: boolean;
+  /** The app reported this attempt's failure. */
+  failed?: boolean;
+  /** Updated: only remembered to say so. */
+  done?: boolean;
 };
+
+function readInstall(): Install | null {
+  try {
+    return JSON.parse(
+      sessionStorage.getItem(INSTALL_KEY) ?? "null"
+    ) as Install | null;
+  } catch {
+    return null;
+  }
+}
+
+function useInstall() {
+  const [install, setInstall] = useState(readInstall);
+  return [
+    install,
+    (next: Install | null) => {
+      if (next) sessionStorage.setItem(INSTALL_KEY, JSON.stringify(next));
+      else sessionStorage.removeItem(INSTALL_KEY);
+      setInstall(next);
+    },
+  ] as const;
+}
 
 /**
  * Updates for a server run by the macOS app. The menu bar app owns Sparkle; this
@@ -37,9 +74,50 @@ export function MacAppUpdatesCard(): JSX.Element {
   const { data: cached } = useCachedReleaseInfo();
   const action = useMacAppUpdateAction();
   const [confirming, setConfirming] = useState(false);
+  const [install, setInstall] = useInstall();
   const state = data?.connected ? data.state : null;
 
-  if (!state) {
+  const feedback = useActionFeedback({
+    holdPendingUntilServer: true,
+    serverVersion: state
+      ? `${state.phase}:${state.checkedAt ?? ""}:${state.availableVersion ?? ""}:${state.error ?? ""}`
+      : null,
+  });
+
+  // The app leaving, or installing, is the install taking hold.
+  const tookHold =
+    state?.phase === "installing" || (data !== undefined && !data.connected);
+  // Any state without an error means the app has left the last failure behind.
+  const movedOn = Boolean(state && !state.error && state.phase !== "error");
+  useEffect(() => {
+    if (!install || install.done) return;
+    if (state && state.version !== install.from) {
+      setInstall({ ...install, retrying: false, done: true });
+      return;
+    }
+    const retrying = Boolean(install.retrying) && !movedOn;
+    const next = {
+      ...install,
+      retrying,
+      installing: install.installing || Boolean(tookHold),
+      started: Boolean(install.started) || state?.phase === "downloading",
+      failed:
+        Boolean(install.failed) ||
+        (!retrying && Boolean(state?.error || state?.phase === "error")),
+    };
+    // The attempt is over: its failure has passed, or it was called off on
+    // the Mac before installing.
+    if (
+      state?.phase === "idle" &&
+      !state.error &&
+      (next.failed || (next.started && !next.installing))
+    )
+      setInstall(null);
+    else if (JSON.stringify(next) !== JSON.stringify(install)) setInstall(next);
+  }, [install, state, tookHold, movedOn, setInstall]);
+
+  // Not connected, and no install it could be restarting for.
+  if (!state && (!install || install.done)) {
     return (
       <Card>
         <CardHeader>
@@ -61,130 +139,237 @@ export function MacAppUpdatesCard(): JSX.Element {
     );
   }
 
-  const progress = PROGRESS[state.phase];
-  const crossing = isMajorCrossing(state.version, state.availableVersion);
+  const startCheck = () => {
+    setInstall(null);
+    void feedback.run(() => action.mutateAsync("check"), {
+      pendingLabel: "Checking for updates…",
+    });
+  };
+
+  const startInstall = async () => {
+    const target = state?.availableVersion;
+    const retrying = Boolean(state?.error) || state?.phase === "error";
+    // A refused request is the dialog's to show.
+    await action.mutateAsync("install");
+    if (target && state)
+      setInstall({
+        target,
+        from: state.version,
+        installing: false,
+        retrying,
+      });
+  };
+
+  const view = cardState({
+    state,
+    install,
+    checking: feedback.state.phase === "pending",
+    checkFailed:
+      feedback.state.phase === "failed" ? feedback.state.label : null,
+    startCheck,
+    confirm: () => setConfirming(true),
+  });
+  const available = state?.availableVersion;
+  const crossing = isMajorCrossing(state?.version, available);
   // The server's last check may describe the same release; use its date and
   // link only when the tags agree.
   const snapshotRelease = cached?.snapshot?.latestRelease;
   const release =
-    snapshotRelease && sameVersion(snapshotRelease.tag, state.availableVersion)
+    snapshotRelease && sameVersion(snapshotRelease.tag, available)
       ? snapshotRelease
       : null;
-  const idle = state.phase === "idle" || state.phase === "error";
 
   return (
-    <Card>
-      <CardHeader className="gap-4">
-        <div className="flex flex-col gap-1.5">
-          <CardTitle>Update Dispatch</CardTitle>
-          <CardDescription>
-            The Dispatch app on your Mac installs updates.{" "}
-            {crossing
-              ? "A new major version installs only when you choose."
-              : state.automatic
-                ? "It installs them automatically."
-                : "Automatic updates are off. Turn them on from its menu bar icon."}
-          </CardDescription>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <Button
-            size="sm"
-            onClick={() => action.mutate("check")}
-            disabled={!idle || action.isPending}
-            className="self-start text-muted-foreground hover:text-foreground"
-            data-testid="mac-app-check-button"
-          >
-            Check for updates
-          </Button>
-          <div className="flex min-w-0 items-center gap-2 text-body-md">
-            {progress ? (
-              <>
-                <Spinner className="text-muted-foreground" />
-                <span className="truncate text-muted-foreground">
-                  {progress}
-                </span>
-              </>
-            ) : idle && state.checkedAt && !state.availableVersion ? (
-              <>
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
-                <span className="truncate">
-                  Up to date · checked {formatRelativeTime(state.checkedAt)}
-                </span>
-              </>
-            ) : null}
-          </div>
-        </div>
-
-        {state.phase === "recovery" && (
-          <Alert title="The last update didn’t finish.">
-            On the Mac, open the Dispatch menu bar icon and choose{" "}
-            <strong>Retry Update Recovery</strong>.
-          </Alert>
-        )}
-        {(state.error || action.error) && !confirming && (
-          <Alert
-            title="Couldn’t update Dispatch."
-            error={action.error ?? state.error}
-          />
-        )}
-
-        {state.availableVersion && state.phase !== "installing" && (
-          <div className="flex flex-col gap-3">
-            {crossing ? (
-              <MajorUpdateDetails
-                target={state.availableVersion}
-                current={state.version}
-                publishedAt={release?.publishedAt}
-                url={release?.url}
-                showChoiceNote={false}
-              />
-            ) : (
-              <div className="flex items-center gap-2">
-                <ArrowDownToLine className="h-4 w-4 text-info" />
-                <span className="text-body-md text-foreground">
-                  <span className="font-mono font-semibold">
-                    {state.availableVersion}
-                  </span>{" "}
-                  available · you have{" "}
-                  <span className="font-mono">{state.version}</span>
-                </span>
-              </div>
-            )}
-            <Button
-              variant="primary"
-              className="self-start"
-              disabled={!idle || action.isPending}
-              onClick={() => setConfirming(true)}
-              data-testid="mac-app-install-button"
+    <SettingsGroup title="Dispatch update">
+      <UpdateCard
+        state={view}
+        buttonLabels={[
+          "Check for updates",
+          "Try again",
+          ...(available ? [`Update to ${available}`] : []),
+        ]}
+        corner={
+          view.key === "available" || view.key === "failed" ? (
+            <IconButton
+              label="Check for updates"
+              onClick={startCheck}
+              data-testid="mac-app-check-button"
             >
-              Install {state.availableVersion} and restart
-            </Button>
-          </div>
-        )}
-      </CardHeader>
-
-      <ConfirmDialog
-        open={confirming}
-        onOpenChange={setConfirming}
-        tone="primary"
-        title={
-          <>
-            Install Dispatch{" "}
-            <span className="font-mono">{state.availableVersion}</span>?
-          </>
+              <RefreshCw aria-hidden="true" />
+            </IconButton>
+          ) : null
         }
-        description={
-          crossing ? (
-            <V2UpdateFacts />
-          ) : (
-            "The Mac app downloads the update, stops this server, installs it and starts it again. Dispatch is unavailable for about a minute."
-          )
-        }
-        confirmLabel="Install and restart"
-        errorTitle="Couldn’t start the update."
-        onConfirm={() => action.mutateAsync("install")}
       />
-    </Card>
+      {view.key === "available" && state && available && crossing && (
+        <Panel>
+          <MajorUpdateDetails
+            target={available}
+            current={state.version}
+            publishedAt={release?.publishedAt}
+            url={release?.url}
+          />
+        </Panel>
+      )}
+      {state && (
+        <ConfirmDialog
+          open={confirming}
+          onOpenChange={setConfirming}
+          tone="primary"
+          title={
+            <>
+              Install Dispatch{" "}
+              <span className="font-mono">{state.availableVersion}</span>?
+            </>
+          }
+          description={
+            crossing ? (
+              <V2UpdateFacts />
+            ) : (
+              "Dispatch restarts and is unavailable for about a minute."
+            )
+          }
+          confirmLabel="Install and restart"
+          errorTitle="Couldn’t start the update."
+          onConfirm={startInstall}
+        />
+      )}
+    </SettingsGroup>
   );
+}
+
+/** The card's one state, from what the Mac app last said. */
+function cardState({
+  state,
+  install,
+  checking,
+  checkFailed,
+  startCheck,
+  confirm,
+}: {
+  state: MacAppUpdateState | null;
+  install: Install | null;
+  checking: boolean;
+  checkFailed: string | null;
+  startCheck: () => void;
+  confirm: () => void;
+}): UpdateCardState {
+  const check = {
+    label: "Check for updates",
+    onClick: startCheck,
+    variant: "secondary" as const,
+    testId: "mac-app-check-button",
+  };
+  const retry = { label: "Try again", onClick: startCheck };
+  // The install under way, and whether one has just landed.
+  const updated = Boolean(
+    install && state && (install.done || state.version !== install.from)
+  );
+  const pending = install && !install.done && !updated ? install : null;
+  const target = pending?.target ?? state?.availableVersion ?? "the update";
+  if (!state)
+    return {
+      key: "restarting",
+      title: "Restarting Dispatch…",
+      line: "Waiting for the Mac app",
+      tone: "info",
+      bar: {},
+      button: null,
+    };
+  const name = `Dispatch ${state.version}`;
+  if (state.phase === "recovery")
+    return {
+      key: "recovery",
+      title: "Update didn’t finish",
+      line: "Choose Retry Update Recovery in the Mac menu bar",
+      tone: "danger",
+      button: null,
+    };
+  if (state.phase === "downloading")
+    return {
+      key: "downloading",
+      title: `Downloading ${target}`,
+      line: "On your Mac",
+      tone: "info",
+      bar: {},
+      button: null,
+    };
+  if (state.phase === "installing")
+    return {
+      key: "installing",
+      title: `Installing ${target}`,
+      line: "Dispatch restarts when it’s done",
+      tone: "info",
+      bar: {},
+      button: null,
+    };
+  if (checking || state.phase === "checking")
+    return {
+      key: "checking",
+      title: name,
+      line: "Checking for updates…",
+      tone: "info",
+      bar: {},
+      button: { ...check, pending: true },
+    };
+  if (checkFailed)
+    return {
+      key: "check-failed",
+      title: name,
+      line: `Couldn’t check · ${checkFailed}`,
+      tone: "danger",
+      button: retry,
+    };
+  const stuck = pending?.installing
+    ? `Dispatch is still ${state.version}`
+    : null;
+  // While retrying, the error on show is the last attempt's: it reads as
+  // starting, like a first attempt.
+  const error = pending?.retrying
+    ? null
+    : (state.error ?? (state.phase === "error" ? "Try again" : stuck));
+  if (error)
+    return {
+      key: "failed",
+      title: "Update didn’t finish",
+      line: error,
+      tone: "danger",
+      button: state.availableVersion
+        ? { label: "Try again", onClick: confirm }
+        : retry,
+    };
+  if (updated && !state.availableVersion)
+    return {
+      key: "updated",
+      title: `Updated to ${state.version}`,
+      line: "Up to date",
+      tone: "success",
+      button: check,
+    };
+  if (state.availableVersion)
+    return {
+      key: "available",
+      title: "Update available",
+      line: pending
+        ? "Starting update…"
+        : `${state.availableVersion} · you have ${state.version}`,
+      tone: "info",
+      bar: pending ? {} : null,
+      button: {
+        label: `Update to ${state.availableVersion}`,
+        onClick: confirm,
+        pending: Boolean(pending),
+        testId: "mac-app-install-button",
+      },
+    };
+  return {
+    key: "idle",
+    title: name,
+    line: state.checkedAt
+      ? `Up to date · checked ${formatRelativeTime(state.checkedAt)}`
+      : state.automatic
+        ? "Updates install automatically"
+        : "Automatic updates are off",
+    tone: state.checkedAt ? "success" : "neutral",
+    button: check,
+  };
 }

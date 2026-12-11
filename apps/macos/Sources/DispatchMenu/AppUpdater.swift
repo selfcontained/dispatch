@@ -357,7 +357,10 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     /// Runs a check or install without showing Sparkle's windows, since the person
     /// asking may not be at this Mac.
     func perform(remote action: String) {
-        guard started, !controlsLocked, !needsRecovery, !checking, !installing else { return }
+        // Report even when ignoring the command: the server has assumed it started.
+        guard started, !controlsLocked, !needsRecovery, !checking, !installing else {
+            onChange?(); return
+        }
         guard !updater.sessionInProgress else {
             remoteError = "An update window is open on the Mac. Close it, then try again."
             onChange?(); return
@@ -645,11 +648,20 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
                 worker.environment = ["HOME": FileManager.default.homeDirectoryForCurrentUser.path, "PATH": "/usr/bin:/bin", "DISPATCH_UPDATE_RECOVERY_ID": journal.id, "DISPATCH_UPDATE_RECOVERY_NONCE": journal.nonce]
                 try worker.run(); preparationWorker = worker
                 let readyDeadline = RecoveryClock.awake() + 120
-                while RecoveryClock.awake() < readyDeadline {
-                    if await LocalServerTrust.isHealthy(configuration: config, root: root) { break }
-                    guard worker.isRunning else { throw ConfigurationError("The private readiness server failed to start.") }
-                    try await Task.sleep(for: .milliseconds(250))
+                var lastHealth: [String: Any]?
+                func readinessTimeout() -> RecoveryDeferral {
+                    let starting = (lastHealth?["localRunner"] as? [String: Any])?["state"] as? String == "starting"
+                    return RecoveryDeferral(code: starting ? "RUNNER_STARTING" : "HEALTH_UNAVAILABLE", reasons: [])
                 }
+                let health = try await LocalServerTrust.settledHealth(maxResponses: 480, health: {
+                    lastHealth = await LocalServerTrust.health(configuration: config, root: self.root)
+                    return lastHealth
+                }, pause: {
+                    guard worker.isRunning else { throw ConfigurationError("The private readiness server failed to start.") }
+                    guard RecoveryClock.awake() < readyDeadline else { throw readinessTimeout() }
+                    try await Task.sleep(for: .milliseconds(250))
+                })
+                guard health != nil else { throw readinessTimeout() }
             }
             try await RecoveryProtocol.prepare(journal, root: root)
             fenced = true
@@ -747,8 +759,13 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             let runtime = ServiceRuntime.read(root: root)
             if runtime?.acknowledges(command) == true {
                 var healthy = !recovery.wasRunning
+                var runner: LocalRunnerPresentation?
                 if recovery.wasRunning, let config = runtime?.configuration {
-                    healthy = await LocalServerTrust.isHealthy(configuration: config, root: root)
+                    let health = try await LocalServerTrust.settledHealth(maxResponses: 20, allowStartingAfterBudget: true, health: {
+                        await LocalServerTrust.health(configuration: config, root: self.root)
+                    }, pause: { try await Task.sleep(for: .milliseconds(100)) })
+                    healthy = health != nil
+                    runner = health.flatMap { LocalRunnerPresentation(body: $0) }
                 }
                 if healthy {
                     if let native = try nativeStore.read(), native.phase == .rolledBack {
@@ -765,7 +782,13 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
                     if let native, native.terminal { try nativeStore.markHandoffHandled(native) }
                     needsRecovery = false
                     log("restored request=\(command.id) running=\(recovery.wasRunning) target=\(recovery.targetBuild) confirmed=\(confirmed)")
-                    if confirmed { UpdateNotifier.shared.notifyUpdated(serverRunning: recovery.wasRunning) }
+                    if confirmed {
+                        if let native, native.phase == .rolledBack {
+                            UpdateNotifier.shared.notifyRolledBack()
+                        } else {
+                            UpdateNotifier.shared.notifyUpdated(serverRunning: recovery.wasRunning, runner: runner)
+                        }
+                    }
                     return
                 }
             }
@@ -776,8 +799,6 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         throw ConfigurationError("The updated server could not start. Your settings and database are preserved. Resolve the problem in server.log, then choose Retry Update Recovery.")
     }
     /// Read per check, so a channel picked in Settings applies to the next one.
-    func feedURLString(for updater: SPUUpdater) -> String? { UpdateChannel.current().feedURLString() }
-
     func allowedChannels(for updater: SPUUpdater) -> Set<String> { UpdateChannel.current().sparkleChannels }
     func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
         // Consume only the request starting this cycle, not the remote progress

@@ -10,24 +10,33 @@ import {
 } from "./files.js";
 const readPrivateFile = (file: string) =>
   readPrivate(file, { maxBytes: 64 * 1024 });
+export const resumeAgentSchema = z
+  .object({
+    id: z.string().regex(/^agt_[A-Za-z0-9_-]{1,64}$/),
+    updatedAt: z.string().min(1).max(64),
+  })
+  .strict();
+
 const resumeReceiptSchema = z
   .object({
     formatVersion: z.literal(1),
     transactionId: uuid,
     createdAt: z.string().datetime(),
-    agents: z
-      .array(
-        z
-          .object({
-            id: z.string().regex(/^agt_[A-Za-z0-9_-]{1,64}$/),
-            updatedAt: z.string().min(1).max(64),
-          })
-          .strict()
-      )
-      .max(10_000),
+    agents: z.array(resumeAgentSchema).max(10_000),
   })
   .strict();
 export type ResumeReceipt = z.infer<typeof resumeReceiptSchema>;
+
+/**
+ * A runner attempt's entry: a session claim and recovery progress. The
+ * attempt keeps each one until that agent is resumed and, if its turn was
+ * cut, told to continue. The local receipt above is strict and has none of
+ * this.
+ */
+export {
+  runnerResumeAgentSchema,
+  type RunnerResumeAgent,
+} from "../runners/host.js";
 
 export const RESUME_RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -72,7 +81,7 @@ export type TakenResumeReceipt =
   | { status: "rejected"; reason: "invalid" | "expired" | "unsafe" }
   | { status: "ok"; receipt: ResumeReceipt };
 
-/** Validate without consuming; late server startup must retain durable intent. */
+/** Validate without consuming: late Local startup must not lose durable intent. */
 export async function readResumeReceipt(
   file: string,
   options: { now?: number; maxAgeMs?: number } = {}
@@ -89,7 +98,9 @@ export async function readResumeReceipt(
       (error as NodeJS.ErrnoException).code === "ELOOP"
     )
       return setAside(file, now, "unsafe");
-    throw error; // Transient I/O failure cannot prove that intent is unsafe.
+    // EMFILE/EIO and other operational errors prove nothing about the receipt.
+    // Preserve its name and let the coordinator retry the same durable intent.
+    throw error;
   }
   let parsed: ReturnType<typeof resumeReceiptSchema.safeParse>;
   try {
@@ -107,7 +118,7 @@ export async function readResumeReceipt(
   return { status: "ok", receipt: parsed.data };
 }
 
-/** Legacy immediate consumers retain the original at-most-once API. */
+/** Legacy at-most-once take, retained for callers that act immediately. */
 export async function takeResumeReceipt(
   file: string,
   options: { now?: number; maxAgeMs?: number } = {}
@@ -120,7 +131,12 @@ export async function takeResumeReceipt(
   return result;
 }
 
-/** Retire only the exact per-agent claim after its outcome, preserving the rest. */
+/**
+ * Retire one terminal claim after its row was conditionally claimed or found
+ * changed by the user. The caller serializes these writes. A crash leaves every
+ * unattempted entry on disk; the row timestamp prevents repeating an attempted
+ * start even if the crash happened before this fsync.
+ */
 export async function settleResumeReceiptEntry(
   file: string,
   transactionId: string,

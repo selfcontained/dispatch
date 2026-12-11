@@ -56,8 +56,10 @@ export DISPATCH_OPENCODE_BIN="$ROOT_DIR/e2e/fixtures/fake-engine-cli.sh"
 # do the same here so a local run cannot fail that way. Already-installed is a
 # sub-second no-op that touches no network, and running it before the database
 # and web build means a genuinely missing browser fails fast.
-echo "==> Ensuring the pinned Playwright chromium build is installed"
-pnpm exec playwright install chromium
+if [ "${E2E_SKIP_BROWSER_INSTALL:-0}" != "1" ]; then
+  echo "==> Ensuring the pinned Playwright chromium build is installed"
+  pnpm exec playwright install chromium
+fi
 
 export DISPATCH_FILES_ROOT="/tmp/dispatch-files-${RUN_ID}"
 # Keep the release store out of the host's ~/.dispatch/ — a stale version
@@ -71,12 +73,25 @@ PROJECT="dispatch-${RUN_ID}"
 
 mkdir -p "$DISPATCH_FILES_ROOT"
 
+# Git in fixtures and the API/agent subprocesses must never inherit host
+# signing, hooks, templates or identity. Individual tests may override these.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_TEMPLATE_DIR="$DISPATCH_FILES_ROOT/git-templates"
+mkdir -p "$GIT_TEMPLATE_DIR"
+export GIT_AUTHOR_NAME="Dispatch Test" GIT_COMMITTER_NAME="Dispatch Test"
+export GIT_AUTHOR_EMAIL="test@dispatch.invalid" GIT_COMMITTER_EMAIL="test@dispatch.invalid"
+unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+
+# The override stamps this run's owner on the container, volume and network,
+# so a later run can tell a live run's stack from one whose run was killed.
+COMPOSE_FILES=(-f "${ROOT_DIR}/docker-compose.yml" -f "${ROOT_DIR}/scripts/test-stack-owner.compose.yml")
+
 cleanup() {
   local exit_code=$?
   echo "==> Tearing down isolated environment"
   if [ "$exit_code" -ne 0 ]; then
     echo "==> Run failed (exit ${exit_code}); capturing Postgres diagnostics before teardown" >&2
-    $COMPOSE -p "$PROJECT" -f "${ROOT_DIR}/docker-compose.yml" logs --tail 100 >&2 2>&1 || true
+    $COMPOSE -p "$PROJECT" "${COMPOSE_FILES[@]}" logs --tail 100 >&2 2>&1 || true
   fi
   # Agent hosts outlive the server by design; stop the ones this run made.
   for pidfile in "$DISPATCH_AGENT_STATE_ROOT"/*/host.pid; do
@@ -86,10 +101,10 @@ cleanup() {
   done
   rm -rf "$DISPATCH_AGENT_STATE_ROOT"
   local down_output
-  if ! down_output="$($COMPOSE -p "$PROJECT" -f "${ROOT_DIR}/docker-compose.yml" down -v 2>&1)"; then
+  if ! down_output="$($COMPOSE -p "$PROJECT" "${COMPOSE_FILES[@]}" down -v 2>&1)"; then
     echo "Warning: failed to tear down Postgres project ${PROJECT}:" >&2
     echo "$down_output" >&2
-    echo "Clean it up manually with: $COMPOSE -p ${PROJECT} -f ${ROOT_DIR}/docker-compose.yml down -v" >&2
+    echo "Clean it up manually with: $COMPOSE -p ${PROJECT} -f ${ROOT_DIR}/docker-compose.yml -f ${ROOT_DIR}/scripts/test-stack-owner.compose.yml down -v" >&2
     # A passing suite must not report success when it leaked a container;
     # a failing suite keeps its own exit code rather than being masked by
     # this secondary failure.
@@ -182,9 +197,21 @@ forward_and_wait() {
 trap 'forward_and_wait INT 130' INT
 trap 'forward_and_wait TERM 143' TERM
 
+# A run killed with SIGKILL (CI cancellation via scripts/run-owned.mjs, agent
+# teardown) never reaches `cleanup`, so its stack outlives it. Remove stacks
+# whose owning run is provably gone, then record this run as the owner.
+if ! DISPATCH_TEST_STACK_OWNER="$(node "${ROOT_DIR}/scripts/test-stack-sweep.mjs" start \
+  --owner-pid "$$" --compose-command "$COMPOSE" \
+  --compose-file "${ROOT_DIR}/docker-compose.yml" \
+  --compose-file "${ROOT_DIR}/scripts/test-stack-owner.compose.yml")"; then
+  echo "Warning: could not label this run's test stack; a later run will judge it by its name" >&2
+  DISPATCH_TEST_STACK_OWNER=""
+fi
+export DISPATCH_TEST_STACK_OWNER
+
 echo "==> Starting isolated Postgres (project: ${PROJECT}, Docker-assigned port)"
-$COMPOSE -p "$PROJECT" -f "${ROOT_DIR}/docker-compose.yml" up -d --wait
-DB_BINDING="$($COMPOSE -p "$PROJECT" -f "${ROOT_DIR}/docker-compose.yml" port postgres 5432)"
+$COMPOSE -p "$PROJECT" "${COMPOSE_FILES[@]}" up -d --wait
+DB_BINDING="$($COMPOSE -p "$PROJECT" "${COMPOSE_FILES[@]}" port postgres 5432)"
 DB_PORT="${DB_BINDING##*:}"
 if [[ ! "$DB_PORT" =~ ^[1-9][0-9]*$ ]]; then
   echo "No published PostgreSQL port: $DB_BINDING" >&2

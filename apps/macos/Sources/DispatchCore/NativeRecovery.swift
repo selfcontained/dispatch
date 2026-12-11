@@ -139,13 +139,13 @@ public final class NativeRecoveryStore {
         }
         try Self.durableJSON(journal, to: journalURL)
     }
-    public static func durableJSON<T: Encodable>(_ value: T, to url: URL) throws {
+    public static func durableJSON<T: Encodable>(_ value: T, to url: URL, encoder: JSONEncoder = JSONEncoder()) throws {
         let temp = url.deletingLastPathComponent().appendingPathComponent(".journal-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: temp) }
         let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { throw ConfigurationError("Cannot persist recovery journal.") }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        try file.write(contentsOf: JSONEncoder().encode(value)); try file.synchronize()
+        try file.write(contentsOf: encoder.encode(value)); try file.synchronize()
         guard rename(temp.path, url.path) == 0 else { throw ConfigurationError("Cannot replace recovery journal.") }
         try syncDirectory(url.deletingLastPathComponent())
     }

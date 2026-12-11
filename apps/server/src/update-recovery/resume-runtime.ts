@@ -6,10 +6,12 @@ import {
 
 type Entry = ResumeReceipt["agents"][number];
 
-/** The file owns intent until each conditional DB claim/start reaches an outcome. */
+/** The receipt owns intent; the manager owns the conditional row claim/start. */
 export function createUpdateResumeRecovery(deps: {
   file: string;
-  hold(entries: Entry[]): Promise<void>;
+  localReady(): boolean;
+  hold(entries: Entry[]): void | Promise<void>;
+  /** Returns after an atomic row claim/start or a definitive user supersession. */
   resume(entry: Entry): Promise<void>;
   log: {
     warn(object: object, message: string): void;
@@ -17,31 +19,38 @@ export function createUpdateResumeRecovery(deps: {
   };
 }) {
   let receipt: ResumeReceipt | undefined;
-  let listening = false;
+  let held: Entry[] = [];
+  let enabled = false;
   let closed = false;
   let running: Promise<void> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
 
   function drain(): Promise<void> {
     if (running) return running;
-    if (!listening || closed || !receipt) return Promise.resolve();
+    if (!enabled || closed || !deps.localReady() || !receipt)
+      return Promise.resolve();
     clearTimeout(retry);
     retry = undefined;
     running = (async () => {
-      while (receipt?.agents.length && !closed) {
+      while (receipt?.agents.length && !closed && deps.localReady()) {
         const entry = receipt.agents[0];
+        // A DB compare-and-set prevents a repeated ready event or a crash before
+        // the file fsync from launching twice. User changes fail that same guard.
         await deps.resume(entry);
         await settleResumeReceiptEntry(deps.file, receipt.transactionId, entry);
         receipt.agents.shift();
-        await deps.hold(receipt.agents);
+        held = held.filter((candidate) => candidate.id !== entry.id);
+        await deps.hold(held);
       }
       if (!receipt?.agents.length) receipt = undefined;
     })()
       .catch((error) => {
         deps.log.error(
           { err: error },
-          "Update resume intent retained for the next ready start"
+          "Update resume intent retained; retrying when Local is ready"
         );
+        // Retry transient DB/filesystem failures without consuming durable intent.
+        // This timer never decides eligibility or starts anything while Local is down.
         if (!closed) {
           retry = setTimeout(() => {
             void drain();
@@ -51,7 +60,13 @@ export function createUpdateResumeRecovery(deps: {
       })
       .finally(() => {
         running = undefined;
-        if (!retry && !closed && listening && receipt?.agents.length)
+        if (
+          !retry &&
+          !closed &&
+          enabled &&
+          deps.localReady() &&
+          receipt?.agents.length
+        )
           void drain();
       });
     return running;
@@ -59,7 +74,8 @@ export function createUpdateResumeRecovery(deps: {
 
   return {
     async load() {
-      // Eligibility is the exact row timestamp, not elapsed time or boot speed.
+      // Row identity/timestamp, rather than machine speed or how long Local took
+      // to recover, determines whether an update-interrupted agent is still wanted.
       const result = await readResumeReceipt(deps.file, { maxAgeMs: Infinity });
       if (result.status === "rejected")
         deps.log.warn(
@@ -68,14 +84,19 @@ export function createUpdateResumeRecovery(deps: {
         );
       if (result.status !== "ok" || closed) return;
       receipt = result.receipt;
-      await deps.hold(receipt.agents);
+      // The manager holds only unchanged running rows; SQL errors must propagate
+      // rather than letting restoration silently erase unknown intent.
+      held = [...receipt.agents];
+      await deps.hold(held);
     },
     pending: () => Boolean(receipt?.agents.length),
-    /** Called after every normal HTTP listener has successfully opened. */
+    /** Called only once the normal HTTP server is listening. */
     start() {
-      listening = true;
+      enabled = true;
       return drain();
     },
+    /** An early ready event cannot resume before restoration and HTTP startup. */
+    ready: drain,
     close() {
       closed = true;
       clearTimeout(retry);

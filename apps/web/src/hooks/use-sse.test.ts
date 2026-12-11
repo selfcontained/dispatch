@@ -12,8 +12,8 @@ import {
   render,
   renderHook,
   screen,
-  waitFor,
 } from "@testing-library/react";
+import { waitFor } from "@/test-utils/wait-for";
 import { createStore, Provider } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -1282,6 +1282,16 @@ describe("useSSE message handling", () => {
     ).toEqual(["newer", "older"]);
   });
 
+  it("refreshes only the changed session's Files and Changes queries", () => {
+    const { emit, invalidateQueries } = renderMessages();
+    emit({ type: "agent.checkout_changed", agentId: "author" });
+    expectInvalidatedSet(invalidateQueries, [
+      ["workspace-files", "author"],
+      ["agent-diff-content", "author"],
+      ["agent-diff-file", "author"],
+      ["agent-diff", "author"],
+    ]);
+  });
   it("refetches the state a snapshot does not carry", () => {
     // The snapshot payload only carries agents. Everything else the UI holds
     // could have changed during the gap.
@@ -1290,6 +1300,11 @@ describe("useSSE message handling", () => {
     emit({ type: "snapshot", agents: [] });
 
     expectInvalidatedSet(invalidateQueries, [
+      ["history"],
+      ["workspace-files"],
+      ["agent-diff-content"],
+      ["agent-diff-file"],
+      ["agent-diff"],
       ["message-metadata"],
       ["routing-pending"],
       ["routing-experiment-settings"],
@@ -1306,10 +1321,46 @@ describe("useSSE message handling", () => {
       ["agent-identity"],
       CACHED_RELEASE_INFO_QUERY_KEY,
       MAC_APP_UPDATE_QUERY_KEY,
+      ["release", "app-version"],
       ["chat-unread"],
       ["agent-reviews"],
       ["stream"],
     ]);
+  });
+
+  it("stores engine_action.changed in query cache and refreshes runner queries on completion", () => {
+    const { queryClient, emit, invalidateQueries } = renderMessages();
+    emit({
+      type: "engine_action.changed",
+      runnerId: "rnr-1",
+      engine: "claude",
+      action: "plugin_install",
+      phase: "running",
+      label: "Installing plugin…",
+    });
+    expect(
+      queryClient.getQueryData(["engine-action", "rnr-1", "claude", "plugin"])
+    ).toMatchObject({ phase: "running", label: "Installing plugin…" });
+    expect(invalidateQueries).not.toHaveBeenCalled();
+
+    emit({
+      type: "engine_action.changed",
+      runnerId: "rnr-1",
+      engine: "claude",
+      action: "plugin_install",
+      phase: "done",
+      label: "Plugin installed",
+    });
+    expect(
+      queryClient.getQueryData(["engine-action", "rnr-1", "claude", "plugin"])
+    ).toMatchObject({ phase: "done", label: "Plugin installed" });
+    expect(invalidatedKeys(invalidateQueries)).toEqual(
+      expect.arrayContaining([
+        ["engine-status", "runnerId=rnr-1"],
+        ["runner-engines", "runner:rnr-1"],
+        ["plugin", "status", "runnerId=rnr-1"],
+      ])
+    );
   });
 
   it("refreshes the shared upcoming summary and the agent schedule list on schedule entries", () => {
@@ -2015,6 +2066,33 @@ describe("useSSE message handling", () => {
     expect(queryClient.isMutating).toHaveBeenCalledWith({
       mutationKey: ["agent-model-availability"],
     });
+    invalidateQueries.mockClear();
+    emit({ type: "runners.changed" });
+    expect(invalidatedKeys(invalidateQueries)).not.toContainEqual([
+      "agent-models",
+    ]);
+    expect(invalidatedKeys(invalidateQueries)).not.toContainEqual([
+      "runner-engine-catalog",
+    ]);
+  });
+
+  it("rereads only the runner list on a runner's load sample", () => {
+    const { emit, invalidateQueries } = renderMessages();
+    emit({ type: "runners.changed", snapshot: "health" });
+    expect(invalidatedKeys(invalidateQueries)).toEqual([
+      ["runners"],
+      ["launch-targets"],
+      ["runner-installer"],
+    ]);
+  });
+
+  it("rereads the sign-in when a runner's sign-in changes", () => {
+    const { emit, invalidateQueries } = renderMessages();
+    emit({ type: "runners.changed", snapshot: "engine-logins" });
+    expect(invalidatedKeys(invalidateQueries)).toEqual([
+      ["runners"],
+      ["engine-login"],
+    ]);
   });
 
   it("invalidates project membership collections when a project changes", () => {
@@ -2131,6 +2209,36 @@ describe("useSSE message handling", () => {
     // A poisoned frame must not wedge the stream.
     emit({ type: "agent.deleted", agentId: "keep" });
     expect(queryClient.getQueryData<Agent[]>(["agents"])).toEqual([]);
+  });
+
+  it("invalidates history list and detail after missed cleanup events on reconnect", () => {
+    const { queryClient, emit } = renderMessages();
+    queryClient.setQueryData(["history", "agents", {}], { agents: [] });
+    queryClient.setQueryData(["history", "agent", "agt_cleanup"], {
+      agent: {},
+    });
+    emit({ type: "snapshot", agents: [] });
+    expect(
+      queryClient.getQueryState(["history", "agents", {}])?.isInvalidated
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(["history", "agent", "agt_cleanup"])
+        ?.isInvalidated
+    ).toBe(true);
+  });
+
+  it("invalidates history list and detail on archive_cleanup.changed", () => {
+    const { emit, invalidateQueries } = renderMessages();
+
+    emit({ type: "archive_cleanup.changed", agentId: "agt_cleanup" });
+
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["history", "agents"],
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["history", "agent", "agt_cleanup"],
+      exact: true,
+    });
   });
 
   it("ignores an event type it does not know", () => {

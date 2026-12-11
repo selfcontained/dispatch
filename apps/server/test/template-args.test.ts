@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 
-import { parseTemplateArgs, substituteArgs } from "../src/templates/store.js";
+import {
+  parseTemplateArgs,
+  substituteArgs,
+} from "../src/templates/arg-parser.js";
 
 describe("parseTemplateArgs", () => {
   it("extracts a single argument", () => {

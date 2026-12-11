@@ -1,11 +1,12 @@
+import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   beginArchive,
   executeArchive,
   deleteAgentDirect,
-} from "../src/agents/archive.js";
-import type { ArchiveDeps } from "../src/agents/archive.js";
+} from "./helpers/archive.js";
+import type { ArchiveDeps } from "./helpers/archive.js";
 import { AgentError } from "../src/agents/errors.js";
 import {
   createInertRuntime,
@@ -17,31 +18,38 @@ import type {
   WorktreeCleanupMode,
 } from "../src/agents/types.js";
 
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...fs,
+    lstat: (path: string, ...options: []) =>
+      path.startsWith("/tmp/wt")
+        ? Promise.resolve({})
+        : fs.lstat(path, ...options),
+  };
+});
+
 vi.mock("../src/agents/lifecycle-hooks.js", () => ({
   runLifecycleHook: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("../src/shared/git/worktree.js", () => ({
-  cleanupGitWorktree: vi.fn().mockResolvedValue(undefined),
-}));
-
-vi.mock("../src/shared/git/worktree-status.js", () => ({
-  getUnmergedChanges: vi.fn().mockResolvedValue({
-    hasUnmergedCommits: false,
-    changedFiles: [],
-  }),
-  getUncommittedChanges: vi.fn().mockResolvedValue({
-    hasUncommittedChanges: false,
-    uncommittedFiles: [],
-  }),
-}));
-
 import { runLifecycleHook } from "../src/agents/lifecycle-hooks.js";
-import { cleanupGitWorktree } from "../src/shared/git/worktree.js";
+// Scripted protocol ports for application archive sequencing.
+const removeOwnedCheckout = vi.fn().mockResolvedValue(undefined);
+const observeOwnedCheckout = vi.fn();
 import {
-  getUnmergedChanges,
-  getUncommittedChanges,
-} from "../src/shared/git/worktree-status.js";
+  controllerPlacement,
+  placementForRunner,
+} from "./helpers/runner-host-public.js";
+
+const cleanCheckout = {
+  path: "/tmp/wt",
+  branch: "feature",
+  stateId: "a".repeat(64),
+  unmerged: false,
+  changedFiles: [],
+  uncommittedFiles: [],
+};
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -69,6 +77,7 @@ const makeAgent = (
   type: "claude",
   role: "standard",
   status: "stopped",
+  placement: controllerPlacement(),
   cwd: "/tmp",
   worktreePath: null,
   worktreeBranch: null,
@@ -101,6 +110,7 @@ const makeRuntime = (overrides: Partial<AgentRuntime> = {}): AgentRuntime => ({
   ...createInertRuntime(),
   stop: vi.fn().mockResolvedValue(undefined),
   discard: vi.fn().mockResolvedValue(undefined),
+  clearDeliveryState: vi.fn().mockResolvedValue(undefined),
   ...overrides,
 });
 
@@ -108,7 +118,7 @@ const makeRuntime = (overrides: Partial<AgentRuntime> = {}): AgentRuntime => ({
 const isArchiveClaim = (sql: unknown) =>
   typeof sql === "string" &&
   sql.includes("SET status = 'archiving'") &&
-  sql.includes("RETURNING id");
+  /RETURNING (?:agents\.)?id/.test(sql);
 
 /** Answers the claim as Postgres would for an unclaimed agent. */
 const defaultQueryImpl = async (sql: unknown) =>
@@ -122,7 +132,7 @@ const makePool = (queryImpl?: (...args: unknown[]) => unknown) => ({
 
 const makeDeps = (overrides: Partial<ArchiveDeps> = {}): ArchiveDeps => {
   const pool = makePool();
-  return {
+  const deps: ArchiveDeps = {
     pool: pool as never,
     logger: noopLogger,
     runtime: makeRuntime(),
@@ -135,6 +145,38 @@ const makeDeps = (overrides: Partial<ArchiveDeps> = {}): ArchiveDeps => {
     setArchivePhase: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
+  deps.localRunnerChild ??= () =>
+    ({
+      connection: { state: "ready", epoch: 1, onChange: () => () => {} },
+      async call(op: string, input: any) {
+        const agent = await deps.getRequiredAgent(String(input.session));
+        if (op === "session.retire") return {};
+        if (op === "workspace.observe")
+          return {
+            ownership: agent.worktreePath ? "owned" : "external",
+            owner: agent.worktreePath ? agent.id : null,
+            borrowers: [],
+            checkout:
+              !agent.worktreePath || input.policy === "ownership"
+                ? null
+                : await observeOwnedCheckout(agent.worktreePath!),
+          };
+        if (op === "workspace.release") {
+          await removeOwnedCheckout(
+            {
+              cwd: agent.worktreePath!,
+              force: true,
+              deleteBranch: input.deleteBranch,
+              originalBranch: input.originalBranch,
+            },
+            async () => ({ exitCode: 0, stdout: "", stderr: "" })
+          );
+          return { removed: true };
+        }
+        throw new Error(`Unexpected ${op}`);
+      },
+    }) as never;
+  return deps;
 };
 
 const makeCallbacks = () => ({
@@ -226,46 +268,65 @@ describe("beginArchive", () => {
 describe("executeArchive", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(getUnmergedChanges).mockResolvedValue({
-      hasUnmergedCommits: false,
-      changedFiles: [],
-    });
-    vi.mocked(getUncommittedChanges).mockResolvedValue({
-      hasUncommittedChanges: false,
-      uncommittedFiles: [],
-    });
+    vi.mocked(observeOwnedCheckout).mockResolvedValue(cleanCheckout);
   });
 
-  it("still tears down a surviving host and cleans the worktree after an already completed stop", async () => {
-    const agent = makeAgent("a1", {
-      status: "archiving",
-      worktreePath: "/tmp/wt",
-      archiveCleanupMode: "force",
-    });
-    const pool = makePool(async (sql: unknown) =>
-      typeof sql === "string" && sql.includes("previous_status")
-        ? { rows: [{ id: agent.id, previous_status: "stopped" }], rowCount: 1 }
-        : defaultQueryImpl(sql)
-    );
-    const deps = makeDeps({
-      pool: pool as never,
-      getRequiredAgent: vi.fn().mockResolvedValue(agent),
-    });
-    await beginArchive(deps, agent.id, "force");
-    const callbacks = makeCallbacks();
-    await executeArchive(deps, agent.id, callbacks);
-    expect(runLifecycleHook).toHaveBeenCalledExactlyOnceWith(
-      "archive",
-      agent,
-      expect.anything()
-    );
-    expect(deps.runtime.stop).toHaveBeenCalledWith(agent.id, true);
-    expect(deps.settleStream).toHaveBeenCalledWith(agent.id);
-    expect(deps.runtime.discard).toHaveBeenCalledWith(agent.id);
-    expect(cleanupGitWorktree).toHaveBeenCalled();
-    expect(callbacks.onError).not.toHaveBeenCalled();
-    expect(callbacks.onComplete).toHaveBeenCalledWith([agent.id]);
-  });
+  it.each(["built-in", "enrolled"])(
+    "still tears down a surviving %s host and cleans the worktree after an already completed stop",
+    async (kind) => {
+      const agent = makeAgent("a1", {
+        placement:
+          kind === "built-in"
+            ? controllerPlacement()
+            : placementForRunner("enrolled-fixture"),
+        status: "archiving",
+        worktreePath: "/tmp/wt",
+        archiveCleanupMode: "force",
+      });
+      const pool = makePool(async (sql: unknown) =>
+        typeof sql === "string" && sql.includes("previous_status")
+          ? {
+              rows: [{ id: agent.id, previous_status: "stopped" }],
+              rowCount: 1,
+            }
+          : defaultQueryImpl(sql)
+      );
+      const deps = makeDeps({
+        pool: pool as never,
+        getRequiredAgent: vi.fn().mockResolvedValue(agent),
+      });
+      const child = deps.localRunnerChild!()!;
+      const call = vi.fn(child.call.bind(child));
+      deps.localRunnerChild = () => ({ ...child, call });
+      if (kind === "enrolled") {
+        deps.remote = {
+          call: async (_id: string, op: any, input: any) => call(op, input),
+          available: () => true,
+          connectionEpoch: () => 1,
+        } as never;
+      }
+      await beginArchive(deps, agent.id, "force");
+      const callbacks = makeCallbacks();
+      await executeArchive(deps, agent.id, callbacks);
+      expect(runLifecycleHook).toHaveBeenCalledExactlyOnceWith(
+        "archive",
+        agent,
+        expect.anything(),
+        expect.anything(),
+        undefined
+      );
+      expect(deps.runtime.stop).toHaveBeenCalledWith(agent.id, true);
+      expect(deps.settleStream).toHaveBeenCalledWith(agent.id);
+      expect(
+        call.mock.calls.some(
+          ([op, input]) => op === "session.retire" && input.session === agent.id
+        )
+      ).toBe(true);
+      expect(removeOwnedCheckout).toHaveBeenCalled();
+      expect(callbacks.onError).not.toHaveBeenCalled();
+      expect(callbacks.onComplete).toHaveBeenCalledWith([agent.id]);
+    }
+  );
 
   describe("phase transitions", () => {
     it("progresses through all phases for an agent with a clean worktree", async () => {
@@ -334,15 +395,16 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).toHaveBeenCalledWith(
+      expect(removeOwnedCheckout).toHaveBeenCalledWith(
         expect.objectContaining({ cwd: "/tmp/wt" }),
         expect.any(Function)
       );
     });
 
     it("preserves the worktree when there are unmerged commits", async () => {
-      vi.mocked(getUnmergedChanges).mockResolvedValue({
-        hasUnmergedCommits: true,
+      vi.mocked(observeOwnedCheckout).mockResolvedValue({
+        ...cleanCheckout,
+        unmerged: true,
         changedFiles: ["file1.ts", "file2.ts"],
       });
       const agent = makeAgent("a1", {
@@ -358,12 +420,12 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).not.toHaveBeenCalled();
+      expect(removeOwnedCheckout).not.toHaveBeenCalled();
     });
 
     it("preserves the worktree when there are uncommitted changes", async () => {
-      vi.mocked(getUncommittedChanges).mockResolvedValue({
-        hasUncommittedChanges: true,
+      vi.mocked(observeOwnedCheckout).mockResolvedValue({
+        ...cleanCheckout,
         uncommittedFiles: ["dirty.ts"],
       });
       const agent = makeAgent("a1", {
@@ -379,16 +441,14 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).not.toHaveBeenCalled();
+      expect(removeOwnedCheckout).not.toHaveBeenCalled();
     });
 
     it("preserves worktree when both unmerged and uncommitted changes exist", async () => {
-      vi.mocked(getUnmergedChanges).mockResolvedValue({
-        hasUnmergedCommits: true,
+      vi.mocked(observeOwnedCheckout).mockResolvedValue({
+        ...cleanCheckout,
+        unmerged: true,
         changedFiles: ["a.ts"],
-      });
-      vi.mocked(getUncommittedChanges).mockResolvedValue({
-        hasUncommittedChanges: true,
         uncommittedFiles: ["b.ts"],
       });
       const agent = makeAgent("a1", {
@@ -404,14 +464,15 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).not.toHaveBeenCalled();
+      expect(removeOwnedCheckout).not.toHaveBeenCalled();
     });
   });
 
   describe("worktree cleanup decision — force mode", () => {
-    it("always cleans up when mode is force, even with outstanding changes", async () => {
-      vi.mocked(getUnmergedChanges).mockResolvedValue({
-        hasUnmergedCommits: true,
+    it("authorizes the observed checkout in force mode even with outstanding changes", async () => {
+      vi.mocked(observeOwnedCheckout).mockResolvedValue({
+        ...cleanCheckout,
+        unmerged: true,
         changedFiles: ["file.ts"],
       });
       const agent = makeAgent("a1", {
@@ -428,9 +489,25 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).toHaveBeenCalled();
-      expect(getUnmergedChanges).not.toHaveBeenCalled();
+      expect(removeOwnedCheckout).toHaveBeenCalled();
+      expect(observeOwnedCheckout).not.toHaveBeenCalled();
     });
+  });
+
+  it("archives and keeps the checkout when the built-in runner cannot observe it", async () => {
+    vi.mocked(observeOwnedCheckout).mockRejectedValueOnce(
+      new Error("Git status unavailable")
+    );
+    const deps = makeDeps({
+      getRequiredAgent: vi.fn().mockResolvedValue(
+        makeAgent("a1", {
+          worktreePath: "/tmp/wt",
+          archiveCleanupMode: "auto",
+        })
+      ),
+    });
+    await executeArchive(deps, "a1", makeCallbacks());
+    expect(removeOwnedCheckout).not.toHaveBeenCalled();
   });
 
   describe("worktree cleanup decision — keep mode", () => {
@@ -448,9 +525,8 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).not.toHaveBeenCalled();
-      expect(getUnmergedChanges).not.toHaveBeenCalled();
-      expect(getUncommittedChanges).not.toHaveBeenCalled();
+      expect(removeOwnedCheckout).not.toHaveBeenCalled();
+      expect(observeOwnedCheckout).not.toHaveBeenCalled();
     });
   });
 
@@ -471,7 +547,7 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).toHaveBeenCalledWith(
+      expect(removeOwnedCheckout).toHaveBeenCalledWith(
         expect.objectContaining({ deleteBranch: true }),
         expect.any(Function)
       );
@@ -493,7 +569,7 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).toHaveBeenCalledWith(
+      expect(removeOwnedCheckout).toHaveBeenCalledWith(
         expect.objectContaining({ deleteBranch: false }),
         expect.any(Function)
       );
@@ -514,7 +590,7 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).toHaveBeenCalledWith(
+      expect(removeOwnedCheckout).toHaveBeenCalledWith(
         expect.objectContaining({ deleteBranch: false }),
         expect.any(Function)
       );
@@ -536,7 +612,7 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).toHaveBeenCalledWith(
+      expect(removeOwnedCheckout).toHaveBeenCalledWith(
         expect.objectContaining({ deleteBranch: true }),
         expect.any(Function)
       );
@@ -555,8 +631,8 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).not.toHaveBeenCalled();
-      expect(getUnmergedChanges).not.toHaveBeenCalled();
+      expect(removeOwnedCheckout).not.toHaveBeenCalled();
+      expect(observeOwnedCheckout).not.toHaveBeenCalled();
     });
   });
 
@@ -578,7 +654,8 @@ describe("executeArchive", () => {
 
       expect(runtime.stop).toHaveBeenCalledWith("a1", true);
       expect(settleStream).toHaveBeenCalledWith("a1");
-      expect(runtime.discard).toHaveBeenCalledWith("a1");
+      expect(runtime.discard).not.toHaveBeenCalled();
+      expect(runtime.clearDeliveryState).toHaveBeenCalledWith("a1");
     });
 
     it("continues the archive when stopping the host fails", async () => {
@@ -617,7 +694,9 @@ describe("executeArchive", () => {
       expect(runLifecycleHook).toHaveBeenCalledWith(
         "stop",
         agent,
-        expect.anything()
+        expect.anything(),
+        expect.objectContaining({ for: expect.any(Function) }),
+        undefined
       );
     });
 
@@ -660,44 +739,116 @@ describe("executeArchive", () => {
         expect(runLifecycleHook).toHaveBeenCalledWith(
           "archive",
           agent,
-          expect.anything()
+          expect.anything(),
+          expect.anything(),
+          undefined
         );
-        expect(cleanupGitWorktree).not.toHaveBeenCalled();
+        expect(removeOwnedCheckout).not.toHaveBeenCalled();
         expect(callbacks.onComplete).toHaveBeenCalledWith(["a1"]);
       }
     );
 
-    it("surfaces a cleanup failure and leaves the agent available for a retry", async () => {
+    it.each(["unavailable", "unknown_outcome", "failed"] as const)(
+      "finishes archiving an enrolled agent and records cleanup when its hook returns %s",
+      async (code) => {
+        const failure = new RunnerCallError({
+          code,
+          message: "archive hook failed",
+        });
+        const agent = makeAgent("a1", {
+          cwd: "/runner/checkout",
+          worktreePath: "/runner/checkout",
+          placement: placementForRunner("test"),
+        });
+        const pool = makePool();
+        const onArchiveCleanupChanged = vi.fn();
+        const scheduleArchiveCleanup = vi.fn();
+        const deps = makeDeps({
+          pool: pool as never,
+          getRequiredAgent: vi.fn().mockResolvedValue(agent),
+          onArchiveCleanupChanged,
+          scheduleArchiveCleanup,
+        });
+        const callbacks = makeCallbacks();
+        vi.mocked(runLifecycleHook)
+          .mockResolvedValueOnce(undefined)
+          .mockRejectedValueOnce(failure);
+        await executeArchive(deps, agent.id, callbacks);
+        expect(callbacks.onComplete).toHaveBeenCalledWith([agent.id]);
+        expect(callbacks.onError).not.toHaveBeenCalled();
+        expect(deps.setAgentStatus).not.toHaveBeenCalled();
+        expect(removeOwnedCheckout).not.toHaveBeenCalled();
+        expect(pool.query).toHaveBeenCalledWith(
+          expect.stringContaining("runner_cleanup_pending = $2"),
+          [agent.id, true]
+        );
+        const cleanupInsert = pool.query.mock.calls.find(([sql]) =>
+          String(sql).includes("INSERT INTO pending_archive_cleanups")
+        );
+        expect(cleanupInsert).toBeDefined();
+        const params = cleanupInsert![1] as unknown[];
+        expect(params[0]).toBe(agent.id);
+        expect(params[6]).toBe("pending");
+        expect(params[7]).toBe(code === "unavailable" ? 0 : 1);
+        expect(params[8]).toBe(failure.message);
+        expect(onArchiveCleanupChanged).toHaveBeenCalledWith(agent.id);
+        expect(scheduleArchiveCleanup).toHaveBeenCalledOnce();
+      }
+    );
+
+    it("skips repository archive hooks for a borrower", async () => {
+      const agent = makeAgent("borrower");
+      const pool = makePool(async (sql) =>
+        String(sql).includes("AS borrowed")
+          ? { rows: [{ borrowed: true }] }
+          : defaultQueryImpl(sql)
+      );
+      const deps = makeDeps({
+        pool: pool as never,
+        getRequiredAgent: vi.fn().mockResolvedValue(agent),
+      });
+      const callbacks = makeCallbacks();
+      await executeArchive(deps, agent.id, callbacks);
+      expect(
+        vi.mocked(runLifecycleHook).mock.calls.map(([name]) => name)
+      ).not.toContain("archive");
+      expect(callbacks.onComplete).toHaveBeenCalledOnce();
+    });
+
+    it("finishes archive, records pending cleanup, and defers worktree removal when archive hook fails", async () => {
       const failure = new Error("database volume is in use");
       vi.mocked(runLifecycleHook)
         .mockResolvedValueOnce(undefined)
         .mockRejectedValueOnce(failure);
-      const agent = makeAgent("a1");
+      const agent = makeAgent("a1", { worktreePath: "/tmp/wt-a1" });
       const pool = makePool();
+      const onArchiveCleanupChanged = vi.fn();
+      const scheduleArchiveCleanup = vi.fn();
       const deps = makeDeps({
         pool: pool as never,
         getRequiredAgent: vi.fn().mockResolvedValue(agent),
         getAgent: vi.fn().mockResolvedValue(agent),
+        onArchiveCleanupChanged,
+        scheduleArchiveCleanup,
       });
       const callbacks = makeCallbacks();
 
       await executeArchive(deps, "a1", callbacks);
 
-      expect(deps.setAgentStatus).toHaveBeenCalledWith(
-        "a1",
-        "error",
-        failure.message
-      );
-      expect(deps.setArchivePhase).toHaveBeenCalledWith("a1", null);
-      expect(callbacks.onError).toHaveBeenCalledWith(failure);
-      expect(callbacks.onComplete).not.toHaveBeenCalled();
-      expect(pool.query).not.toHaveBeenCalledWith(
-        expect.stringContaining("SET deleted_at"),
-        expect.anything()
-      );
-
-      await executeArchive(deps, "a1", callbacks);
+      expect(deps.setAgentStatus).not.toHaveBeenCalled();
+      expect(callbacks.onError).not.toHaveBeenCalled();
       expect(callbacks.onComplete).toHaveBeenCalledWith(["a1"]);
+      expect(removeOwnedCheckout).not.toHaveBeenCalled();
+      expect(pool.query).toHaveBeenCalledWith(
+        expect.stringContaining("INSERT INTO pending_archive_cleanups"),
+        expect.arrayContaining(["a1", "archive", "pending", 1, failure.message])
+      );
+      expect(pool.query).toHaveBeenCalledWith(
+        expect.stringContaining("runner_cleanup_pending = $2"),
+        ["a1", true]
+      );
+      expect(onArchiveCleanupChanged).toHaveBeenCalledWith("a1");
+      expect(scheduleArchiveCleanup).toHaveBeenCalledOnce();
     });
   });
 
@@ -925,7 +1076,7 @@ describe("executeArchive", () => {
       await executeArchive(deps, "parent", makeCallbacks());
 
       // Leaving it behind would register a worktree no agent record can reach.
-      expect(cleanupGitWorktree).toHaveBeenCalledWith(
+      expect(removeOwnedCheckout).toHaveBeenCalledWith(
         expect.objectContaining({ cwd: "/tmp/wt-child", deleteBranch: true }),
         expect.any(Function)
       );
@@ -939,8 +1090,8 @@ describe("executeArchive", () => {
         worktreePath: "/tmp/wt-child",
         worktreeBranch: "agt/child",
       });
-      vi.mocked(getUncommittedChanges).mockResolvedValue({
-        hasUncommittedChanges: true,
+      vi.mocked(observeOwnedCheckout).mockResolvedValue({
+        ...cleanCheckout,
         uncommittedFiles: ["src/wip.ts"],
       });
 
@@ -957,11 +1108,78 @@ describe("executeArchive", () => {
       await executeArchive(deps, "parent", makeCallbacks());
 
       // The parent's confirmation answered for the whole cascade.
-      expect(cleanupGitWorktree).toHaveBeenCalledWith(
+      expect(removeOwnedCheckout).toHaveBeenCalledWith(
         expect.objectContaining({ cwd: "/tmp/wt-child" }),
         expect.any(Function)
       );
     });
+
+    it.each([
+      { ownership: "owned", online: true, release: true, pending: false },
+      { ownership: "owned", online: false, release: false, pending: true },
+      { ownership: "borrowed", online: true, release: false, pending: false },
+    ] as const)(
+      "archives a runner child according to its binding ($ownership, online $online)",
+      async ({ ownership, online, release, pending }) => {
+        const parent = makeAgent("parent");
+        const child = makeAgent("child", {
+          parentAgentId: parent.id,
+          cwd: "/runner/checkout",
+          placement: placementForRunner("runner"),
+        });
+        const pool = makeChildQueryPool([
+          { id: child.id, parentAgentId: parent.id },
+        ]);
+        const lookup = makeAgentLookup([parent, child]);
+        const call = vi.fn(
+          async (_runner: string, op: string, input: { session: string }) => {
+            expect(input.session).toBe(child.id);
+            if (op === "workspace.observe")
+              return {
+                ownership,
+                owner: ownership === "owned" ? child.id : parent.id,
+                borrowers: [],
+                checkout: {
+                  ...cleanCheckout,
+                  uncommittedFiles: ["src/wip.ts"],
+                },
+              };
+            if (op === "workspace.release") return { removed: true };
+            if (op === "session.retire") return {};
+            throw new Error("Unexpected operation " + op);
+          }
+        );
+        const callbacks = makeCallbacks();
+        await executeArchive(
+          makeDeps({
+            pool: pool as never,
+            getRequiredAgent: lookup,
+            getAgent: lookup,
+            remote: {
+              call,
+              connectionEpoch: () => (online ? 1 : undefined),
+            } as never,
+          }),
+          parent.id,
+          callbacks
+        );
+        expect(call.mock.calls.map(([, op]) => op)).toEqual(
+          online
+            ? release
+              ? ["workspace.observe", "workspace.release", "session.retire"]
+              : ["workspace.observe", "session.retire"]
+            : ["session.retire"]
+        );
+        expect(pool.query).toHaveBeenCalledWith(
+          expect.stringContaining("runner_cleanup_pending = $2"),
+          [child.id, pending]
+        );
+        expect(callbacks.onComplete).toHaveBeenCalledWith([
+          parent.id,
+          child.id,
+        ]);
+      }
+    );
 
     it("clears child worktrees even when the parent's own is kept", async () => {
       // "keep" is an answer about the parent's own worktree.
@@ -990,7 +1208,7 @@ describe("executeArchive", () => {
       await executeArchive(deps, "parent", makeCallbacks());
 
       const cleaned = vi
-        .mocked(cleanupGitWorktree)
+        .mocked(removeOwnedCheckout)
         .mock.calls.map(([input]) => input.cwd);
       expect(cleaned).toContain("/tmp/wt-child");
       expect(cleaned).not.toContain("/tmp/wt-parent");
@@ -1006,7 +1224,10 @@ describe("executeArchive", () => {
       });
 
       const pool = makePool(async (sql: string, params?: unknown[]) => {
-        if (sql.includes("worktree_path = $2")) {
+        if (
+          sql.includes("SELECT id FROM agents WHERE") &&
+          sql.includes("runner_worktree_owner")
+        ) {
           // A second live row points at the same worktree.
           return { rows: [{ id: "other" }], rowCount: 1 };
         }
@@ -1027,13 +1248,13 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "parent", cb);
 
-      expect(cleanupGitWorktree).not.toHaveBeenCalled();
+      expect(removeOwnedCheckout).not.toHaveBeenCalled();
       // The agent records still go — only the worktree is spared.
       expect(cb.onComplete).toHaveBeenCalledWith(["parent", "child"]);
     });
 
     it.each(["cwd", "launch_cwd"] as const)(
-      "preserves the parent's checkout for a failed standard child that references it through %s",
+      "finishes archiving parent and child, records child cleanup, and preserves parent's checkout referenced via %s",
       async (column) => {
         const checkout = "/tmp/wt-parent";
         const parent = makeAgent("parent", {
@@ -1047,8 +1268,12 @@ describe("executeArchive", () => {
             ? { launchCwd: checkout, worktreePath: "/tmp/wt-child" }
             : {}),
         });
-        let childFailed = false;
+        let childRecordedCleanup = false;
         const pool = makePool(async (sql: string, params?: unknown[]) => {
+          if (sql.includes("INSERT INTO pending_archive_cleanups")) {
+            if (params?.[0] === child.id) childRecordedCleanup = true;
+            return { rows: [], rowCount: 1 };
+          }
           if (
             sql.includes("parent_agent_id") &&
             sql.includes("FROM agents") &&
@@ -1057,10 +1282,9 @@ describe("executeArchive", () => {
             return { rows: [{ id: child.id }], rowCount: 1 };
           }
           if (
-            childFailed &&
+            childRecordedCleanup &&
             params?.[0] === parent.id &&
-            (params[3] as string[] | undefined)?.includes(checkout) &&
-            sql.includes(`OR ${column} = ANY($4::text[])`)
+            sql.includes("pending_archive_cleanups pac")
           ) {
             return { rows: [{ id: child.id }], rowCount: 1 };
           }
@@ -1077,27 +1301,18 @@ describe("executeArchive", () => {
           .mockResolvedValueOnce(undefined)
           .mockResolvedValueOnce(undefined)
           .mockRejectedValueOnce(failure);
-        vi.mocked(deps.setAgentStatus).mockImplementation(
-          async (id, status) => {
-            if (id === child.id && status === "error") childFailed = true;
-          }
-        );
 
         const callbacks = makeCallbacks();
         await executeArchive(deps, parent.id, callbacks);
 
-        expect(deps.setAgentStatus).toHaveBeenCalledWith(
+        expect(deps.setAgentStatus).not.toHaveBeenCalled();
+        expect(childRecordedCleanup).toBe(true);
+        expect(removeOwnedCheckout).not.toHaveBeenCalled();
+        expect(callbacks.onComplete).toHaveBeenCalledWith([
+          parent.id,
           child.id,
-          "error",
-          failure.message
-        );
-        expect(cleanupGitWorktree).not.toHaveBeenCalled();
-        expect(callbacks.onComplete).toHaveBeenCalledWith([parent.id]);
-        expect(deletedAgentIds(pool)).toEqual([parent.id]);
-
-        await executeArchive(deps, child.id, callbacks);
-        expect(callbacks.onComplete).toHaveBeenCalledWith([child.id]);
-        expect(deletedAgentIds(pool)).toEqual([parent.id, child.id]);
+        ]);
+        expect(deletedAgentIds(pool)).toEqual([child.id, parent.id]);
       }
     );
 
@@ -1170,7 +1385,7 @@ describe("executeArchive", () => {
     });
 
     it("handles worktree cleanup errors gracefully (continues to finalize)", async () => {
-      vi.mocked(cleanupGitWorktree).mockRejectedValueOnce(
+      vi.mocked(removeOwnedCheckout).mockRejectedValueOnce(
         new Error("worktree locked")
       );
       const agent = makeAgent("a1", {
@@ -1191,7 +1406,7 @@ describe("executeArchive", () => {
       expect(cb.onComplete).toHaveBeenCalled();
       expect(noopLogger.warn).toHaveBeenCalledWith(
         expect.objectContaining({ agentId: "a1" }),
-        "Worktree cleanup failed; leaving on disk."
+        "Runner checkout release remains pending."
       );
     });
   });
@@ -1237,7 +1452,7 @@ describe("deleteAgentDirect", () => {
     vi.clearAllMocks();
   });
 
-  it("deletes a stopped agent without tearing down a host", async () => {
+  it("confirms even a recorded stopped host before archive cleanup", async () => {
     const agent = makeAgent("a1", { status: "stopped" });
     const pool = makePool();
     const runtime = makeRuntime();
@@ -1249,15 +1464,17 @@ describe("deleteAgentDirect", () => {
 
     await deleteAgentDirect(deps, "a1");
 
-    expect(runtime.stop).not.toHaveBeenCalled();
+    expect(runtime.stop).toHaveBeenCalledWith("a1", true);
     expect(runLifecycleHook).toHaveBeenCalledExactlyOnceWith(
       "archive",
       agent,
-      expect.anything()
+      expect.anything(),
+      expect.anything(),
+      undefined
     );
     expect(pool.query).toHaveBeenCalledWith(
       expect.stringContaining("SET deleted_at = NOW()"),
-      ["a1"]
+      ["a1", false]
     );
   });
 
@@ -1276,14 +1493,15 @@ describe("deleteAgentDirect", () => {
     // stopAgent would write `stopping`/`stopped` and release the claim.
     expect(runtime.stop).toHaveBeenCalledWith("a1", true);
     expect(deps.settleStream).toHaveBeenCalledWith("a1");
-    expect(runtime.discard).toHaveBeenCalledWith("a1");
+    expect(runtime.discard).not.toHaveBeenCalled();
+    expect(runtime.clearDeliveryState).toHaveBeenCalledWith("a1");
     expect(runLifecycleHook).toHaveBeenCalled();
     const statuses = pool.query.mock.calls
       .map(([sql]: [string]) => sql)
       .filter((sql: unknown) => typeof sql === "string");
-    expect(statuses.some((sql: string) => sql.includes("'stopped'"))).toBe(
-      false
-    );
+    expect(
+      statuses.some((sql: string) => /SET\s+status\s*=\s*'stopped'/i.test(sql))
+    ).toBe(false);
   });
 
   it("continues deletion even if the host teardown fails", async () => {
@@ -1302,7 +1520,7 @@ describe("deleteAgentDirect", () => {
 
     expect(pool.query).toHaveBeenCalledWith(
       expect.stringContaining("SET deleted_at = NOW()"),
-      ["a1"]
+      ["a1", true]
     );
   });
 
@@ -1447,4 +1665,97 @@ describe("deleteAgentDirect", () => {
     );
     expect(childDeleteCalls).toHaveLength(1);
   });
+});
+
+it("archives an offline managed session with pending cleanup recorded in the same write", async () => {
+  const runtime = makeRuntime({
+    stop: vi.fn().mockRejectedValue(new Error("runner offline")),
+  });
+  const deps = makeDeps({
+    runtime,
+    getRequiredAgent: vi.fn().mockResolvedValue(
+      makeAgent("remote", {
+        cwd: "/runner/sessions/checkout",
+        placement: placementForRunner("runner"),
+        status: "archiving",
+      })
+    ),
+  });
+  const onComplete = vi.fn();
+  await executeArchive(deps, "remote", {
+    onComplete,
+    onPhaseChange: vi.fn(),
+    onError: vi.fn(),
+  });
+  expect(runtime.discard).not.toHaveBeenCalled();
+  expect(deps.pool.query).toHaveBeenCalledWith(
+    expect.stringContaining("runner_cleanup_pending = $2"),
+    ["remote", true]
+  );
+  expect(onComplete).toHaveBeenCalledWith(["remote"]);
+});
+
+describe("stop hooks across stop and archive", () => {
+  it.each([
+    ["built-in", false],
+    ["built-in", true],
+    ["enrolled", false],
+    ["enrolled", true],
+  ] as const)(
+    "runs once for %s (stopped first=%s)",
+    async (kind, stoppedFirst) => {
+      vi.mocked(runLifecycleHook).mockClear();
+      const placement =
+        kind === "built-in"
+          ? controllerPlacement()
+          : placementForRunner("enrolled-fixture");
+      const agent = makeAgent("once", { status: "running", placement });
+      const pool = makePool(async (sql) => {
+        if (isArchiveClaim(sql)) {
+          const previous_status = agent.status;
+          agent.status = "archiving";
+          return { rows: [{ id: agent.id, previous_status }], rowCount: 1 };
+        }
+        if (String(sql).includes('AS "repositorySource"'))
+          return {
+            rows: [
+              {
+                repositorySource: false,
+                preparationPending: false,
+                repositoryBranchCreated: false,
+              },
+            ],
+            rowCount: 1,
+          };
+        return { rows: [], rowCount: 0 };
+      });
+      const deps = makeDeps({
+        pool: pool as never,
+        getRequiredAgent: vi.fn(async () => agent),
+        getAgent: vi.fn(async () => agent),
+      });
+      if (kind === "enrolled") {
+        const child = deps.localRunnerChild!()!;
+        deps.remote = {
+          call: async (_id: string, op: any, input: any) =>
+            child.call(op, input),
+          available: () => true,
+        } as never;
+      }
+      if (stoppedFirst) {
+        await runLifecycleHook("stop", agent, deps.logger, {});
+        agent.status = "stopped";
+      }
+      await beginArchive(deps, agent.id);
+      const callbacks = makeCallbacks();
+      await executeArchive(deps, agent.id, callbacks);
+      expect(callbacks.onError).not.toHaveBeenCalled();
+      expect(deps.runtime.stop).toHaveBeenCalledWith(agent.id, true);
+      expect(
+        vi
+          .mocked(runLifecycleHook)
+          .mock.calls.filter(([hook]) => hook === "stop")
+      ).toHaveLength(1);
+    }
+  );
 });

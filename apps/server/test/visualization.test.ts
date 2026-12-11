@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { parseVisualizationGroup } from "@dispatch/shared";
 import { describe, it, expect } from "vitest";
 import {

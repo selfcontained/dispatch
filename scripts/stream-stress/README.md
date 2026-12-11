@@ -14,7 +14,7 @@ Every agent on the stack must run `stress-acp-agent.mjs`, which never calls
 a model. `drive.mjs` refuses to start unless both checks pass:
 
 1. **Before any launch.** The API process listening on `--api` has
-   `DISPATCH_AGENT_HOST_COMMAND=…/stress-host.sh` and
+   `RUNNER_HOST_COMMAND=…/stress-host.sh` and
    `DISPATCH_AGENT_RUNTIME=acp` in its environment (read with `lsof` and
    `ps eww`).
 2. **After the first launch.** The root agent's first turn (a one-step
@@ -30,7 +30,7 @@ driver verifies that configuration before it launches agents.
 Add this to the worktree's `.env` (read by `bin/dispatch-dev`, git-ignored):
 
 ```
-DISPATCH_AGENT_HOST_COMMAND=<worktree>/scripts/stream-stress/stress-host.sh
+RUNNER_HOST_COMMAND=<worktree>/scripts/stream-stress/stress-host.sh
 DISPATCH_ACP_ADAPTER_COMMAND='["<worktree>/scripts/stream-stress/stress-acp-agent.mjs"]'
 ```
 
@@ -44,6 +44,9 @@ line out again before running the server unit suite from that worktree:
 ```sh
 S=scripts/stream-stress
 API=http://127.0.0.1:<api-port>
+# Use only this isolated stack's secret and agent state directory.
+export AUTH_TOKEN=<isolated-stack-auth-token>
+export DISPATCH_AGENT_STATE_ROOT=<isolated-stack-agent-state-root>
 
 # Workload: one root stream, printed ids go to measure/wk-probe.
 node $S/drive.mjs setup --api $API --scale 3 > /tmp/stress-setup.json
@@ -60,6 +63,8 @@ node $S/measure.mjs --web http://127.0.0.1:61010 --api $API \
 swiftc -O $S/wkhost.swift -o /tmp/wkhost
 node $S/wk-probe.mjs --web http://127.0.0.1:61010 --setup /tmp/stress-setup.json --label a --older 6
 ```
+
+Tool probes discover each agent's loopback MCP URL from its host launch file. Run the driver on that runner; the web port has no agent MCP route. `--agent-state-root` can override the exported directory for a direct driver invocation.
 
 `measure.mjs --live N` runs `drive.mjs live` itself. Run it by hand with
 `--root <id> --finding <id> --seconds N` for traffic while you use the app.

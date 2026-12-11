@@ -101,6 +101,15 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
+      # A release that cannot sign runner updates must stop before it has a
+      # commit or a tag. This job sees only whether the key is set, never the key.
+      - name: Check runner update signing before tagging
+        if: github.event_name == 'workflow_dispatch' && inputs.recovery_tag == ''
+        env:
+          RUNNER_UPDATE_SIGNING_KEY_PRESENT: ${{ secrets.RUNNER_UPDATE_SIGNING_KEY != '' }}
+          RUNNER_UPDATE_SIGNING_KEY_ID: ${{ vars.RUNNER_UPDATE_SIGNING_KEY_ID }}
+        run: node --experimental-strip-types scripts/check-runner-update-keys.mjs
+
       - name: Prepare release commit
         id: prepare
         run: |
@@ -112,20 +121,18 @@ jobs:
           fi
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -z "$RECOVERY_TAG" ]; then
             RELEASE_BRANCH="$GITHUB_REF_NAME"
-            case "$RELEASE_BRANCH" in
-              main) ;;
-              *)
-                echo "error: releases must be dispatched from main" >&2
-                exit 1
-                ;;
+            case "$BUMP:$GITHUB_REF" in
+              patch:refs/heads/main|minor:refs/heads/main|major:refs/heads/main) ;;
+              *) echo "error: invalid release mode for this branch" >&2; exit 1 ;;
             esac
             git fetch origin "$RELEASE_BRANCH" --tags --prune
             git checkout -B "$RELEASE_BRANCH" "origin/$RELEASE_BRANCH"
 
             mkdir -p release-notes
-            PREV_TAG=$(git tag --sort=-version:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !found {print; found=1}')
-            NEW_VERSION=$(npm version ${{ inputs.version }} --no-git-tag-version)
-            pnpm -r exec npm version ${{ inputs.version }} --no-git-tag-version
+            reachable=$(git tag --merged HEAD --sort=-version:refname)
+            PREV_TAG=$(awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }' <<< "$reachable")
+            NEW_VERSION=$(npm version "$BUMP" --no-git-tag-version)
+            pnpm -r exec npm version "$BUMP" --no-git-tag-version
 
             pnpm --filter @dispatch/browser-extension sync:manifest-version
 
@@ -181,9 +188,14 @@ jobs:
               "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" \
               "refs/tags/${TAG}"
           else
+            TAG="${RECOVERY_TAG:-$GITHUB_REF_NAME}"
+            if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              RELEASE_BRANCH=main
+            else
+              echo "error: invalid release tag" >&2; exit 1
+            fi
             if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-              [ "$GITHUB_REF_NAME" = main ] || { echo "error: recovery must run from main" >&2; exit 1; }
-              [[ "$RECOVERY_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: invalid recovery tag" >&2; exit 1; }
+              [ "$GITHUB_REF" = "refs/heads/$RELEASE_BRANCH" ] || { echo "error: invalid recovery branch" >&2; exit 1; }
               [[ "$RECOVERY_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "error: recovery requires a full expected commit SHA" >&2; exit 1; }
               [[ "$RECOVERY_TAG_OBJECT" =~ ^[0-9a-f]{40}$ ]] || { echo "error: recovery requires a full expected tag object SHA" >&2; exit 1; }
               TAG="$RECOVERY_TAG"
@@ -196,8 +208,8 @@ jobs:
               git checkout --detach "$GITHUB_SHA"
             fi
             git fetch origin '+refs/heads/*:refs/remotes/origin/*' --tags --prune
-            if ! git merge-base --is-ancestor HEAD origin/main; then
-              echo "error: $TAG must point at a commit on main" >&2
+            if ! git merge-base --is-ancestor HEAD "origin/$RELEASE_BRANCH"; then
+              echo "error: $TAG must point at a commit on $RELEASE_BRANCH" >&2
               exit 1
             fi
             # Binaries are named from package.json; the installer and update
@@ -222,9 +234,23 @@ jobs:
           } >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUMP: ${{ inputs.version }}
           RECOVERY_TAG: ${{ inputs.recovery_tag }}
           RECOVERY_COMMIT: ${{ inputs.recovery_commit }}
           RECOVERY_TAG_OBJECT: ${{ inputs.recovery_tag_object }}
+
+      # An existing tag is checked at its own commit: that key list is what the
+      # runners built from it will trust.
+      - name: Check runner update signing for the release commit
+        if: github.event_name != 'workflow_dispatch' || inputs.recovery_tag != ''
+        env:
+          RUNNER_UPDATE_SIGNING_KEY_PRESENT: ${{ secrets.RUNNER_UPDATE_SIGNING_KEY != '' }}
+          RUNNER_UPDATE_SIGNING_KEY_ID: ${{ vars.RUNNER_UPDATE_SIGNING_KEY_ID }}
+        run: |
+          set -euo pipefail
+          # A recovery run may build a tag that predates native runner assets.
+          grep -q -- --runner-arch bin/pack-release || exit 0
+          node --experimental-strip-types scripts/check-runner-update-keys.mjs
 
   verify-release:
     needs: prepare-release
@@ -261,8 +287,20 @@ jobs:
           echo "container=$CONTAINER" >> "$GITHUB_OUTPUT"
           PORT=$((RANDOM % 10000 + 10000))
           echo "port=$PORT" >> "$GITHUB_OUTPUT"
+          # A runner runs one job at a time, so a container it labelled is
+          # left from an earlier job whose stop step never ran (a cancelled
+          # job the runner lost). RUNNER_TEMP lives in the runner install's
+          # own work directory, so the key is unique per installation even
+          # when two registrations share a RUNNER_NAME.
+          CI_RUNNER_KEY="${RUNNER_NAME:-}@${RUNNER_TEMP:-}"
+          if [ -n "${RUNNER_NAME:-}" ] && [ -n "${RUNNER_TEMP:-}" ]; then
+            for stale in $(docker ps -aq --filter "label=dev.dispatch.ci-runner=$CI_RUNNER_KEY"); do
+              docker rm -f -v "$stale" >/dev/null || true
+            done
+          fi
           docker run --rm -d \
             --name "$CONTAINER" \
+            --label "dev.dispatch.ci-runner=$CI_RUNNER_KEY" \
             -e POSTGRES_USER=dispatch \
             -e POSTGRES_PASSWORD=dispatch \
             -e POSTGRES_DB=postgres \
@@ -288,6 +326,21 @@ jobs:
           DISPATCH_TEST_POSTGRES_CONTAINER: ${{ steps.postgres.outputs.container }}
           TEST_DATABASE_URL: postgres://dispatch:dispatch@127.0.0.1:${{ steps.postgres.outputs.port }}/postgres
 
+      - name: Native runner smoke
+        run: |
+          if node -e 'process.exit(typeof require("./package.json").scripts?.["test:native"] === "string" ? 0 : 1)'; then
+            pnpm run test:native
+          elif [ -n "$RECOVERY_TAG" ]; then
+            echo "Legacy recovery tag has no native smoke lane"
+          else
+            echo "error: release is missing test:native" >&2
+            exit 1
+          fi
+        env:
+          RECOVERY_TAG: ${{ inputs.recovery_tag }}
+          DISPATCH_TEST_POSTGRES_CONTAINER: ${{ steps.postgres.outputs.container }}
+          TEST_DATABASE_URL: postgres://dispatch:dispatch@127.0.0.1:${{ steps.postgres.outputs.port }}/postgres
+
       - name: Stop Postgres
         if: always()
         run: docker stop ${{ steps.postgres.outputs.container }} 2>/dev/null || true
@@ -303,6 +356,9 @@ jobs:
 
     permissions:
       contents: read
+
+    outputs:
+      runner_native: ${{ steps.pack.outputs.runner_native }}
 
     steps:
       - uses: actions/checkout@v6
@@ -389,13 +445,29 @@ jobs:
         run: |
           pnpm run build:bun
         env:
+          DISPATCH_RUNNER_UPDATE_DEV_BUILD: "0"
           DISPATCH_CODESIGN_IDENTITY: "Developer ID Application: Brad Harris (ML8BQ6D727)"
           DISPATCH_MACOS_BUNDLE_ID: dev.bradharris.dispatch
           DISPATCH_NOTARIZE_MACOS_BINARIES: "1"
           DISPATCH_NOTARY_KEYCHAIN_PROFILE: dispatch-release-notary
 
       - name: Pack release artifact
-        run: bin/pack-release --output dispatch-server.tar.gz
+        id: pack
+        run: |
+          bin/pack-release --output dispatch-server.tar.gz
+          # A recovery run may build a tag that predates native runner assets.
+          # Only a pack-release without --runner-arch may skip them.
+          if grep -q -- --runner-arch bin/pack-release; then
+            for arch in x64 arm64; do
+              # Older recovery tags packed the matching server executable.
+              if [[ -f scripts/build-standalone-runner.mjs ]]; then
+                DISPATCH_RUNNER_UPDATE_DEV_BUILD=0 bun scripts/build-standalone-runner.mjs "bun-linux-$arch"
+              fi
+              bin/pack-release --runner-arch "$arch" --output "dispatch-runner-linux-$arch.tar.gz"
+              test -s "dispatch-runner-linux-$arch.tar.gz"
+            done
+            echo "runner_native=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Upload release bundle
         uses: actions/upload-artifact@v7
@@ -405,6 +477,7 @@ jobs:
           path: |
             dist/bun/
             dispatch-server.tar.gz
+            dispatch-runner-linux-*.tar.gz
             release-notes/current.md
           retention-days: 7
 
@@ -450,7 +523,6 @@ jobs:
       # The channel a fresh install follows until the person picks one.
       # Stable follows promoted builds only, including before the first promotion.
       DISPATCH_DEFAULT_UPDATE_CHANNEL: ${{ vars.MACOS_DEFAULT_UPDATE_CHANNEL || 'stable' }}
-      DISPATCH_MAC_BUILD: ${{ github.run_id }}.${{ github.run_attempt }}
 
     steps:
       - uses: actions/checkout@v6
@@ -478,6 +550,13 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.3.13"
+
+      - name: Compute macOS build number
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p 'require("./package.json").version')
+          BUILD=$(node scripts/macos-build-number.mjs "$VERSION" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT")
+          echo "DISPATCH_MAC_BUILD=$BUILD" >> "$GITHUB_ENV"
 
       - name: Download verified Sparkle SDK
         run: |
@@ -510,6 +589,7 @@ jobs:
 
       - run: pnpm run build:bun
         env:
+          DISPATCH_RUNNER_UPDATE_DEV_BUILD: "0"
           DISPATCH_BUN_TARGETS: bun-darwin-${{ env.MAC_ARCH }}
           NODE_OPTIONS: --max-old-space-size=2048
 
@@ -649,8 +729,20 @@ jobs:
           echo "container=$CONTAINER" >> "$GITHUB_OUTPUT"
           PORT=$((RANDOM % 10000 + 10000))
           echo "port=$PORT" >> "$GITHUB_OUTPUT"
+          # A runner runs one job at a time, so a container it labelled is
+          # left from an earlier job whose stop step never ran (a cancelled
+          # job the runner lost). RUNNER_TEMP lives in the runner install's
+          # own work directory, so the key is unique per installation even
+          # when two registrations share a RUNNER_NAME.
+          CI_RUNNER_KEY="${RUNNER_NAME:-}@${RUNNER_TEMP:-}"
+          if [ -n "${RUNNER_NAME:-}" ] && [ -n "${RUNNER_TEMP:-}" ]; then
+            for stale in $(docker ps -aq --filter "label=dev.dispatch.ci-runner=$CI_RUNNER_KEY"); do
+              docker rm -f -v "$stale" >/dev/null || true
+            done
+          fi
           docker run --rm -d \
             --name "$CONTAINER" \
+            --label "dev.dispatch.ci-runner=$CI_RUNNER_KEY" \
             -e POSTGRES_USER=dispatch \
             -e POSTGRES_PASSWORD=dispatch \
             -e POSTGRES_DB=postgres \
@@ -730,8 +822,20 @@ jobs:
           echo "container=$CONTAINER" >> "$GITHUB_OUTPUT"
           PORT=$((RANDOM % 10000 + 10000))
           echo "port=$PORT" >> "$GITHUB_OUTPUT"
+          # A runner runs one job at a time, so a container it labelled is
+          # left from an earlier job whose stop step never ran (a cancelled
+          # job the runner lost). RUNNER_TEMP lives in the runner install's
+          # own work directory, so the key is unique per installation even
+          # when two registrations share a RUNNER_NAME.
+          CI_RUNNER_KEY="${RUNNER_NAME:-}@${RUNNER_TEMP:-}"
+          if [ -n "${RUNNER_NAME:-}" ] && [ -n "${RUNNER_TEMP:-}" ]; then
+            for stale in $(docker ps -aq --filter "label=dev.dispatch.ci-runner=$CI_RUNNER_KEY"); do
+              docker rm -f -v "$stale" >/dev/null || true
+            done
+          fi
           docker run --rm -d \
             --name "$CONTAINER" \
+            --label "dev.dispatch.ci-runner=$CI_RUNNER_KEY" \
             -e POSTGRES_USER=dispatch \
             -e POSTGRES_PASSWORD=dispatch \
             -e POSTGRES_DB=postgres \
@@ -777,6 +881,8 @@ jobs:
 
     permissions:
       contents: write
+      id-token: write
+      attestations: write
 
     steps:
       # Self-hosted workspaces persist between runs; only this run's
@@ -816,6 +922,87 @@ jobs:
           name: ${{ needs.build-macos-app.outputs.artifact_name }}
           path: macos
 
+      - name: Extract runner bootstrap from the tested bundle
+        id: runner-bootstrap
+        env:
+          RUNNER_NATIVE: ${{ needs.build-binaries.outputs.runner_native }}
+        run: |
+          set -euo pipefail
+          # Recovery may publish a tag created before runner installation existed.
+          tar -tzf dispatch-server.tar.gz > release-members.txt
+          if grep -Fxq bin/install-dispatch-runner.sh release-members.txt; then
+            tar -xOzf dispatch-server.tar.gz bin/install-dispatch-runner.sh > install-dispatch-runner.sh
+            test -s install-dispatch-runner.sh
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$RUNNER_NATIVE" = true ] || [ -f dispatch-runner-linux-x64.tar.gz ] || [ -f dispatch-runner-linux-arm64.tar.gz ]; then
+            test -s dispatch-runner-linux-x64.tar.gz
+            test -s dispatch-runner-linux-arm64.tar.gz
+            test -s install-dispatch-runner.sh
+            echo "native=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check out release signing tools
+        if: steps.runner-bootstrap.outputs.native == 'true'
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: runner-signing
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/sign-runner-update.mjs
+            /scripts/runner-dev-key.mjs
+            /packages/runner-protocol/src/update-format.ts
+            /apps/server/src/server/runner-dev-key.ts
+
+      - name: Set up Node for runner signing
+        if: steps.runner-bootstrap.outputs.native == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Sign native runner manifests
+        if: steps.runner-bootstrap.outputs.native == 'true'
+        env:
+          TAG: ${{ needs.prepare-release.outputs.tag }}
+          RUNNER_UPDATE_SIGNING_KEY: ${{ secrets.RUNNER_UPDATE_SIGNING_KEY }}
+          RUNNER_UPDATE_SIGNING_KEY_ID: ${{ vars.RUNNER_UPDATE_SIGNING_KEY_ID }}
+        run: |
+          set -euo pipefail
+          for arch in x64 arm64; do
+            node --experimental-strip-types runner-signing/scripts/sign-runner-update.mjs \
+              --release "${TAG#v}" "$arch" "dispatch-runner-linux-$arch.tar.gz" \
+              "dispatch-runner-linux-$arch.manifest.json"
+          done
+
+      - name: Attest the Linux-containing release bundle
+        id: attest-bundle
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dispatch-server.tar.gz
+
+      - name: Attest the runner bootstrap
+        if: steps.runner-bootstrap.outputs.present == 'true'
+        id: attest-runner-bootstrap
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: install-dispatch-runner.sh
+
+      - name: Attest the Linux x64 runner
+        if: steps.runner-bootstrap.outputs.native == 'true'
+        id: attest-runner-x64
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dispatch-runner-linux-x64.tar.gz
+
+      - name: Attest the Linux arm64 runner
+        if: steps.runner-bootstrap.outputs.native == 'true'
+        id: attest-runner-arm64
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dispatch-runner-linux-arm64.tar.gz
+
       - name: Create GitHub prerelease from tested artifacts
         run: |
           set -euo pipefail
@@ -827,16 +1014,31 @@ jobs:
             echo "error: release $TAG already exists" >&2
             exit 1
           fi
+          cp "$BUNDLE_ATTESTATION" dispatch-server.tar.gz.sigstore.json
+          ASSETS=(dispatch-server.tar.gz dispatch-server.tar.gz.sigstore.json)
+          if [ -n "$BOOTSTRAP_ATTESTATION" ]; then
+            cp "$BOOTSTRAP_ATTESTATION" install-dispatch-runner.sh.sigstore.json
+            ASSETS+=(install-dispatch-runner.sh install-dispatch-runner.sh.sigstore.json)
+          fi
+          if [ -n "$RUNNER_X64_ATTESTATION" ] && [ -n "$RUNNER_ARM64_ATTESTATION" ]; then
+            cp "$RUNNER_X64_ATTESTATION" dispatch-runner-linux-x64.tar.gz.sigstore.json
+            cp "$RUNNER_ARM64_ATTESTATION" dispatch-runner-linux-arm64.tar.gz.sigstore.json
+            ASSETS+=(dispatch-runner-linux-{x64,arm64}.tar.gz{,.sigstore.json} dispatch-runner-linux-{x64,arm64}.manifest.json)
+          fi
           gh release create "$TAG" \
             --repo "${{ github.repository }}" \
             --verify-tag \
             --title "$TAG" \
             --notes-file release-notes/current.md \
             --prerelease \
-            dispatch-server.tar.gz \
+            "${ASSETS[@]}" \
             macos/dispatch-macos-*-arm64.zip
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUNDLE_ATTESTATION: ${{ steps.attest-bundle.outputs.bundle-path }}
+          BOOTSTRAP_ATTESTATION: ${{ steps.attest-runner-bootstrap.outputs.bundle-path }}
+          RUNNER_X64_ATTESTATION: ${{ steps.attest-runner-x64.outputs.bundle-path }}
+          RUNNER_ARM64_ATTESTATION: ${{ steps.attest-runner-arm64.outputs.bundle-path }}
 
   publish-macos-appcast:
     needs:

@@ -95,6 +95,16 @@ final class UpdateProgressWindowTests: XCTestCase {
         XCTAssertTrue(acknowledged); XCTAssertNil(driver.progress)
         XCTAssertEqual(NSApp.windows.filter(\.isVisible).count, visible)
     }
+    @MainActor func testSnapshotPreparationAcknowledgesWithoutShowingAnError() {
+        _ = NSApplication.shared
+        let driver = UpdateUserDriver(hostBundle: .main, delegate: nil)
+        let visible = NSApp.windows.filter(\.isVisible).count
+        var acknowledged = false
+        driver.showUpdaterError(NSError(domain: AppUpdater.snapshotPreparingDomain, code: 1)) { acknowledged = true }
+        XCTAssertTrue(acknowledged)
+        XCTAssertNil(driver.progress)
+        XCTAssertEqual(NSApp.windows.filter(\.isVisible).count, visible)
+    }
     @MainActor func testWebConfirmedMajorInstallsWithoutAMacPromptEvenWhenBusy() {
         _ = NSApplication.shared
         let driver = UpdateUserDriver(hostBundle: .main, delegate: nil)

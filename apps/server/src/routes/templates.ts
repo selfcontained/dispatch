@@ -6,7 +6,6 @@ import * as z from "zod/v4";
 import { AGENT_TYPES } from "../agent-type-settings.js";
 import { errorMessage } from "../shared/lib/error-message.js";
 import { parseInput } from "../shared/lib/parse-input.js";
-import { resolveTilde } from "../shared/lib/resolve-tilde.js";
 import {
   startupFileUpload,
   type StartupFileUpload,
@@ -20,14 +19,11 @@ import { parseTemplateArgs } from "../templates/store.js";
 import { sanitizeUploadedFileName } from "../shared/files.js";
 import type { PublishUiEvent } from "../server/ui-events.js";
 
-const directoryField = z
-  .string()
-  .min(1, "Template directory is required.")
-  .transform(resolveTilde);
-
+const directoryField = z.string().min(1, "Template directory is required.");
 const AddTemplateBodySchema = z.object({
   name: z.string().trim().min(1, "Template name is required."),
-  directory: directoryField,
+  directory: z.string(),
+  runner: z.string().min(1).optional(),
   projectId: z.string().min(1).nullable().optional(),
   description: z.string().nullable().optional(),
   prompt: z.string().nullable().optional(),
@@ -46,7 +42,8 @@ const AddTemplateBodySchema = z.object({
 
 const UpdateTemplateBodySchema = z.object({
   name: z.string().min(1).optional(),
-  directory: directoryField.optional(),
+  directory: z.string().optional(),
+  runner: z.string().min(1).optional(),
   projectId: z.string().min(1).nullable().optional(),
   description: z.string().nullable().optional(),
   prompt: z.string().nullable().optional(),
@@ -89,6 +86,7 @@ function classifyErrorCode(message: string): number {
   if (message.includes("already exists") || message.includes("referenced by"))
     return 409;
   if (
+    message === "Template directory is required." ||
     message.includes("cannot be overridden") ||
     message.includes("Missing required") ||
     message.includes("template argument") ||

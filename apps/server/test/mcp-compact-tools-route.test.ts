@@ -32,9 +32,9 @@ async function listToolsFor(type: string): Promise<ListedTool[]> {
      VALUES ($1, $2, $3, 'running', '/tmp', false)`,
     [id, `compact-${type}`, type]
   );
-  const response = await ctx.app.inject({
+  const response = await ctx.mcpInject({
     method: "POST",
-    url: `/api/mcp/${id}`,
+    url: `/mcp/${id}`,
     headers: {
       authorization: `Bearer ${ctx.auth.createAgentMcpToken(authToken, id)}`,
       accept: "application/json, text/event-stream",

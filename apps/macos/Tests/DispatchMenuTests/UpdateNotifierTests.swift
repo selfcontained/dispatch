@@ -24,6 +24,28 @@ final class UpdateNotifierTests: XCTestCase {
         XCTAssertEqual(delivered["dispatch.update.postponed"]?.body, "Agents stayed busy")
     }
 
+    func testCompletedUpdateDoesNotClaimAgentsWorkWhenLocalIsDown() {
+        let notifier = UpdateNotifier()
+        var delivered: UpdateNotifier.Message?
+        notifier.deliver = { message, completion in delivered = message; completion(true) }
+        let runner = LocalRunnerPresentation(body: ["localRunner": ["state": "failed", "reason": "Runtime permissions or ownership are unsafe"]])
+        notifier.notifyUpdated(serverRunning: true, runner: runner)
+        XCTAssertEqual(delivered?.body, "Local runner unavailable: Runtime permissions or ownership are unsafe")
+        XCTAssertFalse(delivered?.body.contains("is running") ?? true)
+    }
+
+    func testRollbackNotificationUsesDisplayVersion() {
+        let notifier = UpdateNotifier()
+        var delivered: UpdateNotifier.Message?
+        notifier.deliver = { message, completion in delivered = message; completion(true) }
+        notifier.notifyRolledBack(version: "2.0.0-beta.15")
+        XCTAssertEqual(delivered?.title, "Update rolled back")
+        XCTAssertEqual(delivered?.kind, .rolledBack)
+        XCTAssertEqual(delivered?.body, "Dispatch rolled back to 2.0.0-beta.15. Your data is unchanged.")
+        notifier.notifyRolledBack(version: nil)
+        XCTAssertEqual(delivered?.body, "Dispatch rolled back. Your data is unchanged.")
+    }
+
     func testPermissionDeniedOrUnavailableUsesFallback() {
         let notifier = UpdateNotifier()
         let fallback = expectation(description: "nonactivating fallback")
@@ -45,13 +67,14 @@ final class UpdateNotifierTests: XCTestCase {
         let driver = UpdateUserDriver(hostBundle: Bundle.main, delegate: nil)
         var activations = 0
         driver.activateApp = { activations += 1 }
-        for code in ["ACTIVITY_UNVERIFIED", "ATTEMPT_CHANGED"] + Array(RecoveryDeferral.codes).sorted() {
+        let codes = ["ACTIVITY_UNVERIFIED", "ATTEMPT_CHANGED"] + Array(RecoveryDeferral.codes).sorted()
+        for code in codes {
             driver.preparing()
             driver.postponed(RecoveryDeferral(code: code, reasons: []).errorDescription!)
             XCTAssertNil(driver.progress)
         }
         driver.retryExhausted("Agents stayed busy")
-        XCTAssertEqual(messages.count, 8)
+        XCTAssertEqual(messages.count, codes.count + 1)
         XCTAssertEqual(activations, 0)
         XCTAssertNil(driver.progress)
     }

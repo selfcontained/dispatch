@@ -66,7 +66,7 @@ interface InstallerRun {
  */
 async function runInstallerPreflight(
   args: string[],
-  stubs: { psql: string; sudo?: string; curl?: string },
+  stubs: { psql: string; sudo?: string; curl?: string; gh?: string },
   discoverRelease = false
 ): Promise<InstallerRun> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dispatch-installer-"));
@@ -79,6 +79,7 @@ async function runInstallerPreflight(
       psql: stubs.psql,
       sudo: stubs.sudo ?? "exit 1",
       ...(stubs.curl ? { curl: stubs.curl } : {}),
+      ...(stubs.gh ? { gh: stubs.gh } : {}),
     })) {
       await writeFile(path.join(bin, name), `#!/bin/sh\n${body}\n`);
       await chmod(path.join(bin, name), 0o755);
@@ -125,6 +126,31 @@ async function runInstallerPreflight(
 /** A psql that administers PostgreSQL and reports the given server version. */
 const adminPsql = (versionNum: number) =>
   `case "$*" in *server_version_num*) echo ${versionNum} ;; *rolsuper*) echo t ;; *) echo 1 ;; esac`;
+
+describe("install-dispatch GitHub CLI check", () => {
+  const ubuntuGh = `case "$*" in --version) echo "gh version 2.45.0 (2024-03-04)" ;; *) echo 'unknown command "attestation" for "gh"' >&2; exit 1 ;; esac`;
+  const currentGh = `case "$*" in --version) echo "gh version 2.60.0 (2024-10-24)" ;; *) echo "--bundle --hostname --signer-workflow" ;; esac`;
+
+  it("warns, without stopping, when gh is too old to verify runner downloads", async () => {
+    const result = await runInstallerPreflight([], {
+      psql: adminPsql(140000),
+      gh: ubuntuGh,
+    });
+    expect(result.stderr).toContain(
+      "warning: GitHub CLI 2.45.0 is too old to verify runner downloads. Remote runners need gh 2.57.0 or newer: https://github.com/cli/cli"
+    );
+    // It goes on to the download.
+    expect(result.stdout).toContain("==> downloading v1.0.0");
+  });
+
+  it("says nothing about a gh that can verify", async () => {
+    const result = await runInstallerPreflight([], {
+      psql: adminPsql(140000),
+      gh: currentGh,
+    });
+    expect(result.stderr).not.toContain("GitHub CLI");
+  });
+});
 
 describe("install-dispatch database preflight", () => {
   it("rejects PostgreSQL older than 14 before downloading", async () => {

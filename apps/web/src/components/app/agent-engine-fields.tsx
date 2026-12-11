@@ -1,18 +1,32 @@
+import { runnerEngineSettingsPath, withEngine } from "@/lib/engine-management";
 import { AgentConfigRow } from "./agent-config-row";
 import type { Effort } from "@dispatch/shared";
 import { AgentEffortSelect } from "./agent-effort-select";
+import { Link } from "react-router-dom";
 import { useMemo } from "react";
 
 import { AgentModelSelect } from "@/components/app/agent-model-select";
 import { AgentTypeSelect } from "@/components/app/agent-type-select";
 import { type AgentModelOption } from "@/hooks/use-agent-model-catalog";
-import { engineSummary, useEngines } from "@/hooks/use-engines";
+import {
+  engineSummary,
+  useEngines,
+  type EngineStatus,
+} from "@/hooks/use-engines";
 import { type AgentType } from "@/lib/agent-types";
 
 type AgentEngineFieldsProps = {
+  className?: string;
+  typeLabel?: string;
   agentType: AgentType;
   onAgentTypeChange: (type: AgentType) => void;
   agentTypes: AgentType[];
+  target?: {
+    engines: EngineStatus[] | null;
+    name?: string;
+    engineSettingsUrl?: string;
+    effort?: import("@dispatch/shared").AgentConfigChoice[];
+  };
   effort?: Effort | null;
   effortDefaultLabel?: string;
   onEffortChange?: (effort: Effort | null) => void;
@@ -28,15 +42,20 @@ type AgentEngineFieldsProps = {
   idPrefix?: string;
 };
 
+const EMPTY_ENGINES: EngineStatus[] = [];
+
 /**
  * The type and model pickers side by side, with the engine Dispatch will
  * drive named underneath. Every dialog that launches an agent shows them the
  * same way. Create Agent also shows the fallback when a catalog is missing.
  */
 export function AgentEngineFields({
+  className,
+  typeLabel,
   agentType,
   onAgentTypeChange,
   agentTypes,
+  target,
   model,
   effort,
   effortDefaultLabel,
@@ -50,7 +69,8 @@ export function AgentEngineFields({
 }: AgentEngineFieldsProps): JSX.Element {
   // Engines whose CLI this machine does not have: pickable, but the picker
   // says what to install rather than letting the launch fail.
-  const { engines } = useEngines();
+  const native = useEngines(target === undefined);
+  const engines = target ? (target.engines ?? EMPTY_ENGINES) : native.engines;
   const missingEngines = useMemo(
     () =>
       Object.fromEntries(
@@ -63,20 +83,42 @@ export function AgentEngineFields({
       ),
     [engines]
   );
-  const incompatibility = engines.find(
-    (engine) => engine.id === agentType
-  )?.compatibilityError;
+  const engine = engines.find((engine) => engine.id === agentType);
+  const runnerName = target?.name ?? "Local";
+  const problem =
+    engine &&
+    (!engine.installed
+      ? `${engine.label} isn't installed on ${runnerName}`
+      : engine.compatibilityError
+        ? `${engine.label} needs an update on ${runnerName}`
+        : engine.signedIn === false
+          ? `${engine.label} needs sign-in on ${runnerName}`
+          : null);
+  const signIn =
+    engine?.signedIn === false &&
+    engine.installed &&
+    !engine.compatibilityError;
+  const action = signIn ? "Sign in on runner" : "Set up on runner";
+  const settingsLink = withEngine(
+    target?.engineSettingsUrl ?? runnerEngineSettingsPath(),
+    agentType,
+    signIn
+  );
+  const mobileAction = engine?.compatibilityError
+    ? `Update ${engine.label} on ${runnerName}`
+    : engine?.installed
+      ? `Sign in to ${engine.label} on ${runnerName}`
+      : `Set up ${engine?.label} on ${runnerName}`;
   const engineLine = engineSummary(engines, agentType);
-  const showModelSelect =
-    catalogDefault !== undefined || modelLoading || modelOptions.length > 0;
+  const statusTitle = problem
+    ? `${problem} · ${action}${engine?.compatibilityError ? ` · ${engine.compatibilityError}` : ""}`
+    : (engineLine ?? undefined);
 
   return (
-    <div className="space-y-3">
-      <AgentConfigRow
-        showModel={showModelSelect}
-        showEffort={Boolean(onEffortChange)}
-      >
+    <div className={className}>
+      <AgentConfigRow showModel showEffort={Boolean(onEffortChange)}>
         <AgentTypeSelect
+          label={typeLabel}
           id={idPrefix ? `${idPrefix}-type` : undefined}
           value={agentType}
           onChange={onAgentTypeChange}
@@ -84,7 +126,7 @@ export function AgentEngineFields({
           missing={missingEngines}
         />
 
-        {showModelSelect ? (
+        {
           <AgentModelSelect
             id={idPrefix ? `${idPrefix}-model` : undefined}
             testId={idPrefix ? `${idPrefix}-model` : undefined}
@@ -95,10 +137,12 @@ export function AgentEngineFields({
             onChange={onModelChange}
             loading={modelLoading}
           />
-        ) : null}
+        }
         {onEffortChange ? (
           <AgentEffortSelect
             model={model}
+            workload={target !== undefined}
+            workloadChoices={target?.effort}
             inheritLabel={effortDefaultLabel}
             value={effort ?? null}
             onChange={onEffortChange}
@@ -107,19 +151,27 @@ export function AgentEngineFields({
           />
         ) : null}
       </AgentConfigRow>
-      {incompatibility ? (
-        <p role="alert" className="text-body-sm text-destructive">
-          {incompatibility}
-        </p>
-      ) : engineLine ? (
-        <p
-          className="-mt-1 truncate text-body-sm text-faint"
-          title={engineLine}
-          data-testid={idPrefix ? `${idPrefix}-engine` : "create-agent-engine"}
-        >
-          {engineLine}
-        </p>
-      ) : null}
+      <p
+        className={`mt-2 h-5 min-w-0 truncate text-body-sm leading-5 ${problem ? "text-warning-ink" : "text-faint"}`}
+        title={statusTitle}
+        data-testid={idPrefix ? `${idPrefix}-engine` : "create-agent-engine"}
+      >
+        {problem ? (
+          <>
+            <span className="hidden sm:inline">{problem} · </span>
+            <Link
+              className="underline"
+              aria-label={mobileAction}
+              to={settingsLink}
+            >
+              <span className="hidden sm:inline">{action}</span>
+              <span className="sm:hidden">{mobileAction}</span>
+            </Link>
+          </>
+        ) : (
+          engineLine
+        )}
+      </p>
     </div>
   );
 }

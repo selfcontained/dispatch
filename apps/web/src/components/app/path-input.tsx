@@ -53,6 +53,9 @@ type PathInputProps = {
   showValidation?: boolean;
   /** Recent directory history for dropdown */
   history?: string[];
+  historyUrl?: string;
+  pathInfoUrl?: string;
+  pathCompletionsUrl?: string;
   /** History entries that can be removed from this client. Defaults to history. */
   removableHistory?: string[];
   /** Extra presentation data for history entries, keyed by full path. */
@@ -83,6 +86,9 @@ export function PathInput({
   placeholder = "~/path/to/project",
   showValidation = true,
   history = [],
+  historyUrl,
+  pathInfoUrl = "/api/v1/system/path-info",
+  pathCompletionsUrl = "/api/v1/system/path-completions",
   removableHistory,
   historyMetadata = {},
   onRemoveHistory,
@@ -162,7 +168,7 @@ export function PathInput({
   // separate from filesystem path completions: the dropdown shows known
   // projects, while arbitrary full paths still validate and can use Tab.
   useEffect(() => {
-    if (!dropdownOpen) {
+    if (!dropdownOpen || historyUrl === "") {
       projectSuggestionsRequestRef.current += 1;
       setProjectSuggestionOptions([]);
       return;
@@ -181,7 +187,9 @@ export function PathInput({
           iconUrl?: string;
         }>;
         projects: string[];
-      }>(`/api/v1/history/projects?${params.toString()}`)
+      }>(
+        `${historyUrl ?? "/api/v1/history/projects"}${historyUrl?.includes("?") ? "&" : "?"}${params.toString()}`
+      )
         .then((payload) => {
           if (requestId !== projectSuggestionsRequestRef.current) return;
           const metadata = Object.fromEntries(
@@ -207,12 +215,12 @@ export function PathInput({
     return () => {
       clearTimeout(timer);
     };
-  }, [dropdownOpen, historyFilter]);
+  }, [dropdownOpen, historyFilter, historyUrl]);
 
   // Debounced path validation
   useEffect(() => {
     const trimmed = value.trim();
-    if (!trimmed) {
+    if (!trimmed || !pathInfoUrl) {
       validationRequestRef.current += 1;
       setPathValidation(null);
       onPathInfoChange?.(null);
@@ -229,7 +237,7 @@ export function PathInput({
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 10_000);
       api<PathInfo & { resolvedPath: string }>(
-        `/api/v1/system/path-info?path=${encodeURIComponent(trimmed)}`,
+        `${pathInfoUrl}${pathInfoUrl.includes("?") ? "&" : "?"}path=${encodeURIComponent(trimmed)}`,
         { signal: controller.signal }
       )
         .then((result) => {
@@ -264,12 +272,16 @@ export function PathInput({
       validationRequestRef.current += 1;
       setValidating(false);
     };
-  }, [value, showValidation, onPathInfoChange]);
+  }, [value, showValidation, onPathInfoChange, pathInfoUrl]);
 
   // Debounced inline ghost completion
   useEffect(() => {
     const trimmed = value.trim();
-    if (!trimmed || (!trimmed.startsWith("/") && !trimmed.startsWith("~"))) {
+    if (
+      !pathCompletionsUrl ||
+      !trimmed ||
+      (!trimmed.startsWith("/") && !trimmed.startsWith("~"))
+    ) {
       completionRequestRef.current += 1;
       setGhostSuffix("");
       return;
@@ -278,7 +290,7 @@ export function PathInput({
     setGhostSuffix("");
     const timer = setTimeout(() => {
       api<{ completions: string[]; privacyRestricted?: boolean }>(
-        `/api/v1/system/path-completions?prefix=${encodeURIComponent(trimmed)}`
+        `${pathCompletionsUrl}${pathCompletionsUrl.includes("?") ? "&" : "?"}prefix=${encodeURIComponent(trimmed)}`
       )
         .then((result) => {
           if (requestId !== completionRequestRef.current) return;
@@ -303,7 +315,7 @@ export function PathInput({
     return () => {
       clearTimeout(timer);
     };
-  }, [value]);
+  }, [value, pathCompletionsUrl]);
 
   return (
     <PathField label={label} id={id} className={className}>
@@ -398,13 +410,21 @@ export function PathInput({
               }}
               onMouseDown={(event) => event.preventDefault()}
             >
-              <ChevronDown
-                className={cn(
-                  "transition-transform",
-                  dropdownOpen && "rotate-180"
-                )}
-              />
+              {validating ? (
+                <Spinner label="Checking the folder" />
+              ) : (
+                <ChevronDown
+                  className={cn(
+                    "transition-transform",
+                    dropdownOpen && "rotate-180"
+                  )}
+                />
+              )}
             </IconButton>
+          ) : validating ? (
+            <span className="absolute right-3 top-1/2 -translate-y-1/2">
+              <Spinner label="Checking the folder" />
+            </span>
           ) : null}
         </div>
         {dropdownOpen && options.length > 0 ? (
@@ -480,9 +500,7 @@ export function PathInput({
 
       {showValidation ? (
         <div className="flex h-5 items-center justify-end gap-1.5 text-body-sm">
-          {validating ? (
-            <Spinner label="Checking the folder" />
-          ) : pathValidation ? (
+          {!validating && pathValidation ? (
             pathValidation.isDirectory ? (
               <>
                 <CheckCircle2 className="h-3 w-3 text-success" />

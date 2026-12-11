@@ -1,6 +1,6 @@
 {
   "name": "dispatch",
-  "version": "1.8.5",
+  "version": "2.0.0-beta.21",
   "private": true,
   "packageManager": "pnpm@9.15.9",
   "description": "Local-first control plane for AI coding agents with shared files",
@@ -24,15 +24,27 @@
     "format:write": "prettier --write .",
     "start": "pnpm --filter @dispatch/server start",
     "db:migrate": "pnpm --filter @dispatch/server db:migrate",
-    "check": "pnpm --filter @dispatch/shared check && pnpm --filter @dispatch/server check && pnpm run check:web && pnpm run check:site && pnpm --filter @dispatch/browser-extension check",
-    "ci": "node --test scripts/playwright-policy.test.mjs && pnpm run format && pnpm run check && pnpm run lint:web && pnpm run build && pnpm run test && pnpm run test:e2e",
+    "check": "pnpm -r --no-sort --workspace-concurrency=3 --aggregate-output run check && pnpm run check:runner-tunnel",
+    "ci": "node scripts/ci-phases.mjs",
     "coverage": "pnpm --filter @dispatch/server test:coverage && pnpm --filter @dispatch/web test:coverage",
-    "test": "pnpm --filter @dispatch/server test && pnpm --filter @dispatch/web test && pnpm --filter @dispatch/browser-extension test",
+    "test": "node scripts/test-lanes.mjs",
+    "test:runner-update-keys": "node --experimental-strip-types --no-warnings --test scripts/runner-update-keys.test.mjs",
+    "test:runner-packages": "pnpm --filter @dispatch/runner-protocol test && pnpm --filter @dispatch/runner-client test && pnpm --filter @dispatch/runner test && pnpm --filter @dispatch/runner-conformance test && pnpm --filter @dispatch/runner-host test",
+    "conformance:local": "pnpm --filter @dispatch/runner-conformance lane local",
+    "conformance:remote": "pnpm --filter @dispatch/runner-conformance lane remote",
+    "test:local-parity": "node --test scripts/runner-local-parity.test.mjs",
+    "parity:local": "node scripts/runner-local-parity.mjs",
+    "test:runner-protocol": "pnpm --filter @dispatch/runner-client exec vitest run test/runner-protocol-consumer.test.ts",
     "test:watch": "pnpm --filter @dispatch/server test:watch",
     "test:e2e": "bash scripts/e2e-isolated.sh",
+    "test:e2e:remote-runners": "bash scripts/e2e-remote-runners.sh",
     "test:e2e:live": "pnpm run test:e2e e2e/agent-live.spec.ts",
     "prepare": "husky",
-    "test:unit": "pnpm --filter @dispatch/server test:unit && pnpm --filter @dispatch/web test && pnpm --filter @dispatch/browser-extension test"
+    "test:unit": "pnpm --filter @dispatch/server test:unit && pnpm --filter @dispatch/web test && pnpm --filter @dispatch/browser-extension test",
+    "test:native": "pnpm --filter @dispatch/runner-client test:native && pnpm --filter @dispatch/runner test:native && pnpm --filter @dispatch/runner-conformance test:native && pnpm --filter @dispatch/server test:native && pnpm run test:runner-tunnel:native",
+    "test:runner-tunnel": "vitest run --config scripts/test-support/runner-tunnel/vitest.config.ts",
+    "test:runner-tunnel:native": "vitest run --config scripts/test-support/runner-tunnel/native.vitest.ts",
+    "check:runner-tunnel": "tsc -p scripts/test-support/runner-tunnel/tsconfig.json"
   },
   "pnpm": {
     "patchedDependencies": {
@@ -64,6 +76,13 @@
     "playwright": "^1.54.2",
     "prettier": "^3.8.3",
     "sharp": "^0.34.5",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.2",
+    "fastify": "^5.8.5",
+    "@fastify/websocket": "^11.2.0",
+    "ws": "8.20.0",
+    "@types/ws": "^8.18.1",
+    "bun-types": "1.3.13",
+    "@types/node": "^24.10.0"
   }
 }

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 import { cleanupE2EAgents, createAgentViaAPI } from "./helpers";
 
 // Real host + the deterministic fake ACP engine: `lead-answer-fixture` writes

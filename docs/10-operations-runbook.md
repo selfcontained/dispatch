@@ -152,6 +152,90 @@ A GitHub release promotion is separate from an installation's recovery commit:
 promotion makes the same tested assets available to Stable, whereas the helper
 commits a particular host's healthy update transaction.
 
+### Upgrading from 1.8.x
+
+The protected update migrates the database during fenced probation. A failed trial restores the previous runtime, database and inventoried state. On the first ordinary start, Dispatch checks unresolved project folders. Projects with the same Git repository fold into the oldest project. A notice names both projects and folders and lists the records moved. Dismiss it when you have read it. **Settings → Updates → Current version → Project merge history** keeps the report.
+
+Treat the crossing as one-way. Running 1.8.x against the migrated database can break writes. There is no rollback button. Instead, the verified backup taken immediately before the update is **kept for 30 days after the update commits**, with a `RESTORE.md` inside it that has this installation's paths filled in. Restoring it **loses all work accepted since the upgrade**. Every other update still discards its backup on commit.
+
+**Where it is.** Settings → Updates → Current version → **Pre-v2 backup** shows the folder, its size, when it was taken, when it expires and what it does not contain, on every install kind. The same data is at `GET /api/v1/app/pre-v2-recovery`. A **Missing** or **Not verified** badge comes with the reason.
+
+| Install       | Folder                                              | Contents                                                                                                                                     | Not included                                                                                             |
+| ------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Linux service | `<state-dir>.recovery/pre-v2/<transaction-id>/`     | `point/` (numbered backup files + `manifest.json`), `RESTORE.md`, `files.tsv`, `dirs.tsv`, `SHA256SUMS`, `complete`                          | `<state-dir>/cache`, `<state-dir>/files-secrets`, repositories and worktrees outside the state directory |
+| Mac app       | `~/.dispatch-mac-recovery/pre-v2/<transaction-id>/` | `point/previous.app`, `point/state/` (the stopped data folder, including `postgres/`), `point/manifest.json`, `RESTORE.md`, `retention.json` | `~/.dispatch-mac/files` (agent media), repositories and worktrees outside the data folder                |
+
+**How it is kept.** On Linux the installed 1.8.x helper commits the update and immediately prunes its own copy, and v2 cannot change that helper. So, while the v2 trial is still unready, every backup file is hard-linked into the `pre-v2` folder on the same filesystem (instant; no second copy). Probation does not report ready until the links exist, so the helper cannot commit a crossing without them; if they cannot be made, the helper rolls the trial back. The files are then hash-verified with no time limit; `complete` holds the manifest SHA-256 once every file matched. A later maintenance run finishes the check if the trial process was stopped first, and a mismatch is reported, never deleted. On macOS the menu app moves the committed snapshot from `<id>/` to `pre-v2/<id>/point` with one rename when it handles the update handoff. The 1.x menu only prunes UUID-named entries, so reinstalling 1.8.x during a restore cannot delete it. Rolled-back and aborted crossings are discarded like any other update. After expiry the backup is deleted; on macOS the small `retention.json` record stays so Settings can say it expired.
+
+#### Restore a Linux service to 1.8.x
+
+Hand the agent the folder; its `RESTORE.md` has every command below with the real paths, slot numbers and expected hashes. Run as the service user, stop on any error, and get explicit approval for losing post-upgrade work first.
+
+1. **Stop.** `systemctl --user stop <service>`; check `case "$(systemctl --user is-active <service>)" in inactive|failed) ;; *) exit 1 ;; esac`. Agent hosts outlive the service (`KillMode=process`): `pgrep -u "$(id -u)" -fa -- <runtime> || test "$?" -eq 1` lists every host (`… agent-host --state …`), its login shell (`… runner-agent-host …`) and the built-in runner (`… local-runner`). Stop them with `pkill -TERM -u "$(id -u)" -f -- <runtime> || test "$?" -eq 1`, wait ten seconds and re-check. Use KILL for survivors, wait two seconds, then require no remaining matches with an explicit failure branch, as in `RESTORE.md`. Stop other database clients.
+2. **Verify.** In the folder: `sha256sum -c SHA256SUMS` (all `OK`), and `complete` equals `sha256sum point/manifest.json`. `<state-dir>.recovery/transactions/<transaction-id>` shows `"phase":"committed"` and both versions.
+3. **Database.** Note `serverMajor`/`toolMajor` from the metadata slot and use client tools of that major. Put the connection in libpq environment variables (`PGHOST`, `PGPORT`, `PGUSER` from `installation.json`'s `policy`, `PGPASSWORD` decoded from the env file's `DATABASE_URL`), never in command arguments, so the password stays out of the process list. With `psql -d postgres`, rename the migrated database (`ALTER DATABASE "<db>" RENAME TO "<db>_v2_<stamp>"`), create `<db>` again `WITH TEMPLATE template0` and `REVOKE CONNECT … FROM PUBLIC`. Then run `pg_restore --format=custom --exit-on-error --single-transaction --dbname=<db> point/<dump-slot>`. The backup holds release channel `v2` (choosing it is what offered the crossing; no earlier choice is recorded), so set it back: `UPDATE settings SET value = 'stable', updated_at = now() WHERE key = 'release_channel' AND value = 'v2'`. Then `unset PGPASSWORD`. Keeping the original name means `.env` needs no edit. Check `policy.database` in `<state-dir>.recovery/installation.json`: a later update that rolled back can have switched it to another database. Only then set it back to `<db>`, keeping the file's compact JSON, and keep or drop that other database deliberately.
+4. **State.** Build `<state-dir>.pre-v2-<stamp>`: create every directory in `dirs.tsv` as 0700, `install -m <mode>` every `state` row of `files.tsv` whose source lies under `<state-dir>` to its relative path, then apply the `dirs.tsv` modes deepest first. Move the current tree to `<state-dir>.v2-<stamp>` and the new tree into place.
+5. **Runtime.** `install` the `runtime` slot at the enrolled executable path with its recorded mode; its SHA-256 must equal the transaction's `previous.sha256`. Apart from `policy.database` (step 3), leave `<state-dir>.recovery` and the systemd unit untouched.
+6. **Files uploaded after the update.** The restored database has no rows for them, so 1.8.x cannot list or serve them even if copied into `<state-dir>/files`. List them with `if [ -d "<state-dir>.v2-<stamp>/files" ]; then find "<state-dir>.v2-<stamp>/files" -type f -newer point/manifest.json; fi`; copy out what the owner wants and upload again what an agent needs.
+7. **Start and check.** `systemctl --user start <service>`. Logs: `journalctl --user -u <service>`, or on stock Ubuntu (user not in `adm`/`systemd-journal`) `sudo journalctl _SYSTEMD_USER_UNIT=<service>.service _UID=<uid>`. Every open tab still runs the cached v2 app (404s from v2-only APIs, yet the right version number): Settings → Updates → **Reload**, or a cache-bypassing reload, in each. Then Settings → Updates shows 1.8.x, channel Stable and no update offered; spot-check projects, agents and files. Do not apply the 2.x update again until the reason is fixed. Remove `<state-dir>.v2-<stamp>` and `<db>_v2_<stamp>` once the owner accepts the result.
+8. **Remote runners.** On each Linux runner, stop the service and its surviving hosts:
+
+   ```sh
+   sudo systemctl disable --now dispatch-runner.service
+   test "$(systemctl is-enabled dispatch-runner.service)" = disabled
+   case "$(systemctl is-active dispatch-runner.service)" in inactive|failed) ;; *) exit 1 ;; esac
+   RUNNER_HOSTS='[/]opt/dispatch-runner/dispatch agent-host --state /var/lib/dispatch-runner/runner/hosts/'
+   sudo pgrep -fa -- "$RUNNER_HOSTS" || test "$?" -eq 1
+   if sudo pgrep -f -- "$RUNNER_HOSTS" > /dev/null; then
+     sudo pkill -TERM -f -- "$RUNNER_HOSTS" || test "$?" -eq 1
+     sleep 10
+     if sudo pgrep -fa -- "$RUNNER_HOSTS"; then
+       sudo pkill -KILL -f -- "$RUNNER_HOSTS" || test "$?" -eq 1
+       sleep 2
+     else
+       test "$?" -eq 1
+     fi
+   else
+     test "$?" -eq 1
+   fi
+   if sudo pgrep -fa -- "$RUNNER_HOSTS"; then
+     false
+   else
+     test "$?" -eq 1
+   fi
+   ```
+
+   Reboot only if the hosts cannot be stopped. Keep the runner worktrees. Once the controller runs v2 again, run its connect command from Settings → Runners, approve it, then `sudo systemctl enable --now dispatch-runner.service`.
+
+#### Restore the Mac app to 1.8.x
+
+Hand the agent the folder; its `RESTORE.md` has these commands with the real paths.
+
+1. **Stop.** Menu → **Stop Server**, turn off **Install Updates Automatically**, then **Quit Dispatch**. Run `launchctl bootout "gui/$(id -u)/dev.bradharris.dispatch.mac.server"`, then re-check `launchctl print "gui/$(id -u)/dev.bradharris.dispatch.mac.server"` every 2 seconds for up to 60 seconds, as in `RESTORE.md`. Silence polling output, then run one visible print after the loop; it must report that the service could not be found. If it prints a job or anything else, stop without moving any data. Verify `pgrep -fl "Dispatch Service|Dispatch Worker|<app>/Contents/Helpers/Postgres|<data>/postgres"` and `pgrep -fl "<app>/Contents/Helpers/dispatch"` print nothing. Stop any listed PIDs with `kill -TERM <PID>`, then repeat the checks; use `kill -KILL <PID>` if needed. Verify `<data>/postgres/postmaster.pid` does not exist. Complete every check before moving the data folder.
+2. **Verify.** `codesign --verify --deep --strict point/previous.app`; `defaults read <folder>/point/previous.app/Contents/Info CFBundleShortVersionString` prints 1.8.x; `point/state/postgres/PG_VERSION` exists; `point/manifest.json` has `"phase":"committed"`.
+3. **Move the current install aside.** `mv <data> <data>.v2-<stamp>` and `mv <app> <app>.v2-<stamp>` (the suffix stops it being an app).
+4. **Put the backup in place.** `ditto point/previous.app <app>`, `ditto point/state <data>`, `chmod 700 <data>`. `ditto` leaves the backup intact; use `mv` only if disk space is short.
+5. **Agent media.** `mv <data>.v2-<stamp>/files <data>/files` — the backup never contains `files`, so this carries all media, including uploads after the update.
+6. **Start and check.** `open <app>`, **Start Server** if needed, Settings → Updates shows 1.8.x, keep automatic updates off until the reason is fixed, spot-check data. Remove the `.v2-<stamp>` copies once the owner accepts the result.
+
+Never run both databases with the same instance identity at once.
+
+## Rotate the runner update signing key
+
+Runners trust every key in `productionRunnerUpdateKeys` (compiled into the binary) and accept a signature from any one. Releases sign with one key. Key custody and loss/leak cases: [runner-update-signing.md](runner-update-signing.md).
+
+Moving signing from key A to a new key C. A stays trusted until step 5.
+
+1. Create C with `scripts/provision-runner-update-keys.sh --standby <new-id>`, then commit its public key in `productionRunnerUpdateKeys` next to A. Check: `node --experimental-strip-types scripts/check-runner-update-keys.mjs --keys-only` and `scripts/verify-runner-update-key.mjs <C.private.pem> <new-id>` pass.
+2. Release N, still signed with A. Every runner trusts A, so it accepts N and now also trusts C. Check: the release's publish job verifies the signature against the committed keys.
+3. Wait until every runner reports version N or later. A runner still below N does not trust C yet.
+4. Switch the Actions secret and `RUNNER_UPDATE_SIGNING_KEY_ID` to C together, then release N+1. Check: a runner on N updates to N+1 and reports it.
+5. Only after every runner is on N+1 or later, remove A's public key in a later release. Skip this step if any runner cannot be accounted for.
+
+A runner that never took N rejects N+1 (`verify_failed`), pauses automatic updates and keeps running its installed version. The release signer emits one signature and nothing serves a bridge release automatically, so that runner needs the installer re-run on it (it verifies the release by attestation, not by these keys). Never reset `floor.json` or bypass verification.
+
+The Mac app has one Sparkle key (`SUPublicEDKey`), with no second key: losing `MACOS_SPARKLE_PRIVATE_KEY` means installed apps never see another update.
+
 ## CI Pipeline
 
 Every PR to `main` triggers `.github/workflows/ci.yml`:

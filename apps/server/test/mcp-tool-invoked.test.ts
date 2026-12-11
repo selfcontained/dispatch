@@ -1,4 +1,5 @@
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -15,9 +16,53 @@ import {
   type McpRequestContext,
 } from "../src/shared/mcp/server.js";
 
+import type { FastifyBaseLogger } from "fastify";
+import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
+import type { AgentRecord } from "../src/agents/types.js";
+import { discoverRepoTools } from "../src/server/mcp-checkout.js";
+import { controllerPlacement } from "./helpers/runner-host-public.js";
+
+import type { CheckoutTestCommand } from "@dispatch/runner-host/testing";
+function nativeCatalog(
+  root: string,
+  execute: CheckoutTestCommand = async (input) => {
+    expect(input.argv).toEqual(["echo", "hi"]);
+    return { exitCode: 0, stdout: "hi\n", stderr: "" };
+  }
+) {
+  const agent = {
+    ...AGENT,
+    cwd: root,
+    worktreePath: null,
+    workspacePath: null,
+  } as AgentRecord;
+  const runners = testCheckoutRunners(agent, { execute });
+  const selector = {
+    checkout: "effective",
+    path: ".dispatch/tools.json",
+  } as const;
+  return () =>
+    discoverRepoTools(
+      {
+        inspectCheckout: vi.fn(),
+        readRepoManifest: () =>
+          requestCheckoutCommand(runners, agent, { ...selector, kind: "read" }),
+        runRepoCommand: (_, state, argv, signal) =>
+          requestCheckoutCommand(
+            runners,
+            agent,
+            { ...selector, kind: "run", state, argv },
+            signal
+          ),
+      },
+      agent
+    );
+}
+
 const AGENT = {
   id: "agt_tool_blip",
   cwd: "/tmp",
+  placement: controllerPlacement(),
   type: "claude" as const,
   role: "agent" as const,
   persona: null,
@@ -90,7 +135,11 @@ describe("agent.tool_invoked", () => {
       })
     );
     const publishUiEvent = vi.fn();
-    const client = await connect({ publishUiEvent, repoRoot });
+    const client = await connect({
+      publishUiEvent,
+      repoRoot,
+      discoverRepoTools: nativeCatalog(repoRoot),
+    });
 
     const result = await client.callTool({
       name: "repo_echo",
@@ -133,4 +182,58 @@ describe("agent.tool_invoked", () => {
     });
     expect(result.isError).toBeFalsy();
   });
+});
+
+it("keeps the scripted command active after the MCP client cancels", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "mcp-repo-cancel-"));
+  const abort = new AbortController();
+  const entered = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>(),
+    done = Promise.withResolvers<void>();
+  let completed = false;
+  try {
+    await mkdir(path.join(root, ".dispatch"));
+    await writeFile(
+      path.join(root, ".dispatch/tools.json"),
+      JSON.stringify({
+        tools: [
+          {
+            name: "wait",
+            description: "Controlled long-running command",
+            command: ["fixture-wait"],
+          },
+        ],
+      })
+    );
+    const client = await connect({
+      repoRoot: root,
+      discoverRepoTools: nativeCatalog(root, async (input) => {
+        expect(input.argv).toEqual(["fixture-wait"]);
+        entered.resolve();
+        await finish.promise;
+        completed = true;
+        done.resolve();
+        return { exitCode: 0, stdout: "done", stderr: "" };
+      }),
+    });
+    expect((await client.listTools()).tools).toContainEqual(
+      expect.objectContaining({ name: "repo_wait" })
+    );
+    const result = client
+      .callTool({ name: "repo_wait", arguments: {} }, undefined, {
+        signal: abort.signal,
+      })
+      .catch((error: unknown) => error);
+    await entered.promise;
+    abort.abort();
+    expect(await result).toBeInstanceOf(Error);
+    expect(completed).toBe(false);
+    finish.resolve();
+    await done.promise;
+    expect(completed).toBe(true);
+  } finally {
+    abort.abort();
+    finish.resolve();
+    await rm(root, { recursive: true, force: true });
+  }
 });

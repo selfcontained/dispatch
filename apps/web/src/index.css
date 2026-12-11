@@ -1833,46 +1833,50 @@ html[data-hidden] .animate-sidebar-nav-pulse {
   }
 }
 
-/* Size the footer against its pane, including desktop split views. Recipients
-   can grow independently; timing stays beside the list instead of wrapping
-   onto a line by itself. */
+/* The row under the box: Context and Usage from the left, the runner pinned
+   to the far right. */
 .chat-composer-footer {
   container: composer-footer / inline-size;
 }
 
-.chat-composer-footer-layout {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 1rem;
+.chat-composer [data-testid="chat-composer-controls"] {
+  container: composer-bar / inline-size;
 }
 
-.chat-composer-footer-layout > [data-testid="chat-composer-routing"] {
-  flex: 1 1 12rem;
-}
+/* Phones drop the composer's gap so the row can collapse with the details;
+   the row brings its own 8px from the box instead. */
+@media (max-width: 767px) {
+  .chat-composer-footer-layout {
+    padding-top: 0.5rem;
+  }
 
-.composer-meta {
-  flex: 1 1 auto;
-  max-width: 100%;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-@container composer-footer (max-width: 32rem) {
-  .chat-composer-footer-layout > [data-testid="chat-composer-routing"],
-  .chat-composer-footer-layout > .composer-meta {
-    flex-basis: 100%;
+  /* Collapsed at rest, the row's padding would hold 8px open below the box. */
+  .chat-composer[data-mobile-idle="true"]:not(:focus-within):not(
+      :has([data-state="open"])
+    )
+    .chat-composer-footer-layout {
+    padding-top: 0;
   }
 }
 
-@container composer-footer (max-width: 27rem) {
-  .composer-usage-full {
+/* A narrow row sheds words before the model name loses a letter: the effort
+   word first (its bars stay), then "Usage" (its icon and label stay). The
+   context number always stays. */
+@container composer-footer (max-width: 21rem) {
+  .composer-effort-word {
     display: none;
   }
+}
 
-  .composer-usage-short {
-    display: inline;
+@container composer-footer (max-width: 19.5rem) {
+  .composer-usage-word {
+    display: none;
   }
+}
+
+/* Stop keeps its slot with no turn running; only the button hides. */
+.composer-turn-slot [data-testid="chat-stop-turn"]:not([data-active]) {
+  visibility: hidden;
 }
 
 /* Keep Radix mounted through the project filter's exit animation. */
@@ -1950,5 +1954,23 @@ html[data-hidden] .animate-sidebar-nav-pulse {
   }
   .dispatch-defrag-reduced [data-defrag-cell] > span {
     background: var(--defrag-packed-color) !important;
+  }
+}
+
+/* Shared-element page transitions (Link viewTransition). Names are set per
+   element with view-transition-name; the root keeps a short crossfade. */
+::view-transition-group(*) {
+  animation-duration: 220ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 160ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
   }
 }

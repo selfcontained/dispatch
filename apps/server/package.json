@@ -1,6 +1,6 @@
 {
   "name": "@dispatch/server",
-  "version": "1.8.5",
+  "version": "2.0.0-beta.21",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,17 +8,16 @@
     "dev": "bun run prepare:runtime-assets && bun --no-env-file --watch src/main.ts",
     "build": "bun run prepare:runtime-assets && tsc -p tsconfig.json",
     "start": "bun run prepare:runtime-assets && bun --no-env-file src/main.ts",
-    "check": "bun run prepare:runtime-assets && tsc --noEmit",
+    "check": "bun run prepare:runtime-assets && tsc --noEmit && tsc -p tsconfig.test-support.json",
     "test": "bun run prepare:runtime-assets && bash ../../scripts/server-tests-isolated.sh run",
     "test:coverage": "bun run prepare:runtime-assets && mkdir -p coverage/.tmp && bash ../../scripts/server-tests-isolated.sh run --coverage",
     "test:watch": "bun run prepare:runtime-assets && bash ../../scripts/server-tests-isolated.sh",
     "db:migrate": "bun run prepare:runtime-assets && bun src/db/migrate.ts",
-    "test:unit": "vitest run --config vitest.unit.config.ts"
+    "test:unit": "vitest run --config vitest.unit.config.ts",
+    "test:native": "bun run prepare:runtime-assets && bash ../../scripts/server-tests-isolated.sh run --config vitest.native.config.ts --passWithNoTests"
   },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.108.0",
-    "@agentclientprotocol/codex-acp": "2.7.0",
-    "@agentclientprotocol/sdk": "1.8.0",
+    "@dispatch/runner-protocol": "workspace:*",
     "@dispatch/shared": "workspace:*",
     "@fastify/compress": "^9.2.0",
     "@fastify/cookie": "^11.0.2",
@@ -36,7 +35,9 @@
     "pg": "^8.20.0",
     "pngjs": "^7.0.0",
     "yaml": "^2.8.3",
-    "zod": "^4.3.6"
+    "zod": "^4.3.6",
+    "@dispatch/runner-utils": "workspace:*",
+    "@dispatch/runner-host": "workspace:*"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",

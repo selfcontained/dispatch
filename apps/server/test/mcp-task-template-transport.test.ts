@@ -1,3 +1,6 @@
+import { teachKnownSeedCatalogs } from "./helpers/model-catalog-validation.js";
+import { beforeEach as beforeKnownCatalog } from "vitest";
+beforeKnownCatalog(teachKnownSeedCatalogs);
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -79,7 +82,7 @@ it("round-trips task overrides and clear across authenticated MCP and HTTP", asy
   );
   let seq = 0;
   const call = async (name: string, args: object) => {
-    const response = await fetch(`${base}/api/mcp/agt_template_caller`, {
+    const response = await ctx.mcpFetch(`/mcp/agt_template_caller`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${agentBearer}`,
@@ -240,7 +243,7 @@ it("applies per-task runtime/model overrides over MCP without editing the column
   const bearer = ctx.auth.createAgentMcpToken(token, "agt_runtime_caller");
   let seq = 0;
   const call = async (name: string, args: object) => {
-    const response = await fetch(`${base}/api/mcp/agt_runtime_caller`, {
+    const response = await ctx.mcpFetch(`/mcp/agt_runtime_caller`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${bearer}`,

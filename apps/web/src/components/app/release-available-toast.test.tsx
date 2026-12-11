@@ -16,10 +16,12 @@ const snapshot = vi.hoisted(() => ({
     updateAvailable: true,
     latestTag: "v1.9.0",
     currentTag: "v1.8.4",
+    channel: "stable",
   } as {
     updateAvailable: boolean;
     latestTag: string;
     currentTag?: string;
+    channel: string;
   },
 }));
 vi.mock("@/hooks/use-cached-release-info", () => ({
@@ -32,6 +34,7 @@ afterEach(() => {
     updateAvailable: true,
     latestTag: "v1.9.0",
     currentTag: "v1.8.4",
+    channel: "stable",
   };
 });
 
@@ -94,7 +97,12 @@ describe("major updates", () => {
     ["v2.4.1", "v3.0.0"],
   ]) {
     it(`leaves ${currentTag} -> ${latestTag} to the banner`, () => {
-      snapshot.current = { updateAvailable: true, latestTag, currentTag };
+      snapshot.current = {
+        updateAvailable: true,
+        latestTag,
+        currentTag,
+        channel: "stable",
+      };
       vi.mocked(api).mockResolvedValue({});
       // Ownership is resolved at mount, so the effect has already decided.
       mount({});
@@ -111,6 +119,7 @@ describe("major updates", () => {
       updateAvailable: true,
       latestTag: "v1.8.5",
       currentTag: "v1.8.4",
+      channel: "stable",
     };
     vi.mocked(api).mockResolvedValue({});
     mount({});

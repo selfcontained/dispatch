@@ -6,8 +6,8 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
 } from "@testing-library/react";
+import { waitFor } from "@/test-utils/wait-for";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/hooks/use-projects", () => ({
@@ -184,6 +184,41 @@ beforeEach(() => {
   // Radix Select calls scrollIntoView when opening; jsdom has no layout.
   Element.prototype.scrollIntoView = vi.fn();
   apiMock.mockImplementation((path: string) => {
+    if (path === "/api/v1/launch-targets")
+      return Promise.resolve({
+        targets: [
+          {
+            key: "job-local",
+            name: "Local",
+            status: "online",
+            location: { folders: true },
+            dataUrl: "/fixture/job-local",
+            branchesUrl: "/api/v1/git/branches",
+            launchFields: {},
+            selectionFields: {},
+          },
+        ],
+      });
+    if (path.startsWith("/api/v1/launch-targets/saved/"))
+      return Promise.resolve({
+        targetKey: "job-local",
+        projectId: null,
+        directory: "/repo",
+      });
+    if (path.startsWith("/fixture/job-local"))
+      return Promise.resolve({
+        catalog: MODEL_CATALOG,
+        agentTypes: ["claude", "codex", "opencode"],
+        engineOptions: [],
+        directory: "/repo",
+        branchesUrl: "/api/v1/git/branches?cwd=%2Frepo",
+        personasUrl: "/api/v1/personas?cwd=%2Frepo",
+        defaults: {
+          baseBranch: "main",
+          preferenceKey: "/repo",
+          launchFields: {},
+        },
+      });
     if (path === "/api/v1/agent-models") return Promise.resolve(MODEL_CATALOG);
     return Promise.reject(new Error(`unexpected api call: ${path}`));
   });
@@ -233,14 +268,10 @@ describe("save payload", () => {
   it("normalizes a model id no longer in the catalog to null on save", async () => {
     const { onUpdateJob } = renderTab(makeJob({ model: "retired-model" }));
 
-    // Wait for the catalog: while it loads, normalizeModel passes values
-    // through untouched, so saving too early would sidestep the behavior
-    // under test.
-    await waitFor(() =>
-      expect(screen.getByTestId("create-agent-model").textContent).toContain(
-        "Default"
-      )
-    );
+    // The empty picker is usable too; wait for an actual catalog option.
+    fireEvent.click(screen.getByTestId("jobs-settings-tab-model"));
+    await screen.findByRole("option", { name: "Opus" });
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
 
     await clickSave();
     expect(onUpdateJob).toHaveBeenCalledWith({ ...basePayload(), model: null });
@@ -285,7 +316,7 @@ describe("save payload", () => {
     expect(onUpdateJob).toHaveBeenLastCalledWith({
       ...basePayload(),
       useWorktree: true,
-      baseBranch: "main",
+      baseBranch: "",
       branchName: "loop-branch",
     });
   });
@@ -515,9 +546,9 @@ describe("agent type and model", () => {
 
     // Wait for the catalog so the model select is showing the saved model.
     await waitFor(() =>
-      expect(screen.getByTestId("create-agent-model").textContent).toContain(
-        "Opus"
-      )
+      expect(
+        screen.getByTestId("jobs-settings-tab-model").textContent
+      ).toContain("Opus")
     );
 
     const agentTypeTrigger = screen
@@ -718,5 +749,62 @@ describe("project to folder working directory", () => {
         directory: "/folder-moved",
       })
     );
+  });
+
+  it("does not move a templateless job to another runner on unrelated save when the default runner is updating", async () => {
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/api/v1/launch-targets")
+        return Promise.resolve({
+          targets: [
+            {
+              key: "job-default-updating",
+              name: "Local",
+              status: "online",
+              updateState: "updating",
+              updateDetail: { targetVersion: "2.0.0-beta.16" },
+              location: { folders: true },
+              dataUrl: "/fixture/job-default-updating",
+              branchesUrl: "/api/v1/git/branches",
+              launchFields: {},
+              selectionFields: { runner: "rnr_default" },
+            },
+            {
+              key: "job-peer-ready",
+              name: "Peer",
+              status: "online",
+              updateState: "current",
+              location: { folders: true },
+              dataUrl: "/fixture/job-peer-ready",
+              branchesUrl: "/api/v1/git/branches",
+              launchFields: { runner: "rnr_peer" },
+              selectionFields: { runner: "rnr_peer" },
+            },
+          ],
+        });
+      if (path.startsWith("/fixture/"))
+        return Promise.resolve({
+          catalog: MODEL_CATALOG,
+          agentTypes: ["claude", "codex", "opencode"],
+          engineOptions: [],
+          directory: "/repo",
+          branchesUrl: "/api/v1/git/branches?cwd=%2Frepo",
+          personasUrl: "/api/v1/personas?cwd=%2Frepo",
+          defaults: {
+            baseBranch: "main",
+            preferenceKey: "/repo",
+            launchFields: {},
+          },
+        });
+      if (path === "/api/v1/agent-models")
+        return Promise.resolve(MODEL_CATALOG);
+      return Promise.reject(new Error(`unexpected api call: ${path}`));
+    });
+    const { onUpdateJob } = renderTab(makeJob({ templateId: null }));
+    fireEvent.change(nameInput(), { target: { value: "Edited Templateless" } });
+    await clickSave();
+    expect(onUpdateJob).toHaveBeenCalledTimes(1);
+    const payload = onUpdateJob.mock.calls[0]?.[0];
+    expect(payload).not.toHaveProperty("runner");
+    expect(payload?.name).toBe("Edited Templateless");
   });
 });

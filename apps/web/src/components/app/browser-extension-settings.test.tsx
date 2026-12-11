@@ -196,51 +196,60 @@ describe("BrowserExtensionSettings", () => {
   });
 
   it("approves the pairing request and confirms the connection", async () => {
-    let connectionsRequestCount = 0;
-    const fetchMock = vi
-      .mocked(globalThis.fetch)
-      .mockImplementation(async (input) => {
-        if (String(input).includes("/pairings/")) {
-          return new Response(null, { status: 204 });
-        }
+    vi.useFakeTimers();
+    try {
+      let connectionsRequestCount = 0;
+      const fetchMock = vi
+        .mocked(globalThis.fetch)
+        .mockImplementation(async (input) => {
+          if (String(input).includes("/pairings/")) {
+            return new Response(null, { status: 204 });
+          }
 
-        connectionsRequestCount += 1;
-        const existingConnection = {
-          id: "11111111-1111-4111-8111-111111111111",
-          deviceName: "Existing Chrome",
-          createdAt: new Date(Date.now() - 60_000).toISOString(),
-          expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
-          lastUsedAt: null,
-        };
-        return connectionsResponse([
-          existingConnection,
-          ...(connectionsRequestCount > 2
-            ? [
-                {
-                  id: "33333333-3333-4333-8333-333333333333",
-                  deviceName: "New Chrome",
-                  createdAt: new Date().toISOString(),
-                  expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
-                  lastUsedAt: null,
-                },
-              ]
-            : []),
-        ]);
+          connectionsRequestCount += 1;
+          const existingConnection = {
+            id: "11111111-1111-4111-8111-111111111111",
+            deviceName: "Existing Chrome",
+            createdAt: new Date(Date.now() - 60_000).toISOString(),
+            expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+            lastUsedAt: null,
+          };
+          return connectionsResponse([
+            existingConnection,
+            ...(connectionsRequestCount > 2
+              ? [
+                  {
+                    id: "33333333-3333-4333-8333-333333333333",
+                    deviceName: "New Chrome",
+                    createdAt: new Date().toISOString(),
+                    expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+                    lastUsedAt: null,
+                  },
+                ]
+              : []),
+          ]);
+        });
+      renderSettings("?browserExtensionPairing=pairing-123&code=ABCD-1234");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
       });
-    renderSettings("?browserExtensionPairing=pairing-123&code=ABCD-1234");
 
-    expect(
-      screen.getByText("Chrome is requesting permission to connect")
-    ).toBeTruthy();
-    expect(
-      screen.getByText("Confirm this code matches the extension")
-    ).toBeTruthy();
-    expect(screen.getByText("ABCD-1234")).toBeTruthy();
-    expect(screen.queryByText("pairing-123")).toBe(null);
+      expect(
+        screen.getByText("Chrome is requesting permission to connect")
+      ).toBeTruthy();
+      expect(
+        screen.getByText("Confirm this code matches the extension")
+      ).toBeTruthy();
+      expect(screen.getByText("ABCD-1234")).toBeTruthy();
+      expect(screen.queryByText("pairing-123")).toBe(null);
 
-    fireEvent.click(screen.getByRole("button", { name: "Approve connection" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Approve connection" })
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
 
-    await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/browser-extension/pairings/pairing-123/approve",
         {
@@ -250,14 +259,20 @@ describe("BrowserExtensionSettings", () => {
           body: JSON.stringify({ code: "ABCD-1234" }),
         }
       );
-    });
-    expect(await screen.findByText("Connection approved")).toBeTruthy();
-    expect(screen.getByText("Existing Chrome")).toBeTruthy();
-    await waitFor(() => expect(connectionsRequestCount).toBe(2));
-    expect(screen.queryByText("New Chrome")).toBe(null);
-    expect(await screen.findByText("New Chrome")).toBeTruthy();
-    expect(screen.getByText("Browser extension connected")).toBeTruthy();
-    expect(connectionsRequestCount).toBe(3);
+      expect(screen.getByText("Connection approved")).toBeTruthy();
+      expect(screen.getByText("Existing Chrome")).toBeTruthy();
+      expect(connectionsRequestCount).toBe(2);
+      expect(screen.queryByText("New Chrome")).toBe(null);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(screen.getByText("New Chrome")).toBeTruthy();
+      expect(screen.getByText("Browser extension connected")).toBeTruthy();
+      expect(connectionsRequestCount).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps polling beyond one extension exchange interval", async () => {

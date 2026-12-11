@@ -1,3 +1,4 @@
+import { AgentRunnerLink } from "./agent-runner-link";
 import { AgentPreview } from "./agent-preview";
 import React from "react";
 import { AssignedTaskRow } from "./assigned-task-row";
@@ -24,7 +25,7 @@ function CompactMetaRow({
 }: {
   label: string;
   icon?: React.ReactNode;
-  value: string;
+  value: React.ReactNode;
   mono?: boolean;
   truncateStart?: boolean;
 }): JSX.Element {
@@ -42,7 +43,7 @@ function CompactMetaRow({
       <div className="min-w-0 flex-1 text-left">
         {truncateStart ? (
           <FrontTruncatedValue
-            value={value}
+            value={String(value)}
             mono={mono}
             className="text-left text-foreground"
             tooltipClassName="max-w-[420px]"
@@ -89,8 +90,7 @@ export function AgentCardDetails({
   // where its engine runs.
   const workspaceDir = agent.workspacePath ?? agent.cwd;
   const sidebarBaseBranch =
-    (agent.workspacePath ? agent.workspaceBaseBranch : agent.baseBranch) ??
-    "main";
+    (agent.workspacePath ? agent.workspaceBaseBranch : agent.baseBranch) ?? "";
   const modelCatalog = useAgentModelCatalogData();
 
   return (
@@ -163,9 +163,20 @@ export function AgentCardDetails({
           />
         }
         value={
-          agent.model
-            ? agentModelLabel(modelCatalog, agent.type, agent.model)
-            : (agent.type ?? "agent")
+          <span
+            className="flex min-w-0 items-center gap-1.5"
+            data-testid="agent-engine-row"
+          >
+            <span className="min-w-0 flex-1 truncate">
+              {agent.model
+                ? agentModelLabel(modelCatalog, agent.type, agent.model)
+                : (agent.type ?? "agent")}
+            </span>
+            {/* Reserve the runner's share before the directory arrives. */}
+            <span className="flex w-1/2 shrink-0 justify-end">
+              <AgentRunnerLink agent={agent} />
+            </span>
+          </span>
         }
         mono
       />

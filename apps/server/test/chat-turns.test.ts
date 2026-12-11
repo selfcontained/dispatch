@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { describe, expect, it } from "vitest";
 import type { Block } from "@dispatch/shared";
 

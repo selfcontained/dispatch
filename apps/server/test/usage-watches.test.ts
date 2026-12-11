@@ -12,6 +12,8 @@ import type { Pool } from "pg";
 import type { ProviderPlan, ProviderPlansResponse } from "@dispatch/shared";
 
 import {
+  MAX_WATCHES_PER_AGENT,
+  USAGE_WATCH_TICK_MS,
   REARM_MARGIN,
   STALE_AFTER_MS,
   UsageWatchService,
@@ -19,7 +21,7 @@ import {
   conditionRearms,
   usageReading,
 } from "../src/agents/usage-watches.js";
-import { createProviderPlansReporter } from "../src/agents/provider-plans.js";
+import { createProviderPlansReporter } from "../src/agents/provider-plans-reporter.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 
 const NOW = Date.parse("2026-11-11T12:00:00Z");
@@ -63,6 +65,20 @@ describe("usageReading", () => {
       source: "live",
     });
     expect(reading.windows).toHaveLength(2);
+  });
+
+  it("leaves model-scoped windows out of the engine's headroom", () => {
+    const scoped = plan("claude", [40, 67]);
+    scoped.windows.push({
+      id: "weekly_scoped:Fable",
+      label: "Fable weekly",
+      usedPercent: 100,
+      resetsAt: null,
+    });
+    expect(usageReading(report(scoped), "claude", NOW)).toMatchObject({
+      headroomPercent: 33,
+      tightestWindow: { id: "w1" },
+    });
   });
 
   it("never treats missing, windowless, undated or stale reports as a value", () => {
@@ -136,19 +152,8 @@ describe("predicates", () => {
 
 describe("provider plans reporter onReport", () => {
   it("notifies listeners of each load, isolates failures and unsubscribes", async () => {
-    const fetchUsage = vi.fn(async () => new Response("{}", { status: 401 }));
     const reporter = createProviderPlansReporter(
-      {
-        homeDir: "/nobody",
-        env: {},
-        platform: "linux",
-        antigravityBin: null,
-        read: async () => {
-          throw new Error("none");
-        },
-        fetchUsage: fetchUsage as unknown as typeof fetch,
-        codexFiles: async () => [],
-      },
+      { load: async () => report() },
       0
     );
     const listener = vi.fn();
@@ -202,6 +207,78 @@ describe("UsageWatchService (postgres)", () => {
     });
   });
   afterEach(() => service.dispose());
+
+  it("the scoped local path reuses main's local reporter and watch policy", async () => {
+    service.dispose();
+    expect(USAGE_WATCH_TICK_MS).toBe(120_000);
+    expect(REARM_MARGIN).toBe(5);
+    expect(STALE_AFTER_MS).toBe(900_000);
+    expect(MAX_WATCHES_PER_AGENT).toBe(20);
+    const load = vi.fn(async () => current);
+    const localReporter = createProviderPlansReporter({ load });
+    service = new UsageWatchService({
+      pool,
+      providerPlans: localReporter,
+      providerPlansForAgent: async () => localReporter(),
+      deliver,
+      warn: () => {},
+      now: () => clock,
+    });
+    await service.subscribe("agt_uw_a", {
+      type: "codex",
+      comparison: "at_or_below",
+      remainingPercent: 10,
+    });
+    await service.tick();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(deliver).not.toHaveBeenCalled();
+    current = report(plan("codex", [95]));
+    localReporter.invalidate();
+    await service.tick();
+    await service.idle();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(deliver.mock.calls.map(([id]) => id)).toEqual(["agt_uw_a"]);
+  });
+
+  it("isolates subscriptions, claims and rearming by the watched agent's runner report", async () => {
+    service.dispose();
+    let a = report(plan("codex", [10]));
+    let b = report(plan("codex", [10]));
+    const local = vi.fn(async () => {
+      throw new Error("must not read controller usage");
+    });
+    service = new UsageWatchService({
+      pool,
+      providerPlans: local,
+      providerPlansForAgent: async (id) => (id === "agt_uw_a" ? a : b),
+      deliver,
+      warn: () => {},
+      now: () => clock,
+    });
+    const input = {
+      type: "codex" as const,
+      comparison: "at_or_below" as const,
+      remainingPercent: 10,
+    };
+    await service.subscribe("agt_uw_a", input);
+    await service.subscribe("agt_uw_b", input);
+    a = report(plan("codex", [95]));
+    await service.tick();
+    await service.idle();
+    expect(deliver.mock.calls.map(([id]) => id)).toEqual(["agt_uw_a"]);
+    // Only B crosses next; A must remain disarmed despite B's earlier high headroom.
+    b = report(plan("codex", [99]));
+    await service.tick();
+    await service.idle();
+    expect(deliver.mock.calls.map(([id]) => id)).toEqual([
+      "agt_uw_a",
+      "agt_uw_b",
+    ]);
+    await service.tick();
+    await service.idle();
+    expect(deliver).toHaveBeenCalledTimes(2);
+    expect(local).not.toHaveBeenCalled();
+  });
 
   const feed = async (...providers: ProviderPlan[]) => {
     current = report(...providers);
@@ -642,32 +719,30 @@ describe("UsageWatchService (postgres)", () => {
     expect(deliver).toHaveBeenCalledTimes(1);
   });
 
-  it("does not re-probe Antigravity across repeated usage watch ticks within its 15m TTL", async () => {
+  it("reads the runner's Antigravity report across ticks without duplicate notices", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
-      vi.setSystemTime(new Date(NOW));
-      const probe = vi.fn(async () => ({
-        email: "person@example.com",
-        planTier: "Pro",
-        agentState: "initializing",
-        quota: {
-          "gemini-weekly": {
-            remainingFraction: 0.7,
-            resetsAt: "2026-12-08T20:14:19Z",
+      vi.setSystemTime(NOW);
+      const read = vi.fn(async () => ({
+        checkedAt: new Date().toISOString(),
+        providers: [
+          {
+            engine: "antigravity" as const,
+            plan: "Pro",
+            observedAt: new Date().toISOString(),
+            source: "live" as const,
+            windows: [
+              {
+                id: "gemini-weekly",
+                label: "weekly",
+                usedPercent: 30,
+                resetsAt: "2026-12-08T20:14:19Z",
+              },
+            ],
           },
-        },
+        ],
       }));
-      const reporter = createProviderPlansReporter({
-        homeDir: "/nobody",
-        env: {},
-        platform: "linux",
-        antigravityBin: "agy",
-        read: async () => {
-          throw new Error("ENOENT");
-        },
-        codexFiles: async () => [],
-        probeAntigravity: probe,
-      });
+      const reporter = createProviderPlansReporter({ load: read });
       service.dispose();
       service = new UsageWatchService({
         pool,
@@ -681,14 +756,14 @@ describe("UsageWatchService (postgres)", () => {
         comparison: "at_or_below",
         remainingPercent: 10,
       });
-      expect(probe).toHaveBeenCalledTimes(1);
-
-      for (const offsetMinutes of [2, 5, 9, 14]) {
-        vi.setSystemTime(new Date(NOW + offsetMinutes * 60_000));
+      expect(read).toHaveBeenCalledOnce();
+      for (const minutes of [2, 5, 9, 14]) {
+        vi.setSystemTime(NOW + minutes * 60_000);
         await service.tick();
         await service.idle();
       }
-      expect(probe).toHaveBeenCalledTimes(1);
+      expect(read).toHaveBeenCalledTimes(5);
+      expect(deliver).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }

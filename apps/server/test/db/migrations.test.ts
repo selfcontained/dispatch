@@ -12,7 +12,7 @@ const migrationsDir = join(__dirname, "../../src/db/migrations");
 let pool: Pool;
 
 beforeAll(async () => {
-  pool = await setupTestDb();
+  pool = await setupTestDb({ schema: "empty" });
 });
 
 afterAll(async () => {

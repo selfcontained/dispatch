@@ -1,3 +1,10 @@
+import type { Placement } from "@dispatch/runner-protocol/contract";
+import { defaultRunnerId } from "../runners/host.js";
+import {
+  defaultRunnerPlacement,
+  runnerIdForPlacement,
+} from "../runners/host.js";
+
 import { CLI_AGENT_TYPES, type AgentType } from "./agent-types.js";
 
 export type AgentModelOption = {
@@ -5,9 +12,103 @@ export type AgentModelOption = {
   label: string;
   /** Absent until observed; empty means unsupported. */ effort?: import("@dispatch/shared").AgentConfigChoice[];
 };
-const learnedDefaults = new Map<AgentType, string>();
-export function agentModelDefaults(): Partial<Record<AgentType, string>> {
-  return Object.fromEntries(learnedDefaults);
+const catalogs = new Map<
+  string,
+  {
+    learned: Map<AgentType, readonly AgentModelOption[]>;
+    defaults: Map<AgentType, string>;
+    settings?: import("../runners/host.js").RunnerSettings;
+  }
+>();
+function catalogFor(runnerId: string) {
+  let catalog = catalogs.get(runnerId);
+  if (!catalog) {
+    catalog = { learned: new Map(), defaults: new Map() };
+    catalogs.set(runnerId, catalog);
+  }
+  return catalog;
+}
+export function rememberCatalogRunner(
+  runnerId: string,
+  settings: import("../runners/host.js").RunnerSettings
+) {
+  catalogFor(runnerId).settings = settings;
+}
+export function catalogRunnerSettings(runnerId: string) {
+  return catalogs.get(runnerId)?.settings;
+}
+export function catalogUnion(runnerIds: readonly string[]) {
+  const models = agentModelCatalog();
+  for (const runnerId of runnerIds) {
+    for (const [type, options] of Object.entries(agentModelCatalog(runnerId))) {
+      const agentType = type as AgentType;
+      const current = models[agentType] ?? [];
+      const ids = new Set(current.map((model) => model.id));
+      models[agentType] = [
+        ...current,
+        ...options.filter((model) => !ids.has(model.id)),
+      ];
+    }
+  }
+  return models;
+}
+
+type CatalogRead = (
+  runnerId: string,
+  agentType: AgentType,
+  model?: string
+) => void;
+let catalogRead: CatalogRead | undefined;
+export function onStoredModelCatalogRead(listener: CatalogRead): () => void {
+  catalogRead = listener;
+  return () => {
+    if (catalogRead === listener) catalogRead = undefined;
+  };
+}
+type StoredCatalog = {
+  defaultModel: string | null;
+  models: readonly AgentModelOption[];
+};
+let storedCatalogSource:
+  | ((runnerId: string, engine: AgentType) => StoredCatalog | undefined)
+  | undefined;
+export function onStoredModelCatalogSource(
+  source: NonNullable<typeof storedCatalogSource>
+): () => void {
+  storedCatalogSource = source;
+  return () => {
+    if (storedCatalogSource === source) storedCatalogSource = undefined;
+  };
+}
+/** These user-facing reads return the snapshot before scheduling any I/O. */
+export function readStoredModelCatalog(
+  runnerId: string,
+  agentType: AgentType,
+  model?: string
+) {
+  const result = storedCatalogSource?.(runnerId, agentType) ?? {
+    defaultModel: agentModelDefaults(runnerId)[agentType] ?? null,
+    models: getAgentModelOptions(agentType, runnerId),
+  };
+  catalogRead?.(runnerId, agentType, model);
+  return result;
+}
+export function readStoredAgentModelCatalog(runnerId = defaultRunnerId()) {
+  const models = agentModelCatalog(runnerId);
+  const defaults = agentModelDefaults(runnerId);
+  for (const agentType of CLI_AGENT_TYPES) {
+    const catalog = readStoredModelCatalog(runnerId, agentType);
+    models[agentType] = [...catalog.models];
+    if (catalog.defaultModel) defaults[agentType] = catalog.defaultModel;
+    else delete defaults[agentType];
+  }
+  return { models, defaults };
+}
+
+export function agentModelDefaults(
+  runnerId = defaultRunnerId()
+): Partial<Record<AgentType, string>> {
+  return Object.fromEntries(catalogFor(runnerId).defaults);
 }
 
 /**
@@ -72,32 +173,49 @@ export const AGENT_MODEL_OPTIONS: Partial<
  * opened on this machine. Learned lists replace the seed above for their
  * type: they are the engine's own words, for this install and this login.
  */
-const learned = new Map<AgentType, readonly AgentModelOption[]>();
 
+let learnedCatalogListener:
+  | ((runnerId: string, engine: AgentType, catalog: StoredCatalog) => void)
+  | undefined;
+export function onLearnedAgentModels(
+  listener: NonNullable<typeof learnedCatalogListener>
+): () => void {
+  learnedCatalogListener = listener;
+  return () => {
+    if (learnedCatalogListener === listener) learnedCatalogListener = undefined;
+  };
+}
 export function setLearnedAgentModels(
   agentType: AgentType,
   options: readonly AgentModelOption[],
-  defaultModel?: string
+  defaultModel?: string,
+  runnerId = defaultRunnerId()
 ): void {
-  if (options.length === 0) return;
-  if (defaultModel) learnedDefaults.set(agentType, defaultModel);
+  const { learned, defaults: learnedDefaults } = catalogFor(runnerId);
+  if (options.length === 0) learnedDefaults.delete(agentType);
+  else if (defaultModel) learnedDefaults.set(agentType, defaultModel);
   learned.set(
     agentType,
     options.map((o) => ({ ...o }))
   );
+  learnedCatalogListener?.(runnerId, agentType, {
+    defaultModel: learnedDefaults.get(agentType) ?? null,
+    models: learned.get(agentType)!,
+  });
 }
 
 /** Tests reset what earlier tests taught. */
 export function forgetLearnedAgentModels(): void {
-  learned.clear();
-  learnedDefaults.clear();
+  catalogs.clear();
   availability.clear();
+  reportedHistory.clear();
 }
 
 export function getLearnedAgentModels(
-  agentType: AgentType
+  agentType: AgentType,
+  runnerId = defaultRunnerId()
 ): readonly AgentModelOption[] | undefined {
-  return learned.get(agentType);
+  return catalogFor(runnerId).learned.get(agentType);
 }
 
 /**
@@ -114,6 +232,38 @@ export type AgentModelAvailability = {
   /** Every id the engine has ever listed; null before its first list. */
   known: readonly string[] | null;
 };
+export type AgentModelHistory = Pick<
+  AgentModelAvailability,
+  "known" | "unseen"
+>;
+const reportedHistory = new Map<string, Map<AgentType, AgentModelHistory>>();
+export function getReportedModelHistory(
+  runnerId: string,
+  agentType: AgentType
+): AgentModelHistory {
+  return (
+    reportedHistory.get(runnerId)?.get(agentType) ?? { known: null, unseen: [] }
+  );
+}
+export function setReportedModelHistory(
+  runnerId: string,
+  agentType: AgentType,
+  history: AgentModelHistory
+): void {
+  let histories = reportedHistory.get(runnerId);
+  if (!histories) {
+    histories = new Map();
+    reportedHistory.set(runnerId, histories);
+  }
+  histories.set(agentType, history);
+}
+
+/** Shared choices apply to every runner; reports never create a separate off-list. */
+export function modelChoicesForRunner(_runnerId: string, agentType: AgentType) {
+  const { autoEnable, disabled } = getAgentModelAvailability(agentType);
+  return { autoEnable, disabled };
+}
+
 const availability = new Map<AgentType, AgentModelAvailability>();
 
 export function setAgentModelAvailability(
@@ -150,29 +300,36 @@ export function agentModelAvailability(): Partial<
 
 /** The catalog less what is turned off: what can be newly chosen. */
 export function selectableAgentModels(
-  agentType: AgentType
+  agentType: AgentType,
+  runnerId = defaultRunnerId()
 ): readonly AgentModelOption[] {
-  const { disabled } = getAgentModelAvailability(agentType);
-  const options = getAgentModelOptions(agentType);
+  const { disabled } = modelChoicesForRunner(runnerId, agentType);
+  const options = getAgentModelOptions(agentType, runnerId);
   return disabled.length
     ? options.filter((option) => !disabled.includes(option.id))
     : options;
 }
 
 export function getAgentModelOptions(
-  agentType: AgentType
+  agentType: AgentType,
+  runnerId = defaultRunnerId()
 ): readonly AgentModelOption[] {
-  return learned.get(agentType) ?? AGENT_MODEL_OPTIONS[agentType] ?? [];
+  return (
+    catalogFor(runnerId).learned.get(agentType) ??
+    AGENT_MODEL_OPTIONS[agentType] ??
+    []
+  );
 }
 
 /** The catalog the pickers read: learned lists over the seed, per type. */
-export function agentModelCatalog(): Partial<
-  Record<AgentType, readonly AgentModelOption[]>
-> {
+export function agentModelCatalog(
+  runnerId = defaultRunnerId()
+): Partial<Record<AgentType, readonly AgentModelOption[]>> {
   const catalog: Partial<Record<AgentType, readonly AgentModelOption[]>> = {
     ...AGENT_MODEL_OPTIONS,
   };
-  for (const [agentType, options] of learned) catalog[agentType] = options;
+  for (const [agentType, options] of catalogFor(runnerId).learned)
+    catalog[agentType] = options;
   return catalog;
 }
 
@@ -230,16 +387,83 @@ export function describeAgentModelCatalog(
   return sentences.join(" ");
 }
 
+/** The selected catalog's data; null models defer validation to the engine. */
+export type ModelScope = {
+  defaultModel?: string | null;
+  models: readonly AgentModelOption[] | null;
+};
+
+/** Reads a runner's reported catalog for one engine; null when unavailable. */
+export type RunnerModelCatalogSource = (
+  runnerId: string,
+  agentType: AgentType
+) => Promise<{
+  defaultModel: string | null;
+  models: readonly AgentModelOption[];
+} | null>;
+
+export type ModelValidationRequest = {
+  model?: string | null;
+  effort?: unknown;
+};
+type CatalogValidation = (
+  runnerId: string,
+  agentType: AgentType,
+  request: ModelValidationRequest
+) => Promise<boolean>;
+let catalogValidation: CatalogValidation | undefined;
+export function onModelCatalogValidation(
+  validator: CatalogValidation
+): () => void {
+  catalogValidation = validator;
+  return () => {
+    if (catalogValidation === validator) catalogValidation = undefined;
+  };
+}
+
+/**
+ * What a launch checks a model against, from what Dispatch already holds:
+ * launches never wait on a runner. A runner whose catalog was never read
+ * defers to the engine at the real start (and the read is queued); a known
+ * catalog is authoritative, keeping stored effort metadata.
+ */
+export async function modelScopeFor(
+  placement: Placement | undefined,
+  agentType: AgentType,
+  request: ModelValidationRequest = {}
+): Promise<ModelScope> {
+  const runnerId = runnerIdForPlacement(placement ?? defaultRunnerPlacement());
+  if (catalogValidation) await catalogValidation(runnerId, agentType, request);
+  const catalog = readStoredModelCatalog(runnerId, agentType);
+  if (
+    !storedCatalogSource?.(runnerId, agentType) &&
+    getLearnedAgentModels(agentType, runnerId) === undefined
+  )
+    return { models: null };
+  return catalog;
+}
+
+/** The ids a scope offers for a type; null when the engine checks at launch. */
+export function scopeModelOptions(
+  agentType: AgentType,
+  scope?: ModelScope
+): readonly AgentModelOption[] | null {
+  return scope ? scope.models : getAgentModelOptions(agentType);
+}
+
 export function validateAgentModel(
   agentType: AgentType,
-  model: string | undefined
+  model: string | undefined,
+  scope?: ModelScope
 ): string | undefined {
   const normalizedModel = model?.trim() || undefined;
   if (normalizedModel === undefined) return undefined;
+  const options = scopeModelOptions(agentType, scope);
+  // An enrolled engine owns its catalog and validates the override in ACP.
   if (
-    getAgentModelOptions(agentType).some(
-      (option) => option.id === normalizedModel
-    )
+    options === null
+      ? /^[\w./:@+\[\]-]{1,160}$/.test(normalizedModel)
+      : options.some((option) => option.id === normalizedModel)
   ) {
     return normalizedModel;
   }
@@ -273,9 +497,10 @@ export function assertModelSelectable(
 export function validateAgentModelChoice(
   agentType: AgentType,
   model: string | undefined,
-  saved?: string | null
+  saved?: string | null,
+  scope?: ModelScope
 ): string | undefined {
-  const valid = validateAgentModel(agentType, model);
+  const valid = validateAgentModel(agentType, model, scope);
   assertModelSelectable(agentType, valid, saved);
   return valid;
 }
@@ -313,7 +538,8 @@ export type AgentConfigDefaults<T extends AgentType = AgentType> = {
  */
 export function applyAgentConfigDefaults<T extends AgentType = AgentType>(
   input: AgentConfigInput<T>,
-  savedModel?: string | null
+  savedModel?: string | null,
+  scope?: ModelScope
 ): AgentConfigDefaults<T> {
   const agentType = input.agentType ?? "claude";
   return {
@@ -323,7 +549,8 @@ export function applyAgentConfigDefaults<T extends AgentType = AgentType>(
       validateAgentModelChoice(
         agentType,
         input.model ?? undefined,
-        savedModel
+        savedModel,
+        scope
       ) ?? null,
     useWorktree: input.useWorktree ?? false,
     baseBranch: input.baseBranch ?? null,
@@ -346,26 +573,32 @@ export function resolveAgentModelForUpdate(params: {
   inputModel: string | null | undefined;
   existingAgentType: AgentType;
   existingModel: string | null;
+  scope?: ModelScope;
 }): string | null {
   const nextAgentType = params.inputAgentType ?? params.existingAgentType;
+  const scope = params.scope;
   const sameType = nextAgentType === params.existingAgentType;
   if (params.inputModel !== undefined) {
     return (
       validateAgentModelChoice(
         nextAgentType,
         params.inputModel ?? undefined,
-        sameType ? params.existingModel : null
+        sameType ? params.existingModel : null,
+        scope
       ) ?? null
     );
   }
+  const options = scopeModelOptions(nextAgentType, scope);
   if (
     params.inputAgentType !== undefined &&
     params.existingModel !== null &&
-    !(
-      sameType
-        ? getAgentModelOptions(nextAgentType)
-        : selectableAgentModels(nextAgentType)
-    ).some((option) => option.id === params.existingModel)
+    ((!sameType && options === null) ||
+      (options !== null &&
+        !options.some((option) => option.id === params.existingModel)) ||
+      (!sameType &&
+        getAgentModelAvailability(nextAgentType).disabled.includes(
+          params.existingModel
+        )))
   ) {
     return null;
   }

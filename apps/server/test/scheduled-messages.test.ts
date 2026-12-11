@@ -1,5 +1,6 @@
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -15,7 +16,7 @@ import {
   nextBoundary,
   validateSchedule,
 } from "../src/scheduled-messages/validation.js";
-import type { AgentManager } from "../src/agents/manager.js";
+import type { AgentManager } from "./helpers/agent-manager.js";
 import type { StreamService } from "../src/chat/service.js";
 import type {
   PromptOptions,
@@ -49,7 +50,63 @@ const input = () => ({
   stop_when: "Deployment complete",
   max_deliveries: 20,
 });
-const flush = () => new Promise((resolve) => setTimeout(resolve, 20));
+const deliveryWork = new Set<Promise<void>>();
+/** Observe the service callback's returned promise, including its serialized DB work. */
+function deliverySignal() {
+  const signal = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>();
+  void finished.promise.catch(() => {});
+  const then = signal.promise.then.bind(signal.promise);
+  const observe = (run: () => unknown) => {
+    let work: Promise<unknown>;
+    try {
+      work = Promise.resolve(run());
+    } catch (error) {
+      work = Promise.reject(error);
+    }
+    void work.then(
+      () => finished.resolve(),
+      (error) => finished.reject(error)
+    );
+    return work;
+  };
+  signal.promise.then = ((
+    fulfilled?: (value: void) => unknown,
+    rejected?: (error: unknown) => unknown
+  ) =>
+    then(
+      (value) => observe(() => (fulfilled ? fulfilled(value) : value)),
+      (error) =>
+        observe(() => {
+          if (rejected) return rejected(error);
+          throw error;
+        })
+    )) as typeof signal.promise.then;
+  return {
+    promise: signal.promise,
+    resolve() {
+      deliveryWork.add(finished.promise);
+      signal.resolve();
+    },
+    reject(error: Error) {
+      deliveryWork.add(finished.promise);
+      signal.reject(error);
+    },
+  };
+}
+async function flush() {
+  const work = [...deliveryWork];
+  await Promise.all(work);
+  for (const flight of work) deliveryWork.delete(flight);
+}
+afterEach(async () => {
+  try {
+    await flush();
+  } finally {
+    service?.stop();
+    vi.useRealTimers();
+  }
+});
 beforeAll(async () => {
   pool = await setupTestDb();
   await runTestMigrations();
@@ -61,26 +118,40 @@ beforeAll(async () => {
 afterAll(teardownTestDb);
 beforeEach(async () => {
   await pool.query("DELETE FROM scheduled_messages");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
   live = true;
   prompt = vi.fn((_id, _text, s, opts) => {
     source = s;
     options = opts;
-    return {
-      accepted: new Promise<void>((res, rej) => {
-        accept = res;
-        reject = rej;
-      }),
-      settled: new Promise<void>((res) => {
-        settle = res;
-      }),
-    };
+    const accepted = deliverySignal(),
+      settled = deliverySignal();
+    accept = accepted.resolve;
+    reject = accepted.reject;
+    settle = settled.resolve;
+    return { accepted: accepted.promise, settled: settled.promise };
   });
   notice = vi.fn(async () => ({ id: crypto.randomUUID() }));
   warn = vi.fn();
   outcome = vi.fn(async () => {});
   refreshNotice = vi.fn(async () => {});
+  // Keep SQL's eligibility clock aligned with the injected application clock.
+  // The real query/filter still executes against this suite's isolated database.
+  const clockPool = new Proxy(pool, {
+    get(target, key, receiver) {
+      if (key !== "query") return Reflect.get(target, key, receiver);
+      return (sql: string, values: unknown[] = []) => {
+        if (!/\bnow\(\)/i.test(sql)) return pool.query(sql, values);
+        const clock = `$${values.length + 1}::timestamptz`;
+        return pool.query(sql.replace(/\bnow\(\)/gi, clock), [
+          ...values,
+          new Date(Date.now()).toISOString(),
+        ]);
+      };
+    },
+  });
   service = new ScheduledMessageService(
-    pool,
+    clockPool,
     {
       getAgent: async () => ({ id, status: "running" }),
       getTerminalAccess: async () => ({ mode: live ? "live" : "inert" }),
@@ -274,9 +345,8 @@ describe("scheduled messages", () => {
     await service.start();
     service.stop();
     expect(outcome).toHaveBeenCalledWith(blockId, id, false, "uncertain");
-    await expect
-      .poll(async () => (await service.list(id))[0]!.status)
-      .toBe("uncertain");
+    await flush();
+    expect((await service.list(id))[0]!.status).toBe("uncertain");
     settle();
   });
   it.each(["completed", "expired", "limit_reached", "cancelled"])(
@@ -359,18 +429,13 @@ describe("scheduled messages", () => {
       await service.tick(due);
       expect(await options.beforeSubmit!()).toBe(true);
       accept();
-      await vi.waitFor(async () => {
-        expect((await service.list(id))[0]!.outstanding?.phase).toBe(
-          "accepted"
-        );
-      });
+      await flush();
+      expect((await service.list(id))[0]!.outstanding?.phase).toBe("accepted");
       const beforeRelease = (await service.upcoming())[id]!;
       expect(beforeRelease.nextDueAt).toBe(
         new Date(due + 300000).toISOString()
       );
-      await vi.waitFor(() =>
-        expect(observedNextDueAt).toBe(beforeRelease.nextDueAt)
-      );
+      expect(observedNextDueAt).toBe(beforeRelease.nextDueAt);
       refreshNotice.mockClear();
       observedNextDueAt = undefined;
 
@@ -400,8 +465,9 @@ describe("scheduled messages", () => {
         } else {
           settle();
         }
+        await flush();
         const nextDueAt = new Date(due + 900000).toISOString();
-        await vi.waitFor(() => {
+        {
           expect(refreshNotice).toHaveBeenCalledWith(
             id,
             schedule.cardId,
@@ -409,8 +475,8 @@ describe("scheduled messages", () => {
             expect.any(String),
             expect.objectContaining({ status: "active", nextDueAt })
           );
-        });
-        await vi.waitFor(() => expect(observedNextDueAt).toBe(nextDueAt));
+        }
+        expect(observedNextDueAt).toBe(nextDueAt);
         expect((await service.list(id))[0]!.outstanding).toBeNull();
         expect((await service.upcoming())[id]).toEqual({
           id: schedule.id,
@@ -464,9 +530,8 @@ describe("scheduled messages", () => {
     await service.change(id, s.id, "pause");
     reject(new Error("connection lost after submission"));
     settle();
-    await expect
-      .poll(async () => (await service.list(id))[0]!.status)
-      .toBe("uncertain");
+    await flush();
+    expect((await service.list(id))[0]!.status).toBe("uncertain");
   });
 
   it("does not resume after its final delivery was accepted while paused", async () => {
@@ -525,12 +590,54 @@ describe("scheduled messages", () => {
     await flush();
     await service.start();
     service.stop();
-    await expect
-      .poll(async () => (await service.list(id))[0]!.status)
-      .toBe("uncertain");
+    await flush();
+    expect((await service.list(id))[0]!.status).toBe("uncertain");
     expect(prompt).toHaveBeenCalledTimes(1);
     settle();
     await flush();
+  });
+  it("waits for the one-shot completion commit before reading its outcome", async () => {
+    const schedule = await service.create(id, {
+      title: "Once",
+      message: "Check",
+      deliver_at: input().deliver_at,
+    });
+    await service.tick(Date.parse(schedule.deliverAt));
+    await options.beforeSubmit!();
+    const entered = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    const query = pool.query.bind(pool);
+    const spy = vi.spyOn(pool, "query").mockImplementation((async (
+      sql: string,
+      values: unknown[]
+    ) => {
+      if (
+        sql.startsWith("UPDATE scheduled_messages SET payload=$2") &&
+        JSON.parse(values[1] as string).status === "completed"
+      ) {
+        entered.resolve();
+        await release.promise;
+      }
+      return query(sql, values);
+    }) as typeof pool.query);
+    try {
+      accept();
+      settle();
+      let finished = false;
+      const drained = flush().then(() => {
+        finished = true;
+      });
+      await entered.promise;
+      expect(finished).toBe(false);
+      expect((await service.list(id))[0]!.status).toBe("active");
+      release.resolve();
+      await drained;
+      expect((await service.list(id))[0]!.status).toBe("completed");
+    } finally {
+      release.resolve();
+      await flush();
+      spy.mockRestore();
+    }
   });
   it("ends one-shots automatically and enforces the ten-schedule cap", async () => {
     const s = await service.create(id, {

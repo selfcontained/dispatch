@@ -4,50 +4,38 @@ import type {
   AgentUsageResponse,
   TokenCounts,
 } from "@dispatch/shared";
-import type { SessionConfigOption } from "@agentclientprotocol/sdk";
+import type { SessionSetting } from "@dispatch/runner-protocol/contract";
 import type { Pool } from "pg";
 
 /** The engine's select options, flattened for the picker; other kinds are skipped. */
 export function toAgentConfigOptions(
-  options: readonly SessionConfigOption[],
+  options: readonly SessionSetting[],
   /** Models turned off: not offered, though the one in use still shows. */
   disabledModels: readonly string[] = []
 ): AgentConfigOption[] {
-  const out: AgentConfigOption[] = [];
-  for (const option of options) {
-    if (option.type !== "select") continue;
-    const choices: AgentConfigChoice[] = [];
-    const add = (
-      o: { value: string; name: string; description?: string | null },
-      group?: string
-    ) =>
-      choices.push({
-        value: o.value,
-        name: o.name,
-        ...(o.description ? { description: o.description } : {}),
-        ...(group ? { group } : {}),
-      });
-    for (const entry of option.options) {
-      if ("group" in entry) entry.options.forEach((o) => add(o, entry.name));
-      else add(entry);
-    }
-    const currentValue = String(option.currentValue);
-    const isModel = option.id === "model" || option.category === "model";
-    out.push({
-      id: option.id,
-      name: option.name,
-      category: option.category ?? null,
-      currentValue,
-      choices:
-        isModel && disabledModels.length
-          ? choices.filter(
-              ({ value }) =>
-                value === currentValue || !disabledModels.includes(value)
-            )
-          : choices,
-    });
-  }
-  return out;
+  return options.flatMap((option) => {
+    if (option.kind !== "select") return [];
+    return [
+      {
+        id: option.id,
+        name: option.name,
+        category:
+          option.role === "other"
+            ? null
+            : option.role === "effort"
+              ? "thought_level"
+              : option.role,
+        currentValue: option.current,
+        choices: option.choices.filter(
+          (c) =>
+            option.role !== "model" ||
+            !disabledModels.length ||
+            c.value === option.current ||
+            !disabledModels.includes(c.value)
+        ),
+      },
+    ];
+  });
 }
 
 type TokenRow = {

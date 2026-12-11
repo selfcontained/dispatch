@@ -1,8 +1,8 @@
 import { createClientId } from "@/lib/client-id";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { recordReleaseManagerPollFire } from "@/lib/energy-metrics";
 import { reloadApp } from "@/lib/pwa-update";
 import { noteServerVersion } from "@/lib/version";
+import { subscribeServerSnapshot } from "@/hooks/use-sse";
 
 // Wire types are defined once on the server and imported type-only — esbuild
 // erases these imports, so nothing from the server reaches the web bundle.
@@ -30,7 +30,6 @@ export type {
 export type ReleaseInfo = {
   currentTag: string | null;
   channel: ReleaseChannel;
-  hasV2Beta?: boolean;
   isAdmin: boolean;
   latestTag: string | null;
   updateAvailable: boolean;
@@ -101,7 +100,6 @@ export type UseReleaseStreamResult = {
   status: ReleaseStatus | null;
   job: ReleaseJob | null;
   infoProgress: ReleaseProgress | null;
-  postRestartPolling: boolean;
   streamClientId: string;
   connectStream: () => void;
   fetchStatus: () => Promise<void>;
@@ -131,12 +129,13 @@ export function useReleaseStream(
   const [infoProgress, setInfoProgress] = useState<ReleaseProgress | null>(
     null
   );
-  const [postRestartPolling, setPostRestartPolling] = useState(false);
 
   const eventSourceRef = useRef<EventSource | null>(null);
-  const healthPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const jobRef = useRef<ReleaseJob | null>(null);
+  jobRef.current = job;
   const clientIdRef = useRef<string>(createClientId());
+  const restartingTagRef = useRef<string | null>(null);
+  const verifyingRestartRef = useRef(false);
 
   const fetchStatus = useCallback(async () => {
     try {
@@ -152,113 +151,51 @@ export function useReleaseStream(
     void fetchStatus();
   }, [fetchStatus]);
 
-  // Start on the restart phase itself: a proxy or browser can keep the SSE
-  // connection open without ever delivering an error during a service restart.
   const restartingTag =
     job?.jobType === "update" && job.phase === "restarting" ? job.tag : null;
-  useEffect(() => {
-    if (!restartingTag) return;
-    setPostRestartPolling(true);
-    let cancelled = false;
-    let checking = false;
-    const started = Date.now();
-    let lastStep = "";
-    let lastMessageAt = started;
-    const report = (step: string, label: string, detail: string) => {
-      if (cancelled) return;
-      const changed = step !== lastStep;
-      if (!changed && Date.now() - lastMessageAt < 15_000) return;
-      lastStep = step;
-      lastMessageAt = Date.now();
-      const elapsed = Math.floor((Date.now() - started) / 1000);
-      setJob((prev) =>
-        prev?.jobType === "update" && prev.phase === "restarting"
-          ? {
-              ...prev,
-              progress: { step, label, detail },
-              log: [
-                ...prev.log,
-                changed
-                  ? `==> ${label}`
-                  : `==> ${label} (${elapsed}s elapsed; checking automatically)`,
-              ],
-            }
-          : prev
-      );
-    };
-    let controller: AbortController | undefined;
-    const check = async () => {
-      if (cancelled || checking || document.hidden) return;
-      checking = true;
-      recordReleaseManagerPollFire();
-      controller = new AbortController();
-      const requestController = controller;
-      const timeout = setTimeout(() => requestController.abort(), 10_000);
-      try {
-        const res = await statusFetch("/api/v1/release/status", {
-          cache: "no-store",
-          signal: requestController.signal,
-        });
-        if (!res.ok) {
-          const error = (await res.json().catch(() => null)) as {
-            code?: string;
-          } | null;
-          if (error?.code === "PROBATION") {
-            report(
-              "restart-health-check",
-              "Checking startup health",
-              "Dispatch is back in recovery mode. The helper checks stability for at least a minute before committing and restarting normally."
-            );
-          } else {
-            report(
-              "restart-unavailable",
-              "Waiting for Dispatch to respond",
-              "Automatic checks continue while the update finishes. This page will reload when the updated server is ready."
-            );
-          }
-          return;
-        }
-        const data = (await res.json()) as ReleaseStatus;
-        if (cancelled) return;
-        if (data.tag !== restartingTag) {
-          report(
-            "restart-awaiting-version",
-            "Server responding; waiting for updated version",
-            "Dispatch is responding, but the new release has not been confirmed yet. Automatic checks continue."
-          );
-          return;
-        }
-        cancelled = true;
-        clearInterval(healthPollRef.current!);
-        healthPollRef.current = null;
-        eventSourceRef.current?.close();
-        eventSourceRef.current = null;
-        noteServerVersion(res.headers.get("X-Dispatch-Version"));
-        setPostRestartPolling(false);
-        setStatus(data);
+  restartingTagRef.current = restartingTag;
+
+  /**
+   * A new server process is up and knows nothing of the job. What it is
+   * running says how the update went.
+   */
+  const verifyRestarted = useCallback(async () => {
+    const targetTag = restartingTagRef.current;
+    if (!targetTag || verifyingRestartRef.current) return;
+    verifyingRestartRef.current = true;
+    try {
+      const res = await statusFetch("/api/v1/app/version", {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const { version } = (await res.json()) as { version: string | null };
+      if (restartingTagRef.current !== targetTag) return;
+      eventSourceRef.current?.close();
+      eventSourceRef.current = null;
+      if (`v${version}` !== targetTag) {
         setJob((prev) =>
-          prev ? { ...prev, phase: "done", tag: data.tag } : prev
+          prev?.jobType === "update"
+            ? {
+                ...prev,
+                phase: "failed",
+                error: `Dispatch came back on v${version}`,
+              }
+            : prev
         );
-        reloadTimerRef.current = setTimeout(() => void reloadApp(), 1500);
-      } catch {
-        report(
-          "restart-offline",
-          "Server offline while the update runs",
-          "Backup and installation run independently while Dispatch is stopped. Automatic checks continue; this page will reload when ready."
-        );
-      } finally {
-        clearTimeout(timeout);
-        checking = false;
+        return;
       }
-    };
-    healthPollRef.current = setInterval(() => void check(), 2000);
-    return () => {
-      cancelled = true;
-      controller?.abort();
-      if (healthPollRef.current) clearInterval(healthPollRef.current);
-      setPostRestartPolling(false);
-    };
-  }, [restartingTag, statusFetch]);
+      noteServerVersion(res.headers.get("X-Dispatch-Version"));
+      setJob((prev) =>
+        prev ? { ...prev, phase: "done", tag: targetTag } : prev
+      );
+      await fetchStatus();
+      void reloadApp();
+    } catch {
+      /* not answering yet; the next reconnect asks again */
+    } finally {
+      verifyingRestartRef.current = false;
+    }
+  }, [statusFetch, fetchStatus]);
 
   const connectStream = useCallback(() => {
     eventSourceRef.current?.close();
@@ -270,6 +207,10 @@ export function useReleaseStream(
     es.onmessage = (e) => {
       const event = JSON.parse(e.data as string) as ReleaseStreamEvent;
       if (event.type === "snapshot") {
+        if (event.job === null && restartingTagRef.current) {
+          void verifyRestarted();
+          return;
+        }
         setJob(event.job);
         return;
       }
@@ -281,26 +222,40 @@ export function useReleaseStream(
     };
 
     es.onerror = () => {
-      setJob((prev) => {
-        if (
-          prev?.jobType === "update" &&
-          (prev.phase === "restarting" || prev.phase === "deploying")
-        ) {
-          return { ...prev, phase: "restarting" };
-        }
-        return prev;
-      });
-      es.close();
-      eventSourceRef.current = null;
+      const current = jobRef.current;
+      const keepForRestart =
+        current?.jobType === "update" &&
+        (current.phase === "restarting" || current.phase === "deploying");
+      if (keepForRestart) {
+        setJob((prev) =>
+          prev?.jobType === "update" ? { ...prev, phase: "restarting" } : prev
+        );
+      }
+      // During a server restart, leave EventSource open when it is natively
+      // reconnecting (`CONNECTING`) so the fresh snapshot after restart drives
+      // completion with zero polling. Only close when it is not restarting or
+      // the browser gave up (`CLOSED`).
+      if (!keepForRestart || es.readyState === EventSource.CLOSED) {
+        es.close();
+        if (eventSourceRef.current === es) eventSourceRef.current = null;
+      }
     };
-  }, [kind, createStream]);
+  }, [kind, createStream, verifyRestarted]);
+
+  // The update stream does not outlive the server. When the app's event
+  // stream comes back mid-update, reopen it: its snapshot says whether the
+  // same process is still working, or a new one has taken over.
+  const updating =
+    job?.jobType === "update" && job.phase !== "done" && job.phase !== "failed";
+  useEffect(() => {
+    if (!updating) return;
+    return subscribeServerSnapshot(connectStream);
+  }, [updating, connectStream]);
 
   useEffect(() => {
     connectStream();
     return () => {
       eventSourceRef.current?.close();
-      if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
-      if (healthPollRef.current) clearInterval(healthPollRef.current);
     };
   }, [connectStream]);
 
@@ -308,7 +263,6 @@ export function useReleaseStream(
     status,
     job,
     infoProgress,
-    postRestartPolling,
     streamClientId: clientIdRef.current,
     connectStream,
     fetchStatus,

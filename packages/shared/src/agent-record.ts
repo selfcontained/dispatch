@@ -1,3 +1,6 @@
+import type { GitContext as AgentGitContext } from "@dispatch/runner-protocol/git-context";
+import type { EngineScope } from "./runner-view.js";
+import type { Placement } from "@dispatch/runner-protocol/contract";
 import type { Effort } from "./agent-types.js";
 import type { AgentInputState } from "./conversation-delivery.js";
 /**
@@ -38,6 +41,9 @@ export type AgentActivity =
 export type SetupPhase = "worktree" | "env" | "deps" | "session" | null;
 
 export type ArchivePhase =
+  | "archive-hook-running"
+  | "archive-launch-complete"
+  | "archive-hooks-complete"
   | "stopping"
   | "worktree-check"
   | "worktree-cleanup"
@@ -46,14 +52,7 @@ export type ArchivePhase =
 
 export type WorktreeCleanupMode = "auto" | "keep" | "force";
 
-export type AgentGitContext = {
-  repoRoot: string;
-  branch: string;
-  worktreePath: string;
-  worktreeName: string;
-  isWorktree: boolean;
-  repoIconPath?: string | null;
-};
+export type { GitContext as AgentGitContext } from "@dispatch/runner-protocol/git-context";
 
 export type AgentCurrentTurn = {
   streamId?: string;
@@ -68,6 +67,15 @@ export type AgentRecord = {
   type: AgentType;
   role: AgentRole;
   status: AgentStatus;
+  placement: Placement;
+  /** Engine-management destination, supplied by the client projection. */
+  engineScope?: EngineScope;
+  /** Runner directory identity, supplied by the client projection. */
+  runnerId?: string;
+  /**
+   * Whether the runner advertises IDE launch availability for this checkout.
+   */
+  ideOpen?: boolean;
   cwd: string;
   /** Directory requested at creation, before any managed worktree changed cwd. */
   launchCwd?: string | null;
@@ -94,12 +102,19 @@ export type AgentRecord = {
   archivePhase: ArchivePhase;
   archiveCleanupMode: WorktreeCleanupMode | null;
   lastError: string | null;
-  /** Live host reattachment progress; absent for agents with a healthy connection. */
+  /** Reattachment or durable update-resume progress; absent when connected. */
   reconnect?: {
     phase: "trying" | "waiting";
     nextRetryAt: string | null;
+    reason?: "update";
   } | null;
   activity: AgentActivity;
+  /**
+   * The provider's usage limit stopped the newest turn (activity is then
+   * `blocked`): when it lifts, as the engine said, or null when it did not
+   * say. Absent or null when no limit is in the way.
+   */
+  usageLimit?: { resetsAt: string | null } | null;
   /**
    * The turn the agent is running right now, while `activity` is
    * `working`: its block, and the thread that block sits in (null when it

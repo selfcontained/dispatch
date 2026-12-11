@@ -210,6 +210,16 @@ function endSlide() {
   fireEvent(wrapper, event);
 }
 
+/**
+ * Lets the drawer's zero-delay timers run: Radix arms its outside-press
+ * listener in a `setTimeout(0)` after mount, and the sheet clears its Escape
+ * hook in another. Node runs timers of one delay in the order they were set,
+ * so a later `setTimeout(0)` runs after them. A longer delay is no guarantee:
+ * under load a 10ms timer can fire before an earlier 0ms one.
+ */
+const flushZeroDelayTimers = () =>
+  new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+
 const titleText = () => screen.getByTestId("drawer-title").textContent;
 
 beforeEach(() => {
@@ -268,7 +278,7 @@ describe("ThreadDrawer", () => {
       renderFramed("?thread=rv", true);
       const mobile = within(screen.getByTestId("mobile-thread"));
       const show = await mobile.findByTestId("chat-response-show-progress");
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await flushZeroDelayTimers();
       const down = createEvent.pointerDown(show);
       Object.defineProperty(down, "pointerType", { value: "touch" });
       fireEvent(show, down);
@@ -420,7 +430,7 @@ describe("ThreadDrawer", () => {
 describe("ThreadDrawer closing in its frame", () => {
   it("dismisses outside pointer clicks, clears findings, and preserves other URL state", async () => {
     renderFramed("?thread=rv&finding=f1&keep=yes");
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushZeroDelayTimers();
     fireEvent.pointerDown(screen.getByTestId("shared-lightbox"));
     expect(screen.getByTestId("location-search").textContent).toContain(
       "finding=f1"
@@ -443,7 +453,7 @@ describe("ThreadDrawer closing in its frame", () => {
       else trigger.setAttribute("data-testid", "toggle-drawer");
       document.body.appendChild(trigger);
       try {
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await flushZeroDelayTimers();
         fireEvent.pointerDown(trigger);
         expect(screen.getByTestId("location-search").textContent).toBe(
           "?thread=rv&keep=yes"
@@ -460,12 +470,12 @@ describe("ThreadDrawer closing in its frame", () => {
 
   it("Escape backs out of a finding, then closes the thread with unrelated URL state intact", async () => {
     renderFramed("?thread=rv&finding=f1&keep=yes");
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushZeroDelayTimers();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.getByTestId("location-search").textContent).toBe(
       "?thread=rv&keep=yes"
     );
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushZeroDelayTimers();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.getByTestId("location-search").textContent).toBe("?keep=yes");
   });
@@ -478,7 +488,7 @@ describe("ThreadDrawer closing in its frame", () => {
       fireEvent.click(element);
     };
     click(screen.getByTestId("go-rv"));
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushZeroDelayTimers();
     expect(titleText()).toBe("Review");
     click(screen.getByTestId("go-n2"));
     expect(screen.getByTestId("location-search").textContent).toBe(

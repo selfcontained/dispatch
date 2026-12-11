@@ -50,6 +50,15 @@ final class UpdatePreparationRetryGateTests: XCTestCase {
         }
         XCTAssertNil(schedule.schedule(after: now))
     }
+    func testRunnerNotFrozenDefersWithoutStoppingAutomaticPreparation() throws {
+        let (gate, defaults, name) = try fixture(); defer { defaults.removePersistentDomain(forName: name) }
+        let error = RecoveryDeferral(code: "RUNNER_NOT_FROZEN", reasons: ["local runner is not frozen"])
+        XCTAssertTrue(RecoveryDeferral.codes.contains(error.code), "HTTP 409 must be decoded as a deferral")
+        XCTAssertTrue(UpdatePreparationRetryGate.retriesAutomatically(after: error))
+        XCTAssertFalse(gate.stopAfterFailure(target: "2", error: error))
+        XCTAssertNil(gate.stoppedFailure(for: "2"))
+        XCTAssertNil(gate.failure)
+    }
     func testUnverifiedActivityAndChangedProtectionAreFailuresNotBusyRetries() throws {
         let (gate, defaults, name) = try fixture(); defer { defaults.removePersistentDomain(forName: name) }
         for code in ["ACTIVITY_UNVERIFIED", "ATTEMPT_CHANGED", "UNPROTECTED_STAGE"] {

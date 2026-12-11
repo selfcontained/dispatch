@@ -1,0 +1,137 @@
+{
+  "contract": 7,
+  "service": [
+    {
+      "type": "update_offer",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "target": {
+        "version": "2.0.0-beta.13",
+        "os": "linux",
+        "arch": "x64",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "retry": false
+    },
+    {
+      "type": "update_fence",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "retainSessions": false
+    },
+    {
+      "type": "update_activate",
+      "attemptId": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "type": "update_confirm",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "type": "update_cancel",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "reason": "policy_changed"
+    }
+  ],
+  "runner": [
+    {
+      "type": "update_status",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "phase": "deferred",
+      "reason": "staging",
+      "installed": {
+        "version": "2.0.0-beta.12",
+        "revision": "cccccccccccccccccccccccccccccccccccccccc",
+        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      }
+    },
+    {
+      "type": "update_status",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "phase": "deferred",
+      "reason": "ready",
+      "installed": {
+        "version": "2.0.0-beta.12",
+        "revision": "cccccccccccccccccccccccccccccccccccccccc",
+        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      }
+    },
+    {
+      "type": "update_status",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "phase": "deferred",
+      "reason": "fence_ready",
+      "installed": {
+        "version": "2.0.0-beta.12",
+        "revision": "cccccccccccccccccccccccccccccccccccccccc",
+        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      "retained": []
+    },
+    {
+      "type": "update_status",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "phase": "activating",
+      "reason": "trial",
+      "installed": {
+        "version": "2.0.0-beta.13",
+        "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "retained": []
+    },
+    {
+      "type": "update_status",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "phase": "confirmed",
+      "installed": {
+        "version": "2.0.0-beta.13",
+        "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  ],
+  "manifest": {
+    "version": "2.0.0-beta.13",
+    "os": "linux",
+    "arch": "x64",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "signedBytes": "{\"version\":\"2.0.0-beta.13\",\"os\":\"linux\",\"arch\":\"x64\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+  "handshake": {
+    "protocol": "dispatch-runner.7",
+    "challenge": {
+      "type": "challenge",
+      "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "contract": 7
+    },
+    "hello": {
+      "type": "hello",
+      "registration": "rnr_fixture",
+      "contract": 7
+    },
+    "welcome": {
+      "type": "welcome",
+      "contract": 7,
+      "epoch": 1
+    },
+    "signatureInput": "dispatch-runner-tunnel/7\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nhttps://runner.invalid:6768\nrnr_fixture"
+  },
+  "errors": {
+    "command": {
+      "code": "fenced",
+      "message": "This runner must update before serving agents.",
+      "details": {
+        "reason": "runner_update_required"
+      }
+    },
+    "upcall": {
+      "code": "unavailable",
+      "message": "This runner must update before serving agents.",
+      "details": {
+        "reason": "runner_update_required"
+      }
+    }
+  }
+}

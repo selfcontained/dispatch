@@ -31,7 +31,7 @@ describe("encoded API paths", () => {
     expect(authorized.statusCode).toBe(200);
   });
 
-  it("preserves public routes and scoped MCP authentication", async () => {
+  it("preserves public routes and leaves former encoded web MCP paths absent", async () => {
     const health = await ctx.app.inject({
       method: "GET",
       url: "/%61pi/v1/health",
@@ -43,7 +43,7 @@ describe("encoded API paths", () => {
       headers: { authorization: "Bearer invalid" },
       payload: {},
     });
-    expect(invalidToken.statusCode).toBe(403);
+    expect(invalidToken.statusCode).toBe(404);
     const secret = await ctx.auth.getOrCreateAuthToken(ctx.pool);
     const validToken = ctx.auth.createAgentMcpToken(secret, "nonexistent");
     const scoped = await ctx.app.inject({

@@ -19,6 +19,8 @@ export function useProjects() {
   return useQuery<Project[]>({
     queryKey: ["projects"],
     queryFn: () => api("/api/v1/projects"),
+    staleTime: 60_000,
+    gcTime: 30 * 60_000,
   });
 }
 export function useProjectScope() {
@@ -191,7 +193,7 @@ export function useProjectActions() {
   const qc = useQueryClient();
   const invalidate = () =>
     Promise.all(
-      ["projects", "agents", "templates", "jobs"].map((key) =>
+      ["projects", "launch-targets", "agents", "templates", "jobs"].map((key) =>
         qc.invalidateQueries({ queryKey: [key] })
       )
     );

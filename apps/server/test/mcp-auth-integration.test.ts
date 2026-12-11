@@ -22,6 +22,56 @@ beforeEach(async () => {
 });
 
 describe("MCP auth integration", () => {
+  it("requires matching scoped bearer", async () => {
+    const secret = (
+      await ctx.pool.query<{ value: string }>(
+        "SELECT value FROM settings WHERE key = 'auth_token'"
+      )
+    ).rows[0]!.value;
+    const id = "agt_authmatrix";
+    const run = "11111111-1111-4111-8111-000000000002";
+    const agent = ctx.auth.createAgentMcpToken(secret, id);
+    const job = ctx.auth.createJobMcpToken(secret, run, id);
+    for (const [url, right, wrong] of [
+      [`/mcp/${id}`, agent, job],
+      [`/mcp/jobs/${run}/${id}`, job, agent],
+    ]) {
+      for (const headers of [{}, { cookie: await ctx.sessionCookie() }]) {
+        const res = await ctx.mcpInject({
+          method: "POST",
+          url,
+          headers,
+          payload: {},
+        });
+        expect(res.statusCode).toBe(401);
+      }
+      for (const token of [
+        secret,
+        wrong,
+        ctx.auth.createAgentMcpToken(secret, "agt_other"),
+      ]) {
+        const res = await ctx.mcpInject({
+          method: "POST",
+          url,
+          headers: {
+            authorization: `Bearer ${token}`,
+            cookie: await ctx.sessionCookie(),
+          },
+          payload: {},
+        });
+        expect(res.statusCode).toBe(403);
+      }
+      // Correct credentials pass authentication and reach the missing-agent lookup.
+      const res = await ctx.mcpInject({
+        method: "POST",
+        url,
+        headers: { authorization: `Bearer ${right}` },
+        payload: {},
+      });
+      expect(res.statusCode).toBe(404);
+      expect(res.json()).toEqual({ error: "Agent not found." });
+    }
+  });
   it("uploads, lists, and reads shared files through real MCP calls, including useful errors", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "dispatch-mcp-files-"));
     const parent = "agt_files_parent";
@@ -35,6 +85,8 @@ describe("MCP auth integration", () => {
           [id, dir, path.join(dir, id), id === child ? parent : null]
         );
       }
+      for (const id of [parent, child, stranger])
+        await ctx.prepareWorkspace(id, dir);
       const token = (
         await ctx.pool.query<{ value: string }>(
           "SELECT value FROM settings WHERE key = 'auth_token'"
@@ -45,9 +97,9 @@ describe("MCP auth integration", () => {
         name: string,
         args: Record<string, unknown>
       ) => {
-        const response = await ctx.app.inject({
+        const response = await ctx.mcpInject({
           method: "POST",
-          url: `/api/mcp/${agentId}`,
+          url: `/mcp/${agentId}`,
           headers: {
             authorization: `Bearer ${ctx.auth.createAgentMcpToken(token, agentId)}`,
             accept: "application/json, text/event-stream",
@@ -163,9 +215,9 @@ describe("MCP auth integration", () => {
   });
 
   it("rejects invalid scoped agent tokens on the real route", async () => {
-    const response = await ctx.app.inject({
+    const response = await ctx.mcpInject({
       method: "POST",
-      url: "/api/mcp/agt_123456abcdef",
+      url: "/mcp/agt_123456abcdef",
       headers: { authorization: "Bearer invalid-token" },
       payload: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
     });
@@ -177,9 +229,9 @@ describe("MCP auth integration", () => {
   });
 
   it("rejects invalid scoped job tokens on the real route", async () => {
-    const response = await ctx.app.inject({
+    const response = await ctx.mcpInject({
       method: "POST",
-      url: "/api/mcp/jobs/run_123/agt_123456abcdef",
+      url: "/mcp/jobs/11111111-1111-4111-8111-000000000001/agt_123456abcdef",
       headers: { authorization: "Bearer invalid-token" },
       payload: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
     });
@@ -190,19 +242,7 @@ describe("MCP auth integration", () => {
     });
   });
 
-  it("accepts session-cookie auth on /api/mcp", async () => {
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/mcp",
-      headers: { cookie: sessionCookie },
-      payload: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
-    });
-
-    expect(response.statusCode).toBe(406);
-    expect(response.body).not.toContain("Authentication required.");
-  });
-
-  it("does not treat malformed MCP paths as scoped routes", async () => {
+  it("rejects scoped credentials on malformed former web MCP paths", async () => {
     const response = await ctx.app.inject({
       method: "POST",
       url: "/api/mcp/agt_123456abcdef/extra",
@@ -220,9 +260,9 @@ describe("MCP auth integration", () => {
     );
     const authToken = authTokenResult.rows[0]!.value;
 
-    const agentResponse = await ctx.app.inject({
+    const agentResponse = await ctx.mcpInject({
       method: "POST",
-      url: "/api/mcp/agt_123456abcdef",
+      url: "/mcp/agt_123456abcdef",
       headers: {
         authorization: `Bearer ${ctx.auth.createAgentMcpToken(authToken, "agt_123456abcdef")}`,
       },
@@ -231,11 +271,11 @@ describe("MCP auth integration", () => {
     expect(agentResponse.statusCode).toBe(404);
     expect(agentResponse.json()).toEqual({ error: "Agent not found." });
 
-    const jobResponse = await ctx.app.inject({
+    const jobResponse = await ctx.mcpInject({
       method: "POST",
-      url: "/api/mcp/jobs/run_123/agt_123456abcdef",
+      url: "/mcp/jobs/11111111-1111-4111-8111-000000000001/agt_123456abcdef",
       headers: {
-        authorization: `Bearer ${ctx.auth.createJobMcpToken(authToken, "run_123", "agt_123456abcdef")}`,
+        authorization: `Bearer ${ctx.auth.createJobMcpToken(authToken, "11111111-1111-4111-8111-000000000001", "agt_123456abcdef")}`,
       },
       payload: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
     });
@@ -251,9 +291,9 @@ describe("MCP auth integration", () => {
     const authTokenResult = await ctx.pool.query<{ value: string }>(
       "SELECT value FROM settings WHERE key = 'auth_token'"
     );
-    const response = await ctx.app.inject({
+    const response = await ctx.mcpInject({
       method: "POST",
-      url: "/api/mcp/agt_persona_standard",
+      url: "/mcp/agt_persona_standard",
       headers: {
         authorization: `Bearer ${ctx.auth.createAgentMcpToken(authTokenResult.rows[0]!.value, "agt_persona_standard")}`,
         accept: "application/json, text/event-stream",
@@ -288,7 +328,7 @@ describe("MCP auth integration", () => {
           id, job_id, status, started_at, status_updated_at, agent_id
         )
         VALUES (
-          'run_jobrename', 'job_rename', 'running', NOW(), NOW(), 'agt_jobrename'
+          '11111111-1111-4111-8111-000000000003', 'job_rename', 'running', NOW(), NOW(), 'agt_jobrename'
         )`
     );
 
@@ -297,11 +337,11 @@ describe("MCP auth integration", () => {
     );
     const authToken = authTokenResult.rows[0]!.value;
 
-    const response = await ctx.app.inject({
+    const response = await ctx.mcpInject({
       method: "POST",
-      url: "/api/mcp/jobs/run_jobrename/agt_jobrename",
+      url: "/mcp/jobs/11111111-1111-4111-8111-000000000003/agt_jobrename",
       headers: {
-        authorization: `Bearer ${ctx.auth.createJobMcpToken(authToken, "run_jobrename", "agt_jobrename")}`,
+        authorization: `Bearer ${ctx.auth.createJobMcpToken(authToken, "11111111-1111-4111-8111-000000000003", "agt_jobrename")}`,
         accept: "application/json, text/event-stream",
         "content-type": "application/json",
       },
@@ -344,7 +384,7 @@ describe("MCP auth integration", () => {
           id, job_id, status, started_at, status_updated_at, agent_id
         )
         VALUES (
-          'run_postrun', 'job_postrun', 'timed_out', NOW(), NOW(), 'agt_postrun'
+          '11111111-1111-4111-8111-000000000004', 'job_postrun', 'timed_out', NOW(), NOW(), 'agt_postrun'
         )`
     );
 
@@ -353,11 +393,11 @@ describe("MCP auth integration", () => {
     );
     const authToken = authTokenResult.rows[0]!.value;
 
-    const response = await ctx.app.inject({
+    const response = await ctx.mcpInject({
       method: "POST",
-      url: "/api/mcp/jobs/run_postrun/agt_postrun",
+      url: "/mcp/jobs/11111111-1111-4111-8111-000000000004/agt_postrun",
       headers: {
-        authorization: `Bearer ${ctx.auth.createJobMcpToken(authToken, "run_postrun", "agt_postrun")}`,
+        authorization: `Bearer ${ctx.auth.createJobMcpToken(authToken, "11111111-1111-4111-8111-000000000004", "agt_postrun")}`,
         accept: "application/json, text/event-stream",
         "content-type": "application/json",
       },

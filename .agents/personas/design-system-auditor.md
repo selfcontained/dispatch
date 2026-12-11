@@ -34,7 +34,7 @@ Count what you find with a script or grep so the report gives numbers, not impre
 Reading JSX is not an audit. Every surface in scope is driven in the served app.
 
 - Start an isolated stack with `repo_dev_up`. Never audit by changing anything on the user's live instance, and never launch a model-backed agent to produce a state.
-- Seed data to reach states: REST with `Authorization: Bearer dev-token`, or an agent's MCP tools at `POST /api/mcp/<agentId>` with no Authorization header.
+- Seed data with authenticated REST. For agent tools, run a probe on the agent's runner using the loopback MCP URL recorded in its host launch file and a scoped bearer token. `scripts/mcp-token.mjs` discovers the URL from an explicit `DISPATCH_AGENT_STATE_ROOT` and mints tokens using the isolated stack's `AUTH_TOKEN`; see `docs/03-api-spec.md`.
 - Turn activity (tool steps, plans, permission requests, failed turns) needs the stack running live against the fake agent. Start it as `scripts/e2e-isolated.sh` does: `DISPATCH_ACP_ADAPTER_COMMAND` pointing at `e2e/fixtures/fake-acp-agent.mjs` and the three `DISPATCH_*_BIN` variables at `e2e/fixtures/fake-engine-cli.sh`, then `./bin/dispatch-dev restart --live`. Confirm the API process has those variables before creating any agent. The fixture's prompt keywords (`run:`, `tasks:`, `subagent:`, `permission-test`, `signed-out:`) produce the states.
 - Loading and error states: delay or fail one endpoint at a time with Playwright `page.route`. Failing every request only shows the boot screen.
 

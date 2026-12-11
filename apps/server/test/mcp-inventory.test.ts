@@ -1,54 +1,10 @@
+import "./setup-runner-identity.js";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
-import { parseMcpInventory } from "../src/agents/acp/mcp-inventory.js";
 import { registerAgentPromptRoutes } from "../src/routes/agents/prompt-routes.js";
 import type { AgentRouteDeps } from "../src/routes/agents/shared.js";
 
 describe("MCP inventory boundary", () => {
-  it("projects metadata and keeps known empty distinct from unknown", () => {
-    const value = parseMcpInventory({
-      version: 1,
-      secret: "secret",
-      servers: [
-        {
-          name: "empty",
-          state: "connected",
-          toolsState: "known",
-          tools: [],
-          config: "secret",
-        },
-        {
-          name: "unknown",
-          state: "pending",
-          toolsState: "unknown",
-          tools: null,
-        },
-        {
-          name: "with-tools",
-          state: "connected",
-          toolsState: "known",
-          tools: [
-            { name: "read", description: "Reads", inputSchema: "secret" },
-          ],
-        },
-      ],
-    });
-    expect(value.servers[0]!.tools).toEqual([]);
-    expect(value.servers[1]!.tools).toBeNull();
-    expect(JSON.stringify(value)).not.toContain("secret");
-  });
-  it.each([
-    {},
-    { version: 2, servers: [] },
-    {
-      version: 1,
-      servers: [
-        { name: "bad", state: "connected", toolsState: "unknown", tools: [] },
-      ],
-    },
-  ])("rejects invalid schema", (value) =>
-    expect(() => parseMcpInventory(value)).toThrow()
-  );
   it.each([
     ["antigravity", "unsupported", "antigravity"],
     ["opencode", "unsupported", "opencode"],

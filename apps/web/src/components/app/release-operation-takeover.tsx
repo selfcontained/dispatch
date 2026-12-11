@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { CheckCircle2, ExternalLink } from "lucide-react";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { OperationLog, PhaseProgress } from "@/components/app/release-shared";
 import type { ReleaseJob } from "@/hooks/use-release-stream";
@@ -13,50 +12,20 @@ type OperationTakeoverProps = {
   phasesOrder: string[];
   isDone: boolean;
   isFailed: boolean;
-  isRestarting: boolean;
-  postRestartPolling: boolean;
   status: { tag: string | null; deployedAt: string | null } | null;
   onDismiss: () => void;
 };
 
+/** A release being cut, from the admin Releases page. */
 export function OperationTakeover({
   job,
   phasesOrder,
   isDone,
   isFailed,
-  isRestarting,
-  postRestartPolling,
   status,
   onDismiss,
 }: OperationTakeoverProps): JSX.Element {
-  const [waitingSeconds, setWaitingSeconds] = useState(0);
-  const waiting = !isDone && !isFailed && (isRestarting || postRestartPolling);
-  useEffect(() => {
-    if (!waiting) {
-      setWaitingSeconds(0);
-      return;
-    }
-    const started = Date.now();
-    const timer = setInterval(() => {
-      setWaitingSeconds(Math.floor((Date.now() - started) / 1000));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [waiting]);
-  const progress =
-    isDone && job.jobType === "update"
-      ? {
-          step: "update-complete",
-          label: "Update complete",
-          detail: "Dispatch is ready. Reloading the app…",
-        }
-      : waiting && !job.progress?.step.startsWith("restart-")
-        ? {
-            step: "restarting-service",
-            label: "Restarting and verifying Dispatch",
-            detail:
-              "The protected update verifies the backup and checks the new version for at least a minute before committing. This page will reload automatically when ready.",
-          }
-        : job.progress;
+  const progress = job.progress;
   const logRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -68,69 +37,33 @@ export function OperationTakeover({
   return (
     <div
       data-testid="release-operation-panel"
-      className={cn(
-        "flex min-h-0 flex-col md:flex-row",
-        job.jobType === "update" ? "h-[720px] shrink-0 md:h-[560px]" : "h-full"
-      )}
+      className="flex h-full min-h-0 flex-col md:flex-row"
     >
       {/* Left column — controls */}
-      <div
-        className={cn(
-          "flex md:w-[360px] shrink-0 flex-col overflow-y-auto border-b md:border-b-0 md:border-r border-edge p-4 md:p-6",
-          job.jobType === "update"
-            ? "h-[496px] gap-4 md:h-full md:gap-6"
-            : "gap-6"
-        )}
-      >
-        <div
-          data-testid="release-current-step"
-          className={cn(
-            job.jobType === "update"
-              ? "h-[216px] shrink-0 overflow-y-auto"
-              : "contents"
-          )}
-        >
-          {progress && (
-            <Panel className={cn(job.jobType === "update" && "h-full")}>
-              <div className="section-label">Current step</div>
-              <div className="mt-2 text-body-md font-medium text-foreground">
-                {progress.label}
+      <div className="flex shrink-0 flex-col gap-6 overflow-y-auto border-b border-edge p-4 md:w-[360px] md:border-b-0 md:border-r md:p-6">
+        {progress && (
+          <Panel data-testid="release-current-step">
+            <div className="section-label">Current step</div>
+            <div className="mt-2 text-body-md font-medium text-foreground">
+              {progress.label}
+            </div>
+            {progress.detail && (
+              <div className="mt-1 text-body-sm text-muted-foreground">
+                {progress.detail}
               </div>
-              {progress.detail && (
-                <div className="mt-1 text-body-sm text-muted-foreground">
-                  {progress.detail}
-                </div>
-              )}
-              {formatProgressLabel({ ...job, progress }) && (
-                <div className="mt-2 text-body-sm font-medium text-info">
-                  {formatProgressLabel({ ...job, progress })}
-                </div>
-              )}
-              {progress.totalBytes &&
-                progress.bytesReceived !== null &&
-                progress.bytesReceived !== undefined &&
-                progress.totalBytes > 0 && (
-                  <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-fill-hover">
-                    <div
-                      className="h-full rounded-full bg-info transition-[width] duration-200"
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          (progress.bytesReceived / progress.totalBytes) * 100
-                        )}%`,
-                      }}
-                    />
-                  </div>
-                )}
-            </Panel>
-          )}
-        </div>
+            )}
+            {formatProgressLabel(job) && (
+              <div className="mt-2 text-body-sm font-medium text-info">
+                {formatProgressLabel(job)}
+              </div>
+            )}
+          </Panel>
+        )}
 
         <PhaseProgress
           job={job}
           phasesOrder={phasesOrder}
           isFailed={isFailed}
-          isRestarting={isRestarting}
         />
 
         {job.runUrl && (
@@ -145,79 +78,47 @@ export function OperationTakeover({
           </a>
         )}
 
-        <div
-          data-testid="release-operation-status"
-          className={cn(
-            job.jobType === "update"
-              ? "h-28 shrink-0 overflow-y-auto"
-              : "contents"
-          )}
-        >
-          {waiting && (
-            <div className="text-body-sm text-muted-foreground" role="status">
-              Checking for the updated server… {waitingSeconds}s elapsed
-              {waitingSeconds >= 120 && (
-                <div className="mt-2">
-                  This is taking longer than usual. Still checking
-                  automatically; the recovery helper may be restoring the
-                  previous version.
-                </div>
-              )}
-            </div>
-          )}
-
-          {isDone && (
-            <div className="flex flex-col gap-3">
-              <Card
-                variant="panel"
-                tone="success"
-                className="flex items-center gap-2 p-3 text-body-md text-success"
-              >
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>
-                  {job.jobType === "update" ? "Updated to" : "Released"}{" "}
-                  <span className="font-mono font-semibold">
-                    {job.tag ?? status?.tag}
-                  </span>
+        {isDone && (
+          <div className="flex flex-col gap-3">
+            <Card
+              variant="panel"
+              tone="success"
+              className="flex items-center gap-2 p-3 text-body-md text-success"
+            >
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>
+                Released{" "}
+                <span className="font-mono font-semibold">
+                  {job.tag ?? status?.tag}
                 </span>
-              </Card>
-              {job.jobType === "update" && (
-                <div className="text-body-sm text-muted-foreground">
-                  Reloading the app…
-                </div>
-              )}
-              <Button
-                onClick={onDismiss}
-                className="self-start text-muted-foreground hover:text-foreground"
-              >
-                Done
-              </Button>
-            </div>
-          )}
+              </span>
+            </Card>
+            <Button
+              onClick={onDismiss}
+              className="self-start text-muted-foreground hover:text-foreground"
+            >
+              Done
+            </Button>
+          </div>
+        )}
 
-          {isFailed && (
-            <div className="flex flex-col gap-3">
-              <Alert
-                title={job.error ? cleanError(job.error) : "Operation failed."}
-              />
-              <Button
-                onClick={onDismiss}
-                className="self-start text-muted-foreground hover:text-foreground"
-              >
-                Dismiss
-              </Button>
-            </div>
-          )}
-        </div>
+        {isFailed && (
+          <div className="flex flex-col gap-3">
+            <Alert
+              title={job.error ? cleanError(job.error) : "Operation failed."}
+            />
+            <Button
+              onClick={onDismiss}
+              className="self-start text-muted-foreground hover:text-foreground"
+            >
+              Dismiss
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Right column — log */}
-      <OperationLog
-        logRef={logRef}
-        job={job}
-        isRestarting={isRestarting}
-        postRestartPolling={postRestartPolling}
-      />
+      <OperationLog logRef={logRef} job={job} />
     </div>
   );
 }

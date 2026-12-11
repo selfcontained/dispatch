@@ -1,0 +1,1 @@
+- The v2 beta channel is closed. 2.0 betas, and 1.x Macs that picked "v2 beta", move onto regular 2.x releases automatically. A saved "v2 beta" choice now follows Preview.

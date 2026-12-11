@@ -1,3 +1,4 @@
+import { refreshRunnerQueries } from "@/lib/runner-cache";
 import { liveIdentityFields } from "./use-agent-tree";
 import { isUserInputBlock, isFailedParentInput } from "@dispatch/shared";
 import { useEffect } from "react";
@@ -69,9 +70,43 @@ import {
   type ReleaseInfoSnapshot,
 } from "@/hooks/use-cached-release-info";
 import { MAC_APP_UPDATE_QUERY_KEY } from "@/hooks/use-mac-app-update";
+import {
+  clearEngineActionEvents,
+  recordEngineActionEvent,
+} from "@/hooks/use-engine-action";
+import { engineStatusKey } from "@/hooks/use-engines";
+import { pluginStatusKey } from "@/hooks/use-plugin-status";
+import { runnerEnginesKey } from "@/hooks/use-runner-engines";
 
 const routingPendingKey = (streamId: string) =>
   ["routing-pending", streamId] as const;
+
+const snapshotListeners = new Set<() => void>();
+
+/**
+ * Subscribe to fresh SSE `snapshot` deliveries (initial connect or reconnect
+ * after a server restart). Lets update flows react to server recovery with
+ * zero polling.
+ */
+export function subscribeServerSnapshot(listener: () => void): () => void {
+  snapshotListeners.add(listener);
+  return () => {
+    snapshotListeners.delete(listener);
+  };
+}
+
+function invalidateCheckoutViews(client: QueryClient, agentId?: string) {
+  for (const key of [
+    "workspace-files",
+    "agent-diff-content",
+    "agent-diff-file",
+    "agent-diff",
+  ]) {
+    void client.invalidateQueries({
+      queryKey: agentId ? [key, agentId] : [key],
+    });
+  }
+}
 
 /** Backoff bounds for self-driven reconnects after a fatal EventSource error. */
 const INITIAL_RECONNECT_DELAY_MS = 1_000;
@@ -538,6 +573,7 @@ export function useSSE(authState: AuthState): void {
           return;
         }
         if (payload.type === "snapshot") {
+          void queryClient.invalidateQueries({ queryKey: ["history"] });
           for (const query of queryClient.getQueryCache().findAll({
             queryKey: ["message-metadata"],
           })) {
@@ -558,6 +594,7 @@ export function useSSE(authState: AuthState): void {
             ["agents"],
             sortAgentsByCreatedAtDesc(payload.agents)
           );
+          invalidateCheckoutViews(queryClient);
           // A snapshot means a fresh SSE connection (initial or reconnect).
           // Invalidate the queries that aren't carried in the snapshot
           // payload — jobs and the cached release info — so they refetch.
@@ -581,6 +618,10 @@ export function useSSE(authState: AuthState): void {
             queryKey: MAC_APP_UPDATE_QUERY_KEY,
           });
           void queryClient.invalidateQueries({
+            queryKey: ["release", "app-version"],
+          });
+          clearEngineActionEvents(queryClient);
+          void queryClient.invalidateQueries({
             queryKey: CHAT_UNREAD_QUERY_KEY,
           });
           invalidateReviewSummary(queryClient);
@@ -596,6 +637,7 @@ export function useSSE(authState: AuthState): void {
           void queryClient.invalidateQueries({
             queryKey: upcomingSchedulesKey,
           });
+          for (const listener of snapshotListeners) listener();
           return;
         }
 
@@ -754,6 +796,10 @@ export function useSSE(authState: AuthState): void {
           return;
         }
 
+        if (payload.type === "agent.checkout_changed") {
+          invalidateCheckoutViews(queryClient, payload.agentId);
+          return;
+        }
         if (payload.type === "agent.diff_state_changed") {
           applyDiffStateChanged(
             queryClient,
@@ -783,6 +829,20 @@ export function useSSE(authState: AuthState): void {
           // An archived reviewer's outcome keeps counting on its parent's
           // card, flagged archived; the cached entry still says live.
           invalidateReviewSummary(queryClient);
+          void queryClient.invalidateQueries({
+            queryKey: ["history", "agents"],
+          });
+          return;
+        }
+
+        if (payload.type === "archive_cleanup.changed") {
+          void queryClient.invalidateQueries({
+            queryKey: ["history", "agents"],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["history", "agent", payload.agentId],
+            exact: true,
+          });
           return;
         }
 
@@ -854,6 +914,26 @@ export function useSSE(authState: AuthState): void {
           return;
         }
 
+        if (payload.type === "runners.changed") {
+          refreshRunnerQueries(queryClient, payload.snapshot);
+          return;
+        }
+        if (payload.type === "engine_action.changed") {
+          recordEngineActionEvent(queryClient, payload);
+          if (payload.phase === "done" || payload.phase === "failed") {
+            const scope = { runnerId: payload.runnerId };
+            void queryClient.invalidateQueries({
+              queryKey: engineStatusKey(scope),
+            });
+            void queryClient.invalidateQueries({
+              queryKey: runnerEnginesKey(scope),
+            });
+            void queryClient.invalidateQueries({
+              queryKey: pluginStatusKey(scope),
+            });
+          }
+          return;
+        }
         if (payload.type === "usage_plans.changed") {
           void queryClient.invalidateQueries({ queryKey: ["usage-plans"] });
           return;
@@ -970,6 +1050,7 @@ export function useSSE(authState: AuthState): void {
       // by an internal retry would clear the backoff — the exact event the
       // gate exists to discount.
       opened.onopen = () => {
+        refreshRunnerQueries(queryClient);
         connectionAliveSince = Date.now();
       };
       opened.onmessage = (event) => {

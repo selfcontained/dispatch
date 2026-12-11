@@ -1,5 +1,6 @@
 export async function runRecoveryCli(argv: string[]): Promise<void> {
   const {
+    sealLinuxCrossing,
     enrollLinux,
     runLinuxRecovery,
     serveLinuxRecovery,
@@ -15,6 +16,8 @@ export async function runRecoveryCli(argv: string[]): Promise<void> {
     const store = await RecoveryStore.open(path.dirname(path.resolve(config)));
     console.log(JSON.stringify(await store.read(argv[2]), null, 2));
   } else if (mode === "recovery-enroll") await enrollLinux(config);
+  else if (mode === "recovery-seal-crossing" && argv[2])
+    await sealLinuxCrossing(config, argv[2]);
   else if (mode === "recovery-prune") await pruneLinuxRecovery(config);
   else if (mode === "recovery-serve") await serveLinuxRecovery(config);
   else if (

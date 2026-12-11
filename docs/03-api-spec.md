@@ -2,7 +2,7 @@
 
 ## Conventions
 
-- Base path: `/api/v1` (except MCP endpoints which use `/api/mcp`)
+- Operator API base path: `/api/v1`
 - Auth: cookie-based session after password login
 - Response format: JSON unless noted otherwise
 - Real-time: Server-Sent Events (SSE) for live updates
@@ -138,6 +138,7 @@ Server-Sent Events stream. Used by the frontend for real-time UI updates. Event 
 | ----------------------------- | ----------------------------------------------------------------- |
 | `snapshot`                    | Full agent list (sent on initial connection)                      |
 | `agent.upsert`                | Single agent record (created or updated)                          |
+| `agent.checkout_changed`      | Reread open Files and Changes views for this agent ID             |
 | `agent.diff_state_changed`    | Diff stats for an agent (or `null` when cleared)                  |
 | `agent.deleted`               | Agent ID that was deleted                                         |
 | `files.changed`               | Agent ID whose file list changed                                  |
@@ -346,6 +347,8 @@ values return 400. Saving the `person` preset resets the avatar. The setting is
 shared by all browsers connected to this instance.
 
 ## System
+
+The `/health` field `runnerDownloads.verifiable` reports the controller's GitHub CLI capability. It does not report artifact verification results. `GET /api/v1/runners/installer` reports held bootstrap or architecture verification failures as `blocked.reason: "verification_failed"` and returns no command. This read uses stored state and never probes GitHub CLI or artifacts.
 
 | Method | Path                         | Description                                                                     |
 | ------ | ---------------------------- | ------------------------------------------------------------------------------- |
@@ -614,15 +617,18 @@ Passing both, neither, or a blank `collection` returns `400` — a dropped `coll
 
 ## MCP (Model Context Protocol)
 
-These endpoints use the `/api/mcp` base path (not `/api/v1`).
+Agent tools use the agent's runner-local HTTP endpoint. Both built-in and remote runners relay tool requests over their authenticated command channel; the server verifies the scoped token and runner placement. The web and runner listeners expose no agent MCP routes.
 
-| Method | Path                            | Description                                               |
-| ------ | ------------------------------- | --------------------------------------------------------- |
-| POST   | `/api/mcp`                      | Handle global MCP requests                                |
-| POST   | `/api/mcp/:agentId`             | Handle agent-scoped MCP requests with repo context        |
-| POST   | `/api/mcp/jobs/:runId/:agentId` | Handle job-scoped MCP requests (adds job lifecycle tools) |
+| Method | Runner-local path           | Scope                         |
+| ------ | --------------------------- | ----------------------------- |
+| POST   | `/mcp/:agentId`             | Agent tools                   |
+| POST   | `/mcp/jobs/:runId/:agentId` | Job lifecycle and agent tools |
 
-Agent-scoped and job-scoped MCP both load repo tools from `.dispatch/tools.json` at the root of the agent's checkout — the worktree root when the agent has one, otherwise the repo root — resolved from `agent.cwd`. A tool's optional `scope` array decides which of the two routes exposes it (`agent` or `job`); the global `/api/mcp` route has no agent and loads none.
+Each launch records the full `http://127.0.0.1:<port>/mcp/...` URL in its private host `launch.json`. Operator probes run on that runner, use that URL and the agent's scoped bearer token, and name the runner's agent state root explicitly. `scripts/mcp-token.mjs` exports `agentMcpEndpoint` for local discovery and `agentMcpToken` for operator-only scoped-token creation with `AUTH_TOKEN`. Remote probes must execute on the remote runner; its loopback URL is not reachable from the controller.
+
+Contract 8 provides full runner service. Contract 7 connects in update-only mode over the same authenticated tunnel: description, health, and the existing self-update lifecycle remain available; agent operations and MCP upcalls are fenced until it reconnects on 8. The current update fence admits read-only liveness and `session.attach` proof for its retained sessions, preserving the existing pre-activation welcome and event-replay guard. Those channels admit no prompt or engine-control messages and remain restricted through cancellation. Automatic-update policy and version eligibility are unchanged. With automatic updates off, Settings shows the newer release as available with its existing Update action. Runners below the update-only floor must use the install command once.
+
+Both scopes load repo tools from `.dispatch/tools.json` at the agent's checkout root. A tool's optional `scope` array selects `agent` or `job` exposure. GET and DELETE on the loopback endpoint return 405.
 
 ## Error Codes
 
@@ -774,3 +780,9 @@ change. On-demand reads return the current content. This does not change
 recipient selection, steering/queue policy, or ordinary output placement.
 
 For project-associated jobs, the project repository root supplies the working directory, including updates that omit `projectId`. Switch to Folder mode (API/MCP: `projectId: null`) to save a custom `directory`. Job directory and backing template changes commit together.
+
+### Scoped MCP authentication
+
+Both MCP POST routes require their matching scoped bearer token, even without an install password. Browser cookies, server admin tokens and Mac control tokens do not grant MCP access. Agents receive their token at launch; job tokens bind both the run and agent. Tokens are derived from the persisted server secret and survive restarts and updates; changing that secret invalidates previously issued tokens.
+
+For operator-driven development, read the `settings` row with key `auth_token` using operator database access to the target dev stack, then set the helper's `AUTH_TOKEN` environment variable to that value. This variable is helper input, not a server configuration override. With that environment and run `node scripts/mcp-token.mjs <agentId>`. Use the output as `Authorization: Bearer <token>` on that agent's route. This helper requires operator credentials; keep its output private. Do not use another agent's token.

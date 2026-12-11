@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { StreamStore } from "../src/agents/acp/stream-store.js";
 import { loadTurnEntries, groupTurnRows } from "../src/chat/turns.js";
 import { randomUUID } from "node:crypto";

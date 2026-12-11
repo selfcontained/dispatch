@@ -1,3 +1,4 @@
+import { localAgentPlacement } from "@/test-utils/__fixtures__/agent-placement";
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -6,8 +7,8 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
 } from "@testing-library/react";
+import { waitFor } from "@/test-utils/wait-for";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -57,6 +58,7 @@ function makeAgent(id: string): Agent {
     name: "launched",
     type: "claude",
     status: "running",
+    placement: localAgentPlacement,
     cwd: "/repo",
     worktreePath: null,
     worktreeBranch: null,
@@ -74,10 +76,11 @@ function LocationProbe(): JSX.Element {
   return <div data-testid="location">{location.pathname}</div>;
 }
 
-async function renderDialog(template: Template) {
+async function renderDialog(template: Template, waitForCatalog = true) {
   const onOpenChange = vi.fn();
+  const client = new QueryClient();
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <MemoryRouter>
         <LaunchTemplateDialog
           template={template}
@@ -89,9 +92,19 @@ async function renderDialog(template: Template) {
       </MemoryRouter>
     </QueryClientProvider>
   );
-  // The launch payload only carries a model once the catalog has arrived, so
-  // every test starts from the settled state the user actually sees.
-  await waitFor(() => expect(modelSelect().disabled).toBe(false));
+  if (!waitForCatalog) return { onOpenChange };
+  // Most cases start with catalog data; loading interactions opt out.
+  await waitFor(() => {
+    const trigger = modelSelect();
+    expect(trigger.disabled).toBe(false);
+    expect(
+      client
+        .getQueriesData<{ catalog?: typeof MODEL_CATALOG }>({
+          queryKey: ["agent-models", "launch-target"],
+        })
+        .some(([, data]) => data?.catalog !== undefined)
+    ).toBe(true);
+  });
   return { onOpenChange };
 }
 
@@ -200,6 +213,27 @@ beforeEach(() => {
   apiMock.mockReset();
   launchQueue.length = 0;
   apiMock.mockImplementation(((path: string) => {
+    if (path === "/api/v1/launch-targets")
+      return Promise.resolve({
+        targets: [
+          {
+            key: "fixture-target",
+            dataUrl: "/fixture/data",
+            location: { folders: true },
+          },
+        ],
+      });
+    if (path.startsWith("/api/v1/launch-targets/saved"))
+      return Promise.resolve({ targetKey: "fixture-target" });
+    if (path.startsWith("/fixture/data")) {
+      const q = new URL(path, "http://fixture").searchParams;
+      const type = q.get("agentType") as keyof typeof MODEL_CATALOG.models;
+      const options = MODEL_CATALOG.models[type];
+      return Promise.resolve({
+        catalog: MODEL_CATALOG,
+        effort: options?.find((m) => m.id === q.get("model"))?.effort,
+      });
+    }
     if (path === "/api/v1/agent-models") return Promise.resolve(MODEL_CATALOG);
     const responder = launchQueue.shift();
     if (!responder) throw new Error(`unexpected api call: ${path}`);
@@ -368,7 +402,7 @@ describe("model override", () => {
     queueLaunchedAgent("agt_new");
     await renderDialog(makeTemplate({ model: "sonnet" }));
 
-    await pickModel(/^Default/);
+    await pickModel(/^Use engine setting/);
     fireEvent.click(launchButton());
 
     await waitFor(() => expect(launchCalls()).toHaveLength(1));
@@ -385,7 +419,9 @@ describe("model override", () => {
 
     fireEvent.click(agentTypeSelect());
     fireEvent.click(await screen.findByRole("option", { name: /Codex/ }));
-    await waitFor(() => expect(modelSelect().textContent).toContain("Default"));
+    await waitFor(() =>
+      expect(modelSelect().textContent).toContain("Use engine setting")
+    );
 
     fireEvent.click(launchButton());
 
@@ -402,7 +438,9 @@ describe("model override", () => {
 
     fireEvent.click(agentTypeSelect());
     fireEvent.click(await screen.findByRole("option", { name: /Codex/ }));
-    await waitFor(() => expect(modelSelect().textContent).toContain("Default"));
+    await waitFor(() =>
+      expect(modelSelect().textContent).toContain("Use engine setting")
+    );
 
     fireEvent.click(agentTypeSelect());
     fireEvent.click(await screen.findByRole("option", { name: /Claude/ }));
@@ -417,7 +455,9 @@ describe("model override", () => {
 
     fireEvent.click(agentTypeSelect());
     fireEvent.click(await screen.findByRole("option", { name: /Codex/ }));
-    await waitFor(() => expect(modelSelect().textContent).toContain("Default"));
+    await waitFor(() =>
+      expect(modelSelect().textContent).toContain("Use engine setting")
+    );
     await pickModel(/GPT-5\.6/);
 
     // Returning to Claude must restore the explicit Opus pick, not the
@@ -728,4 +768,24 @@ it("allows a supported override to resolve inherited max effort for Codex", asyn
       effort: "medium",
     })
   );
+});
+
+it("honors an explicit engine-setting clear when launching before the catalog arrives", async () => {
+  const original = apiMock.getMockImplementation()!;
+  apiMock.mockImplementation(((path: string, init?: RequestInit) =>
+    path.startsWith("/fixture/data")
+      ? new Promise(() => {})
+      : original(path, init)) as typeof api);
+  queueLaunchedAgent("agt_loading_clear");
+  await renderDialog(makeTemplate({ model: "sonnet" }), false);
+  await waitFor(() => expect(modelSelect().textContent).toBe("sonnet"));
+  await pickModel(/^Use engine setting/);
+  expect(modelSelect().textContent).toBe("Use engine setting");
+  fireEvent.click(launchButton());
+  await waitFor(() => expect(launchCalls()).toHaveLength(1));
+  expect(lastJsonBody()).toEqual({
+    effort: null,
+    agentType: "claude",
+    model: null,
+  });
 });

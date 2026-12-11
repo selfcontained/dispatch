@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -11,6 +12,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { MacAppUpdateSnapshot, MacAppUpdateState } from "@dispatch/shared";
 
 import { MacAppUpdatesCard } from "./mac-app-updates-card";
+import { MAC_APP_UPDATE_QUERY_KEY } from "@/hooks/use-mac-app-update";
 
 const IDLE: MacAppUpdateState = {
   version: "1.0.1",
@@ -22,6 +24,7 @@ const IDLE: MacAppUpdateState = {
 };
 
 afterEach(() => {
+  sessionStorage.clear();
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -108,21 +111,8 @@ it("never claims a new major installs automatically", async () => {
       availableVersion: "2.0.0",
     },
   });
-  await screen.findByText(/A new major version installs only when you choose/);
-  expect(screen.queryByText(/It installs them automatically/)).toBeNull();
-});
-
-it("says same-major updates install automatically when they do", async () => {
-  serve({
-    connected: true,
-    state: {
-      ...IDLE,
-      automatic: true,
-      version: "1.8.4",
-      availableVersion: "1.8.5",
-    },
-  });
-  await screen.findByText(/It installs them automatically/);
+  await screen.findByTestId("mac-app-install-button");
+  expect(screen.queryByText(/install(s)? automatically/i)).toBeNull();
 });
 
 it("shows up to date after a check finds nothing", async () => {
@@ -139,17 +129,120 @@ it("locks the controls while installing", async () => {
     connected: true,
     state: { ...IDLE, phase: "installing", availableVersion: "1.0.2" },
   });
-  await screen.findByText(/Installing update/);
-  expect(
-    (screen.getByTestId("mac-app-check-button") as HTMLButtonElement).disabled
-  ).toBe(true);
+  await screen.findByText("Installing 1.0.2");
+  expect(screen.queryByTestId("mac-app-check-button")).toBeNull();
   expect(screen.queryByTestId("mac-app-install-button")).toBeNull();
 });
 
 it("shows a failed request's error", async () => {
   serve({ connected: true, state: IDLE }, 409);
   fireEvent.click(await screen.findByTestId("mac-app-check-button"));
-  await screen.findByText("Mac app went away.");
+  await screen.findByText(/Mac app went away\./);
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+});
+
+it("shows same-frame checking status and holds it across 202 until server advances", async () => {
+  serve({ connected: true, state: IDLE }, 202);
+  const checkButton = await screen.findByTestId("mac-app-check-button");
+  fireEvent.click(checkButton);
+  expect((checkButton as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole("status").textContent).toContain(
+    "Checking for updates…"
+  );
+  // Even after the 202 resolves, pending stays held instead of flashing back to idle.
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toContain(
+      "Checking for updates…"
+    )
+  );
+  expect((checkButton as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("shows a retry starting instead of the previous failure", async () => {
+  const posted = serve({
+    connected: true,
+    state: {
+      ...IDLE,
+      phase: "error",
+      availableVersion: "1.0.2",
+      error: "Signature check failed",
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Install and restart" })
+  );
+  await screen.findByText("Starting update…");
+  expect(posted).toEqual(["install"]);
+  expect(screen.getByText("Update available")).toBeTruthy();
+  expect(
+    screen.getByTestId("mac-app-install-button").hasAttribute("disabled")
+  ).toBe(true);
+  expect(screen.queryByRole("alert")).toBeNull();
+  // The failed state slides out.
+  await waitFor(() =>
+    expect(screen.queryByText("Update didn’t finish")).toBeNull()
+  );
+  expect(screen.queryByText("Signature check failed")).toBeNull();
+});
+
+/** Renders with `state`, and returns a way to have the app report anew. */
+function report(state: MacAppUpdateState) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(JSON.stringify({}), { status: 202 }))
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity } },
+  });
+  const set = (next: MacAppUpdateState) =>
+    client.setQueryData(MAC_APP_UPDATE_QUERY_KEY, {
+      connected: true,
+      state: next,
+    });
+  set(state);
+  render(
+    <QueryClientProvider client={client}>
+      <MacAppUpdatesCard />
+    </QueryClientProvider>
+  );
+  return (next: MacAppUpdateState) => act(() => void set(next));
+}
+
+const record = (extra: object) =>
+  sessionStorage.setItem(
+    "dispatch:updates:mac-app-install",
+    JSON.stringify({
+      target: "1.0.2",
+      from: "1.0.1",
+      installing: false,
+      ...extra,
+    })
+  );
+
+it("forgets a failed install once the app moves on", async () => {
+  record({});
+  const offered = { ...IDLE, availableVersion: "1.0.2" };
+  const push = report({ ...offered, phase: "error", error: "No network" });
+  await screen.findByText("No network");
+  await push(offered);
+  await waitFor(() =>
+    expect(
+      screen.getByTestId("mac-app-install-button").hasAttribute("disabled")
+    ).toBe(false)
+  );
+});
+
+it("counts any newer version as updated, and still offers the next", async () => {
+  record({ installing: true });
+  const push = report({ ...IDLE, version: "1.0.3" });
+  await screen.findByText("Updated to 1.0.3");
+  await push({ ...IDLE, version: "1.0.3", availableVersion: "1.0.4" });
+  expect(
+    (await screen.findByTestId("mac-app-install-button")).hasAttribute(
+      "disabled"
+    )
+  ).toBe(false);
 });
 
 it("shows a new major's details, with the server's release link when it matches", async () => {
@@ -178,8 +271,7 @@ it("shows a new major's details, with the server's release link when it matches"
   expect(link.getAttribute("href")).toBe(
     "https://example.test/releases/v2.0.0"
   );
-  // The card already says a major installs only when chosen.
-  expect(screen.queryByText("Installs only when you choose.")).toBeNull();
+  screen.getByText("Installs only when you choose.");
 });
 
 it("leaves out a release link that describes another version", async () => {

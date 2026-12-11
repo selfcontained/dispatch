@@ -13,7 +13,7 @@ import {
 } from "react";
 import { CHAT_ATTACHMENTS_MAX, CHAT_MESSAGE_MAX_CHARS } from "@dispatch/shared";
 import { atom, useAtom } from "jotai";
-import { AtSign, Plus, SquareSlash, SendHorizontal } from "lucide-react";
+import { AtSign, Plus, SendHorizontal } from "lucide-react";
 
 import {
   type ChatUserAttachmentInput,
@@ -35,7 +35,6 @@ import {
   STARTUP_FILE_ACCEPT,
   getClipboardFilesFromEvent,
 } from "@/components/app/create-agent-dialog-clipboard";
-import { AgentSeatBadge } from "@/components/app/agent-seat-badge";
 import {
   Tooltip,
   TooltipContent,
@@ -51,12 +50,6 @@ import {
 } from "@/components/app/chat/slash-commands";
 import { createClientId } from "@/lib/client-id";
 import { IconButton } from "@/components/ui/icon-button";
-import {
-  ComposerDelivery,
-  recipientTimings,
-  type DeliveryAgent,
-} from "./composer-delivery";
-import type { PromptConversation } from "@dispatch/shared";
 import {
   ComposerInput,
   type ComposerInputHandle,
@@ -102,8 +95,6 @@ import {
   imageRasterSize,
 } from "@/lib/image-feedback";
 
-import { ShareTaskPicker } from "./share-task-picker";
-
 export type ChatComposerProps = {
   /**
    * Keys the persisted draft. With no agent the draft lives in memory only
@@ -131,8 +122,6 @@ export type ChatComposerProps = {
   ) => Promise<void>;
   /** Offer an explicit alternative to delivery during the current turn. */
   canQueue?: boolean;
-  deliveryAgents?: readonly DeliveryAgent[];
-  conversation?: PromptConversation;
   /**
    * Uploads one attached file and resolves to its file id. Called at send
    * time, once per file; a rejection keeps the draft and marks the chip.
@@ -311,8 +300,6 @@ export function ChatComposer({
   slashCommands,
   onDispatchCommand,
   canQueue = false,
-  deliveryAgents = [],
-  conversation,
 }: ChatComposerProps): JSX.Element {
   // No agent: an atom of this mount's own, so nothing outlives the composer.
   const [localDraftAtom] = useState(() =>
@@ -359,9 +346,9 @@ export function ChatComposer({
     [editDraft]
   );
 
-  const [deliveryMode, setDeliveryMode] = useState<
-    "auto" | "queue" | "interrupt"
-  >("auto");
+  // The draft a queue-shortcut send failed on: retrying that same draft
+  // queues again; any edit makes it a new message, sent Automatically.
+  const [queuedRetryText, setQueuedRetryText] = useState<string | null>(null);
   const [inFlight, setInFlight] = useState(false);
   const [error, setError] = useState<ComposerError | null>(null);
   const textareaRef = useRef<ComposerInputHandle>(null);
@@ -547,20 +534,6 @@ export function ChatComposer({
     setSlashDismissedFor(next);
     setMentionIndex(0);
     focusCaret(start + trigger.length, next);
-  };
-
-  const openCommands = () => {
-    if (slashUnavailableReason) return;
-    // Keep the draft after a separating space so the cursor can type a
-    // command query at the start, using the same picker as a typed slash.
-    const prefix = /^\/[^\s/]*(?=\s|$)/.exec(text);
-    const next = prefix ? text : "/" + (text ? " " + text : "");
-    if (next.length > CHAT_MESSAGE_MAX_CHARS) return;
-    setText(next);
-    setSlashDismissedFor(null);
-    setSlashIndex(0);
-    setDismissedFor(next);
-    focusCaret(prefix ? prefix[0].length : 1, next);
   };
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -914,24 +887,6 @@ export function ChatComposer({
     [addFiles, disabled]
   );
 
-  const deliveryTimings = conversation
-    ? recipientTimings(
-        recipients,
-        deliveryAgents,
-        conversation,
-        deliveryMode,
-        advertisedCommand ||
-          fileViews.some((view) => view.file && isImageAttachment(view.file))
-      )
-    : [];
-  const interruptUnavailableReason =
-    !canQueue || !conversation || recipients.length === 0
-      ? "Interrupt is unavailable until the recipients' work conversation is known. Choose Automatic or Queue to continue."
-      : deliveryTimings.some((item) => item.busy && !item.interruptSupported)
-        ? "Interrupt is unavailable for a busy recipient. Choose Automatic or Queue to continue."
-        : null;
-  const deliveryBlockedReason =
-    deliveryMode === "interrupt" ? interruptUnavailableReason : null;
   // A marked-up image posts as its annotated copy plus its callout record,
   // and its notes join the text.
   const markedCount = draft.files.filter(
@@ -968,7 +923,7 @@ export function ChatComposer({
     placeholders.length === 0 &&
     (trimmed.length > 0 || attachmentCount > 0);
 
-  const canSend = sendReady && !deliveryBlockedReason;
+  const canSend = sendReady;
   /** The Send button's hover text: why it is off, when a reason is known. */
   const sendTooltip =
     (canSend
@@ -976,7 +931,6 @@ export function ChatComposer({
       : (disabledReason ??
         waitReason ??
         slashBlockedReason ??
-        deliveryBlockedReason ??
         draftLimitError)) ?? "Send (Enter)";
 
   useEffect(() => {
@@ -995,14 +949,13 @@ export function ChatComposer({
   const submit = useCallback(
     (options?: { delivery?: "auto" | "queue" | "interrupt" }) => {
       if (!sendReady) return;
-      const selectedMode = options?.delivery ?? deliveryMode;
-      if (selectedMode === "interrupt" && interruptUnavailableReason) return;
+      // Delivery is Automatic unless the queue shortcut asks otherwise; a
+      // retry after a failed queued send queues again.
       options ??=
-        canQueue && deliveryMode !== "auto"
-          ? { delivery: deliveryMode }
+        canQueue && queuedRetryText === text
+          ? { delivery: "queue" }
           : undefined;
-      // One preference drives the selector, shortcut, retry hint, and every send.
-      setDeliveryMode(options?.delivery ?? "auto");
+      setQueuedRetryText(options?.delivery === "queue" ? text : null);
       setError(null);
       // ID creation can fail too. Keep the draft and send controls usable.
       let postId: string;
@@ -1212,7 +1165,7 @@ export function ChatComposer({
       void withChatPostLock(postId, () =>
         run()
           .then(() => {
-            setDeliveryMode("auto");
+            setQueuedRetryText(null);
           })
           .catch(async (err: unknown) => {
             // Unload may reject fetch before this document is destroyed. Keep
@@ -1278,9 +1231,8 @@ export function ChatComposer({
     },
     [
       sendReady,
-      interruptUnavailableReason,
       canQueue,
-      deliveryMode,
+      queuedRetryText,
       fileViews,
       links,
       onSend,
@@ -1395,7 +1347,7 @@ export function ChatComposer({
         />
       ) : null}
       <form
-        className="chat-composer flex flex-col gap-1"
+        className="chat-composer flex flex-col gap-2"
         onSubmit={(event) => {
           event.preventDefault();
           submit();
@@ -1533,10 +1485,10 @@ export function ChatComposer({
 
             <div className="chat-composer-details">
               <div
-                className="min-h-0 overflow-hidden flex items-center justify-between gap-2 px-2 pb-2 pointer-coarse:gap-0 pointer-coarse:px-1"
+                className="min-h-0 overflow-hidden flex items-center justify-between gap-2 px-1.5 pb-1.5"
                 data-testid="chat-composer-controls"
               >
-                <div className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-0">
+                <div className="flex min-w-0 items-center gap-2">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -1551,32 +1503,11 @@ export function ChatComposer({
                     onClick={() => fileInputRef.current?.click()}
                     label="Attach a file"
                     data-testid="chat-composer-attach-button"
-                    className="rounded-full bg-surface-hover"
+                    size="icon-round"
+                    className="bg-surface-hover hover:bg-muted"
                   >
                     <Plus />
                   </IconButton>
-                  <ShareTaskPicker
-                    disabled={
-                      disabled ||
-                      Boolean(waitReason) ||
-                      Boolean(sending) ||
-                      inFlight ||
-                      Boolean(deliveryBlockedReason)
-                    }
-                    onShare={async (id) => {
-                      if (
-                        deliveryMode === "interrupt" &&
-                        interruptUnavailableReason
-                      )
-                        return;
-                      await onSend("", [], {
-                        task: { id },
-                        ...(canQueue && deliveryMode !== "auto"
-                          ? { delivery: deliveryMode }
-                          : {}),
-                      });
-                    }}
-                  />
                   <IconButton
                     disabled={disabled || !mentionables?.length}
                     onMouseDown={(event) => event.preventDefault()}
@@ -1590,36 +1521,20 @@ export function ChatComposer({
                     aria-haspopup="listbox"
                     aria-expanded={mentionOpen}
                     data-testid="chat-composer-mention-button"
-                    className="disabled:pointer-events-auto"
+                    size="icon-round"
+                    className="bg-surface-hover hover:bg-muted disabled:pointer-events-auto"
                   >
                     <AtSign />
                   </IconButton>
-                  <IconButton
-                    disabled={Boolean(slashUnavailableReason)}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={openCommands}
-                    tooltip={slashUnavailableReason ?? "Slash commands (/)"}
-                    aria-description={slashUnavailableReason ?? undefined}
-                    label="Slash commands"
-                    aria-haspopup="listbox"
-                    aria-expanded={slashOpen}
-                    aria-controls={slashOpen ? slashListId : undefined}
-                    data-testid="chat-composer-command-button"
-                    className="disabled:pointer-events-auto"
-                  >
-                    <SquareSlash />
-                  </IconButton>
                 </div>
 
-                <div className="flex items-center gap-1 pointer-coarse:gap-0">
+                {/* Stop keeps its slot whether or not a turn runs, so
+                    nothing moves when one starts or ends. */}
+                <div className="composer-actions flex shrink-0 items-center gap-2">
                   {action ? (
-                    <>
+                    <span className="composer-turn-slot inline-flex size-7">
                       {action}
-                      <span
-                        className="mx-1 h-5 w-px bg-border pointer-coarse:mx-0.5"
-                        aria-hidden="true"
-                      />
-                    </>
+                    </span>
                   ) : null}
                   <div
                     className="inline-flex items-center"
@@ -1639,6 +1554,11 @@ export function ChatComposer({
                               type="submit"
                               variant={canSend ? "primary" : "ghost"}
                               disabled={!canSend}
+                              size="icon-round"
+                              className={cn(
+                                !canSend &&
+                                  "bg-surface-hover disabled:opacity-100 text-muted-foreground/veil"
+                              )}
                               label="Send message"
                               // The span around it has the tooltip, which
                               // also says why a send is held.
@@ -1663,7 +1583,12 @@ export function ChatComposer({
             </div>
           </div>
         </div>
-        {(!disabled || text.length > 0) && (
+        {((disabledReason && text.length > 0) ||
+          slashBlockedReason ||
+          visibleError ||
+          placeholders.length > 0 ||
+          uploadingName ||
+          draggingFiles) && (
           <div className="chat-composer-hint px-1 text-label-xs text-muted-foreground">
             {disabledReason ? (
               <span data-testid="chat-composer-disabled-reason">
@@ -1673,10 +1598,6 @@ export function ChatComposer({
               <span role="alert" data-testid="chat-composer-slash-hint">
                 {slashBlockedReason}
               </span>
-            ) : deliveryBlockedReason ? (
-              <span role="alert" data-testid="chat-composer-delivery-blocked">
-                {deliveryBlockedReason}
-              </span>
             ) : visibleError ? (
               <span
                 role="alert"
@@ -1685,7 +1606,7 @@ export function ChatComposer({
                 data-retryable={visibleError.retryable ? "true" : undefined}
               >
                 {visibleError.retryable
-                  ? `${visibleError.text} — your message is still here; press Enter to ${deliveryMode === "queue" ? "queue again" : deliveryMode === "interrupt" ? "interrupt and retry" : "try again"}.`
+                  ? `${visibleError.text} — your message is still here; press Enter to ${queuedRetryText === text ? "queue again" : "try again"}.`
                   : visibleError.text}
               </span>
             ) : placeholders.length > 0 ? (
@@ -1700,70 +1621,26 @@ export function ChatComposer({
               </span>
             ) : draggingFiles ? (
               <span>Drop files to attach them</span>
-            ) : (
-              <span className="hidden md:inline">
-                Enter to send · Shift+Enter for new line
-              </span>
-            )}
+            ) : null}
           </div>
         )}
-        {defaultRecipients || footer ? (
+        {defaultRecipients ? (
+          // The visible To: row is gone; screen readers still hear who the
+          // message goes to when a mention changes it.
+          <span
+            className="sr-only"
+            data-testid="chat-composer-routing"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {recipients.length
+              ? `To: ${recipients.map((agent) => agent.name).join(", ")}`
+              : ""}
+          </span>
+        ) : null}
+        {footer ? (
           <div className="chat-composer-details chat-composer-footer">
-            <div className="chat-composer-footer-layout min-h-0 min-w-0 px-1">
-              {defaultRecipients ? (
-                <TooltipProvider delayDuration={150}>
-                  <div
-                    className="flex min-w-0 items-center gap-2 text-label-sm text-muted-foreground"
-                    data-testid="chat-composer-routing"
-                    role="group"
-                    aria-label="Message recipients"
-                    aria-live="polite"
-                    aria-atomic="true"
-                  >
-                    <span className="shrink-0">To:</span>
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 py-1">
-                      {recipients.map((agent) => (
-                        <Tooltip key={agent.id}>
-                          <TooltipTrigger asChild>
-                            <span
-                              tabIndex={0}
-                              className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-sm outline-none focus-ring"
-                              data-testid="chat-composer-recipient"
-                              data-agent-id={agent.id}
-                            >
-                              <AgentSeatBadge
-                                seat={agent.seat ?? null}
-                                name={agent.name}
-                                size="sm"
-                              />
-                              {agent.seat === undefined ? (
-                                <span className="truncate">{agent.name}</span>
-                              ) : null}
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent side="top">
-                            {agent.seat === undefined
-                              ? agent.name
-                              : `@${agent.seat} · ${agent.name}`}
-                          </TooltipContent>
-                        </Tooltip>
-                      ))}
-                    </div>
-                    {(canQueue && conversation) ||
-                    deliveryMode === "interrupt" ? (
-                      <ComposerDelivery
-                        timings={deliveryTimings}
-                        mode={deliveryMode}
-                        onMode={setDeliveryMode}
-                        unavailableReason={deliveryBlockedReason}
-                      />
-                    ) : null}
-                    {recipients.length === 0 ? (
-                      <span>Loading recipients…</span>
-                    ) : null}
-                  </div>
-                </TooltipProvider>
-              ) : null}
+            <div className="chat-composer-footer-layout min-h-0 min-w-0">
               {footer}
             </div>
           </div>

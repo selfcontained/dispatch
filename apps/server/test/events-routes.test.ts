@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { registerAgentEventRoutes } from "../src/routes/agents/events-routes.js";
 import { UiEventBroker } from "../src/server/ui-events.js";
+import { controllerPlacement } from "./helpers/runner-host-public.js";
 
 type EventHandler = (request: any, reply: any) => Promise<void>;
 
@@ -20,7 +21,8 @@ function createRouteHarness(listAgents: () => Promise<any[]>) {
   return registerAgentEventRoutes(app, {
     agentManager: { listAgents },
     appLog: { warn: vi.fn() },
-    subscribeUiEvents: (stream) => broker.subscribe(stream),
+    subscribeUiEvents: (stream) =>
+      broker.subscribe(stream, null, { snapshotPending: true }),
     sendUiSnapshot,
     projectAgentForClient: (agent) => agentForClient(agent),
   } as any).then(() => ({
@@ -68,6 +70,7 @@ describe("GET /api/v1/events", () => {
     const context = "PRIVATE_CONTEXT_SENTINEL".repeat(4000);
     const agent = {
       id: "reviewer",
+      placement: controllerPlacement(),
       agentArgs: [
         "--dispatch-persona-context",
         context,
@@ -91,6 +94,31 @@ describe("GET /api/v1/events", () => {
       expect(wire).not.toContain("PRIVATE_CONTEXT_SENTINEL");
       expect(wire).not.toContain("--dispatch-persona-context");
       expect(agent.agentArgs[1]).toBe(context);
+    } finally {
+      request.raw.emit("close");
+    }
+  });
+
+  it("sends the initial snapshot before runner changes received while it loads", async () => {
+    vi.useFakeTimers();
+    const loading = Promise.withResolvers<never[]>();
+    const harness = await createRouteHarness(() => loading.promise);
+    const request = createRequest();
+    const reply = createReply();
+    try {
+      const response = harness.handler(request, reply);
+      harness.broker.publish({ type: "runners.changed" });
+      harness.broker.publish({ type: "job.changed" });
+      expect(reply.raw.write).not.toHaveBeenCalled();
+      loading.resolve([]);
+      await response;
+      const chunks = reply.raw.write.mock.calls.map(([chunk]) => String(chunk));
+      expect(chunks[0]).toContain('"type":"snapshot"');
+      expect(chunks[1]).toContain('"type":"runners.changed"');
+      expect(chunks[2]).toContain('"type":"job.changed"');
+      const ids = chunks.map((chunk) => Number(/^id: (\d+)/.exec(chunk)?.[1]));
+      expect(ids[0]).toBeLessThan(ids[1]);
+      expect(ids[1]).toBeLessThan(ids[2]);
     } finally {
       request.raw.emit("close");
     }

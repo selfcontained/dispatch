@@ -7,7 +7,7 @@ import Fastify from "fastify";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { StreamService } from "../src/chat/service.js";
-import type { AgentRecord } from "../src/agents/manager.js";
+import type { AgentRecord } from "./helpers/agent-manager.js";
 import {
   cleanupBrowserExtensionData,
   registerBrowserExtensionRoutes,

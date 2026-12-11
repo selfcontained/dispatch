@@ -129,7 +129,7 @@ export async function loadProbationConfig(input: {
   if (!config) return null;
   if (
     config.expectedVersion !== undefined &&
-    !sameVersion(config.expectedVersion, input.version)
+    !namesRunningVersion(config.expectedVersion, input.version)
   )
     throw new Error("Recovery probation expects a different version");
   const macId = env.DISPATCH_MAC_INSTANCE_ID;
@@ -148,6 +148,21 @@ function withoutFormat(
 /** Release tags carry a leading "v"; package versions do not. */
 export function sameVersion(a: string, b: string): boolean {
   return a.replace(/^v/, "") === b.replace(/^v/, "");
+}
+
+/**
+ * Whether an updater's expected version names the build that is running. A
+ * Mac reads it from CFBundleShortVersionString, which must be X.Y.Z, so the
+ * app build drops `-beta.N`: `2.0.0` names a running `2.0.0-beta.N`.
+ */
+export function namesRunningVersion(
+  expected: string,
+  running: string
+): boolean {
+  return (
+    sameVersion(expected, running) ||
+    sameVersion(expected, running.replace(/-beta\.(?:0|[1-9]\d*)$/, ""))
+  );
 }
 
 function sameProbation(a: ProbationConfig, b: ProbationConfig): boolean {

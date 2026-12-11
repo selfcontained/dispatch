@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import {
   ownedEnvironment,
   killOwnedProcesses,
-} from "../apps/server/src/shared/process/owned-processes.js";
+} from "../packages/runner-utils/src/shared/process/owned-processes.js";
 const [command, ...args] = process.argv.slice(2);
 if (!command)
   throw new Error("Usage: node scripts/run-owned.mjs command [args...]");

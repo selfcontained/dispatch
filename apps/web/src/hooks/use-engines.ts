@@ -1,58 +1,31 @@
+import { useDefaultEngineScope } from "./use-default-engine-scope";
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
 
-export type EngineUpdateOperation = {
-  id: string;
-  engineId: string;
-  status: "running" | "succeeded" | "failed" | "interrupted";
-  phase: "starting" | "refreshing" | "updating" | "complete";
-  message: string;
-  output: string;
-  startedAt: string;
-  updatedAt: string;
-  finishedAt: string | null;
-  retryBlocked: boolean;
-};
+import type { EngineScope } from "@dispatch/shared";
+import { engineScopeQuery } from "@/lib/engine-management";
 
-/**
- * An engine Dispatch can drive and whether this machine has its CLI. The
- * ACP adapters ship inside the Dispatch binary, so the CLI is the only
- * thing that can be missing, and it is the person's to install and sign
- * into. Read so a picker can say so before anyone launches an agent.
- */
-export type EngineStatus = {
-  id: string;
-  label: string;
-  installed: boolean;
-  path: string | null;
-  /** The CLI's own `--version`, reduced to the number; null when unknown. */
-  version?: string | null;
-  compatibilityError?: string;
-  install: string;
-  update?: {
-    realPath: string | null;
-    source: string;
-    packageChannel?: string;
-    migrationWarning?: string;
-    canUpdate: boolean;
-    reason: string;
-    command: string;
-    latestVersion: string | null;
-    latestPending: boolean;
-    available: boolean;
-    operation?: EngineUpdateOperation | null;
-  };
-};
+export const engineStatusKey = (scope: EngineScope) =>
+  ["engine-status", engineScopeQuery(scope)] as const;
 
-export function useEngines(): {
+export type { EngineUpdateOperation, EngineStatus } from "@dispatch/shared";
+import type { EngineStatus } from "@dispatch/shared";
+
+export function useEngines(
+  enabled = true,
+  requestedScope?: EngineScope
+): {
   engines: EngineStatus[];
   /** Absent while the check is in flight, so nothing reads as missing yet. */
   loaded: boolean;
 } {
+  const scope = useDefaultEngineScope(requestedScope);
   const { data } = useQuery<{ engines: EngineStatus[] }>({
-    queryKey: ["system-engines"],
-    queryFn: () => api("/api/v1/system/engines"),
+    queryKey: engineStatusKey(scope),
+    enabled: enabled && !!scope.runnerId,
+    queryFn: () =>
+      api(`/api/v1/engine-management/status?${engineScopeQuery(scope)}`),
     staleTime: 60_000,
   });
   return { engines: data?.engines ?? [], loaded: data !== undefined };

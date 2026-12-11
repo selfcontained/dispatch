@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { riskFixture } from "./pull-request-risk-fixture.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { mapPullRequestChecks } from "../src/agents/pull-request-reader.js";
@@ -134,7 +135,7 @@ describe("PR observation delivery", () => {
     });
     const refresher = new PullRequestRefresher({
       pool,
-      listAgentIds: async () => ["child"],
+      listAgents: async () => [{ id: "child", runnerId: null }],
       publish: () => {},
       warn: () => {},
       read: async () => current,
@@ -162,7 +163,10 @@ describe("PR observation delivery", () => {
     });
     const restarted = new PullRequestRefresher({
       pool,
-      listAgentIds: async () => ["child", "parent"],
+      listAgents: async () => [
+        { id: "child", runnerId: null },
+        { id: "parent", runnerId: null },
+      ],
       publish: () => {},
       warn: () => {},
       read: async () => current,

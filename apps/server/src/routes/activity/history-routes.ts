@@ -1,7 +1,15 @@
+import { placementForRunner } from "../../runners/host.js";
+import {
+  HISTORY_IDENTITY_SQL,
+  historyProjectFields,
+} from "../../runners/host.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
 import { fileMedia } from "@dispatch/shared";
+import { toHistoryArchiveCleanup } from "../../agents/archive-cleanup.js";
+import { AgentError } from "../../agents/errors.js";
 import type {
+  HistoryArchiveCleanup,
   HistoryChildAgent,
   HistoryFile,
   HistoryTokenByModel,
@@ -9,11 +17,45 @@ import type {
 } from "./history-wire.js";
 import type { ActivityRouteDeps } from "./shared.js";
 
-async function handleHistoryProjects(
-  deps: ActivityRouteDeps,
-  request: FastifyRequest
+type CleanupQueryRow = {
+  agent_id: string;
+  status: "pending" | "failed";
+  hook: string;
+  command: unknown;
+  cwd: string;
+  attempts: number;
+  last_error: string | null;
+  next_retry_at: Date | string | null;
+  updated_at: Date | string;
+};
+
+async function readArchiveCleanupsByAgentIds(
+  pool: ActivityRouteDeps["pool"],
+  agentIds: string[],
+  isRunning?: (id: string) => boolean
+): Promise<Map<string, HistoryArchiveCleanup>> {
+  const byId = new Map<string, HistoryArchiveCleanup>();
+  if (agentIds.length === 0) return byId;
+  const { rows } = await pool.query<CleanupQueryRow>(
+    `SELECT agent_id, status, hook, command, cwd, attempts,
+            last_error, next_retry_at, updated_at
+     FROM pending_archive_cleanups
+     WHERE agent_id = ANY($1::text[])`,
+    [agentIds]
+  );
+  for (const row of rows) {
+    byId.set(row.agent_id, {
+      ...toHistoryArchiveCleanup(row),
+      running: isRunning?.(row.agent_id) ?? false,
+    });
+  }
+  return byId;
+}
+
+export async function readHistoryProjects(
+  deps: Pick<ActivityRouteDeps, "pool">,
+  query: Record<string, unknown>
 ) {
-  const query = request.query as Record<string, unknown>;
   const search =
     typeof query.search === "string" ? query.search.trim().toLowerCase() : "";
   const limit = Math.min(
@@ -21,16 +63,17 @@ async function handleHistoryProjects(
     50
   );
   const params: unknown[] = [];
-  const where = [
-    "parent_agent_id IS NULL",
-    "COALESCE(launch_cwd, git_context->>'repoRoot', cwd) IS NOT NULL",
-  ];
+  const where = ["parent_agent_id IS NULL", `a.history_identity IS NOT NULL`];
 
   if (search) {
     params.push(`%${search}%`);
     where.push(
-      `(LOWER(COALESCE(launch_cwd, git_context->>'repoRoot', cwd)) LIKE $${params.length} OR LOWER(regexp_replace(COALESCE(launch_cwd, git_context->>'repoRoot', cwd), '/+$', '')) LIKE $${params.length})`
+      `(LOWER(a.history_identity) LIKE $${params.length} OR LOWER(regexp_replace(a.history_identity, '/+$', '')) LIKE $${params.length})`
     );
+  }
+  if (typeof query.runnerId === "string") {
+    params.push(query.runnerId);
+    where.push(`a.runner_id = $${params.length}`);
   }
   params.push(limit);
 
@@ -47,12 +90,13 @@ async function handleHistoryProjects(
        FROM (
          SELECT id,
                 created_at,
-                COALESCE(launch_cwd, git_context->>'repoRoot', cwd) AS project
-         FROM agents
+                a.history_identity AS project
+         FROM ${HISTORY_IDENTITY_SQL} a
          WHERE ${where.join(" AND ")}
        ) project_agents
        GROUP BY project
-       ORDER BY usage_count DESC, latest_created_at DESC, project ASC
+       -- Byte order, not the database's default collation: the same on every install.
+       ORDER BY usage_count DESC, latest_created_at DESC, project COLLATE "C" ASC
        LIMIT $${params.length}`,
     params
   );
@@ -109,9 +153,7 @@ async function handleHistoryAgents(
   }
   if (project) {
     params.push(project);
-    conditions.push(
-      `COALESCE(a.launch_cwd, a.git_context->>'repoRoot', a.cwd) = $${params.length}`
-    );
+    conditions.push(`a.history_identity = $${params.length}`);
   }
 
   const dateRange = deps.timeRangeClause(aq, "a.created_at", params.length);
@@ -130,12 +172,14 @@ async function handleHistoryAgents(
 
   const [countResult, agentsResult] = await Promise.all([
     deps.pool.query<{ total: number }>(
-      `SELECT COUNT(*)::int AS total FROM agents a ${whereClause}`,
+      `SELECT COUNT(*)::int AS total FROM ${HISTORY_IDENTITY_SQL} a ${whereClause}`,
       params
     ),
     deps.pool.query(
       `SELECT
           a.id,
+          a.runner_id AS "historyRunner",
+          a.history_identity AS "historyProject",
           a.name,
           a.type,
           a.status,
@@ -150,7 +194,7 @@ async function handleHistoryAgents(
             SELECT SUM(input_tokens + cache_creation_tokens + cache_read_tokens + output_tokens)
             FROM agent_token_usage WHERE agent_id = a.id
           ), 0)::bigint AS "totalTokens"
-         FROM agents a
+         FROM ${HISTORY_IDENTITY_SQL} a
          ${whereClause}
          ORDER BY ${sortSql}
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
@@ -201,15 +245,41 @@ async function handleHistoryAgents(
     }
   }
 
+  const allIds = [
+    ...parentIds,
+    ...[...childrenByParent.values()].flatMap((list) =>
+      list.map((child) => child.id)
+    ),
+  ];
+  const cleanupsByAgentId = await readArchiveCleanupsByAgentIds(
+    deps.pool,
+    allIds,
+    (id) => deps.agentManager.isArchiveCleanupRunning?.(id) ?? false
+  );
+
   const agents = agentsResult.rows.map(
-    (agent: { id: string; totalTokens: number }) => {
-      const children = childrenByParent.get(agent.id) ?? [];
+    (row: {
+      id: string;
+      totalTokens: number;
+      historyRunner: string;
+      historyProject: string | null;
+    }) => {
+      const { historyRunner, historyProject, ...agent } = row;
+      const children = (childrenByParent.get(agent.id) ?? []).map((child) => ({
+        ...child,
+        archiveCleanup: cleanupsByAgentId.get(child.id) ?? null,
+      }));
       const childTokens = children.reduce(
         (sum, child) => sum + child.totalTokens,
         0
       );
       return {
         ...agent,
+        ...historyProjectFields(
+          placementForRunner(historyRunner),
+          historyProject
+        ),
+        archiveCleanup: cleanupsByAgentId.get(agent.id) ?? null,
         children,
         groupTotalTokens: agent.totalTokens + childTokens,
       };
@@ -240,35 +310,45 @@ async function handleHistoryAgentDetail(
     return reply.code(404).send({ error: "Agent not found" });
   }
 
-  const [tokenResult, tokenByModelResult, filesResult] = await Promise.all([
-    deps.pool.query<HistoryTokenTotals>(
-      `SELECT
+  const [tokenResult, tokenByModelResult, filesResult, cleanupsByAgentId] =
+    await Promise.all([
+      deps.pool.query<HistoryTokenTotals>(
+        `SELECT
             COALESCE(SUM(input_tokens), 0) AS total_input,
             COALESCE(SUM(cache_creation_tokens), 0) AS total_cache_creation,
             COALESCE(SUM(cache_read_tokens), 0) AS total_cache_read,
             COALESCE(SUM(output_tokens), 0) AS total_output,
             COALESCE(SUM(message_count), 0) AS total_messages
            FROM agent_token_usage WHERE agent_id = $1`,
-      [id]
-    ),
-    deps.pool.query<HistoryTokenByModel>(
-      `SELECT model,
+        [id]
+      ),
+      deps.pool.query<HistoryTokenByModel>(
+        `SELECT model,
             SUM(input_tokens + cache_creation_tokens + cache_read_tokens) AS input_tokens,
             SUM(output_tokens) AS output_tokens
            FROM agent_token_usage WHERE agent_id = $1
            GROUP BY model ORDER BY (SUM(input_tokens + cache_creation_tokens + cache_read_tokens) + SUM(output_tokens)) DESC`,
-      [id]
-    ),
-    deps.pool.query<Omit<HistoryFile, "media">>(
-      `SELECT id, file_name, source, size_bytes, description, created_at,
+        [id]
+      ),
+      deps.pool.query<Omit<HistoryFile, "media">>(
+        `SELECT id, file_name, source, size_bytes, description, created_at,
               mime_type
            FROM files WHERE agent_id = $1 ORDER BY created_at`,
-      [id]
-    ),
-  ]);
+        [id]
+      ),
+      readArchiveCleanupsByAgentIds(
+        deps.pool,
+        [id],
+        (agentId) =>
+          deps.agentManager.isArchiveCleanupRunning?.(agentId) ?? false
+      ),
+    ]);
 
   return {
-    agent: agentResult.rows[0],
+    agent: {
+      ...agentResult.rows[0],
+      archiveCleanup: cleanupsByAgentId.get(id) ?? null,
+    },
     tokenUsage: { ...tokenResult.rows[0], by_model: tokenByModelResult.rows },
     files: filesResult.rows.map((file) => ({
       ...file,
@@ -282,10 +362,34 @@ export async function registerActivityHistoryRoutes(
   deps: ActivityRouteDeps
 ): Promise<void> {
   app.get("/api/v1/history/projects", (req) =>
-    handleHistoryProjects(deps, req)
+    readHistoryProjects(deps, req.query as Record<string, unknown>)
   );
   app.get("/api/v1/history/agents", (req) => handleHistoryAgents(deps, req));
   app.get("/api/v1/history/agents/:id", (req, reply) =>
     handleHistoryAgentDetail(deps, req, reply)
   );
+  app.post("/api/v1/history/agents/:id/retry-cleanup", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    try {
+      const cleanup = await deps.agentManager.retryArchiveCleanup(id);
+      return reply.code(202).send({ ok: true, cleanup });
+    } catch (error) {
+      if (error instanceof AgentError) {
+        return reply.code(error.statusCode).send({ error: error.message });
+      }
+      throw error;
+    }
+  });
+  app.post("/api/v1/history/agents/:id/discard-cleanup", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    try {
+      await deps.agentManager.discardArchiveCleanup(id);
+      return { ok: true };
+    } catch (error) {
+      if (error instanceof AgentError) {
+        return reply.code(error.statusCode).send({ error: error.message });
+      }
+      throw error;
+    }
+  });
 }

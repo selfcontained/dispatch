@@ -1,3 +1,4 @@
+import type { RunnerEngine } from "@dispatch/runner-protocol";
 import type { RedeemCodexReset } from "../../agents/codex-reset.js";
 import type { ProviderPlan, ProviderPlansResponse } from "@dispatch/shared";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -11,10 +12,16 @@ import {
   USAGE_WATCH_TYPES,
   UsageWatchError,
   describeCondition,
+  engineWideWindows,
+  windowModel,
   withRemaining,
   type UsageWatchService,
 } from "../../agents/usage-watches.js";
-import { selectableAgentModels } from "../agent-models.js";
+import {
+  getAgentModelAvailability,
+  getAgentModelOptions,
+  type AgentModelOption,
+} from "../agent-models.js";
 import { CLI_AGENT_TYPES } from "../agent-types.js";
 import { jsonText } from "./response.js";
 import { toToolError } from "./tool-error.js";
@@ -28,6 +35,9 @@ function agentPlan(plan: ProviderPlan) {
 
 export type UsageCallbacks = {
   redeemCodexReset?: RedeemCodexReset;
+  modelOptions?: (
+    engine: RunnerEngine
+  ) => Promise<ReturnType<typeof getAgentModelOptions>>;
   providerPlans?: (request?: {
     force?: boolean;
   }) => Promise<ProviderPlansResponse>;
@@ -47,7 +57,10 @@ const LOW_HEADROOM_PERCENT = 20;
 type UsageStatus = "ok" | "low" | "exhausted" | "unknown";
 
 type UsageVerdict = {
-  /** The tightest window's remaining percentage; null without a report. */
+  /**
+   * The tightest window's remaining percentage; null without a report. For an
+   * engine with model-scoped windows, its best model's.
+   */
   headroomPercent: number | null;
   status: UsageStatus;
 };
@@ -77,8 +90,76 @@ function verdict(
   return { headroomPercent, status };
 }
 
+const STATUS_RANK: Record<UsageStatus, number> = {
+  ok: 3,
+  low: 2,
+  exhausted: 1,
+  unknown: 0,
+};
+
+/** Whether a model-scoped window's model ("Fable") names this model. */
+function modelInScope(model: AgentModelOption, scope: string): boolean {
+  const word = new RegExp(
+    `(^|[^a-z0-9])${scope.toLowerCase().replace(/[^a-z0-9]+/g, "[^a-z0-9]*")}($|[^a-z0-9])`
+  );
+  return (
+    word.test(model.id.toLowerCase()) || word.test(model.label.toLowerCase())
+  );
+}
+
+/** An alias ("default") that stands for whatever model the engine picks. */
+function namesNoModel(model: AgentModelOption): boolean {
+  return model.id === "default" || /^default\b/i.test(model.label);
+}
+
+type RatedModel = AgentModelOption & UsageVerdict;
+
+/**
+ * An engine is as available as its best model. Engine-wide windows bound
+ * every model; a model-scoped one (Claude's "Fable weekly") only its model,
+ * so it can exhaust that model without exhausting the engine. Models are
+ * rated only when the report has a model-scoped window.
+ */
+function rateEngine(
+  plan: ProviderPlan | undefined,
+  windows: ReturnType<typeof withRemaining>,
+  models: readonly AgentModelOption[]
+): UsageVerdict & { models: readonly (AgentModelOption | RatedModel)[] } {
+  const scoped = windows.filter((window) => windowModel(window.id));
+  if (scoped.length === 0) return { ...verdict(plan, windows), models };
+  const shared = windows.filter((window) => !windowModel(window.id));
+  const rated: RatedModel[] = models.map((model) => ({
+    ...model,
+    ...verdict(plan, [
+      ...shared,
+      // "default" resolves to a model it does not name: any scoped window
+      // may be the one it runs on.
+      ...scoped.filter(
+        (window) =>
+          namesNoModel(model) || modelInScope(model, windowModel(window.id)!)
+      ),
+    ]),
+  }));
+  const best = rated.reduce<UsageVerdict | null>(
+    (a, b) =>
+      !a ||
+      STATUS_RANK[b.status] > STATUS_RANK[a.status] ||
+      (STATUS_RANK[b.status] === STATUS_RANK[a.status] &&
+        (b.headroomPercent ?? -1) > (a.headroomPercent ?? -1))
+        ? b
+        : a,
+    null
+  );
+  return {
+    ...(best ?? verdict(plan, engineWideWindows(windows))),
+    models: rated,
+  };
+}
+
 type RatedProvider = UsageVerdict & {
   type: string;
+  /** Present when a model-scoped window rates models apart. */
+  models?: readonly (AgentModelOption | Partial<UsageVerdict>)[];
   enabled: boolean;
   observedAt?: string | null;
   source?: "live" | "local";
@@ -110,10 +191,18 @@ export function summarizeUsage(
   );
   const strained = reported.filter((p) => p.status !== "ok");
   const describe = (p: RatedProvider) => {
+    const limited = (p.models ?? []).flatMap((model) =>
+      "status" in model &&
+      model.status !== undefined &&
+      model.status !== p.status &&
+      (model.status === "low" || model.status === "exhausted")
+        ? [`${(model as AgentModelOption).id} ${model.status}`]
+        : []
+    );
     const headroom =
       p.headroomPercent === null
         ? "unknown"
-        : `${p.headroomPercent}% headroom (${p.status})`;
+        : `${p.headroomPercent}% headroom (${[p.status, ...limited].join("; ")})`;
     return `${p.type}: ${headroom}${p.enabled ? "" : ", disabled in settings"}`;
   };
   const detail = providers.map(describe).join("; ");
@@ -137,9 +226,18 @@ export function summarizeUsage(
     };
   }
   if (strained.length === 0) {
+    const spentModels = reported.some((p) =>
+      (p.models ?? []).some(
+        (model) =>
+          "status" in model &&
+          (model.status === "low" || model.status === "exhausted")
+      )
+    );
     return {
       suggestedType: null,
-      summary: `Every reported type has headroom; any is fine. ${detail}.${caveat}`,
+      summary: spentModels
+        ? `Every reported type has headroom, but some models are low or spent: pass a model whose status is ok as model. ${detail}.${caveat}`
+        : `Every reported type has headroom; any is fine. ${detail}.${caveat}`,
     };
   }
   // Availability first, then room: a provider whose limit is reached (a
@@ -166,6 +264,15 @@ export function summarizeUsage(
         : "") +
       `. Tell the user before launching. ${detail}.${caveat}`,
   };
+}
+
+/** A type's catalog less what is turned off in Settings. */
+function offeredModels(
+  engine: (typeof CLI_AGENT_TYPES)[number],
+  models: readonly AgentModelOption[]
+): readonly AgentModelOption[] {
+  const { disabled } = getAgentModelAvailability(engine);
+  return models.filter((model) => !disabled.includes(model.id));
 }
 
 export function registerUsageTools(
@@ -233,8 +340,9 @@ export function registerUsageTools(
         "and says so when every type is fine or nothing reports; a type disabled in Settings (enabled: false) is never suggested. " +
         "Each type carries status (ok, low, exhausted, unknown), " +
         "headroomPercent (its tightest window), supported model ids, the provider's quota windows with remaining percentages and reset times, observation timestamps, and source (live or local). " +
-        "Quotas are shared across agents using the same provider login; model-specific windows are identified by the provider's window id/label. " +
-        "Do not assume each model has a separate budget or that remaining percentages represent a token count. " +
+        "Quotas are shared across agents using the same provider login. A model-scoped window (id like weekly_scoped:Fable) limits only its model: " +
+        "then each model also carries its own status and headroomPercent, and the type's are its best model's, so pick a model that is ok. " +
+        "Remaining percentages are not token counts. " +
         "Reset available counts describe inventory, not guaranteed redemption eligibility; the provider redemption outcome is authoritative. Missing reports mean unknown capacity, not unlimited usage. Reports may be stale; inspect observedAt and unavailableReason.",
       annotations: {
         readOnlyHint: true,
@@ -260,40 +368,54 @@ export function registerUsageTools(
           providerPlans({ force }),
           callbacks.enabledAgentTypes?.() ?? CLI_AGENT_TYPES,
         ]);
-        const providers = CLI_AGENT_TYPES.filter(
-          (engine) => !type || type === engine
-        ).map((engine) => {
-          const plan = report.providers.find(
-            (provider) => provider.engine === engine
-          );
-          const windows = withRemaining(plan?.windows ?? []);
-          return {
-            ...(plan
-              ? agentPlan(plan)
-              : {
+        const providers = await Promise.all(
+          CLI_AGENT_TYPES.filter((engine) => !type || type === engine).map(
+            async (engine) => {
+              const plan = report.providers.find(
+                (provider) => provider.engine === engine
+              );
+              const windows = withRemaining(plan?.windows ?? []);
+              const rated = rateEngine(
+                plan,
+                windows,
+                offeredModels(
                   engine,
-                  plan: null,
-                  observedAt: null,
-                  unavailableReason:
-                    engine === "opencode"
-                      ? "OpenCode ACP reports session usage, but does not expose provider subscription limits."
-                      : "No usage report available.",
-                }),
-            type: engine,
-            enabled: enabled.includes(engine),
-            ...verdict(plan, windows),
-            models: selectableAgentModels(engine),
-            windows,
-            ...(plan?.spend
-              ? {
-                  spend: {
-                    ...plan.spend,
-                    remaining: Math.max(0, plan.spend.limit - plan.spend.used),
-                  },
-                }
-              : {}),
-          };
-        });
+                  callbacks.modelOptions
+                    ? await callbacks.modelOptions(engine)
+                    : getAgentModelOptions(engine)
+                )
+              );
+              return {
+                ...(plan
+                  ? agentPlan(plan)
+                  : {
+                      engine,
+                      plan: null,
+                      observedAt: null,
+                      unavailableReason:
+                        engine === "opencode"
+                          ? "OpenCode ACP reports session usage, but does not expose provider subscription limits."
+                          : "No usage report available.",
+                    }),
+                type: engine,
+                enabled: enabled.includes(engine),
+                ...rated,
+                windows,
+                ...(plan?.spend
+                  ? {
+                      spend: {
+                        ...plan.spend,
+                        remaining: Math.max(
+                          0,
+                          plan.spend.limit - plan.spend.used
+                        ),
+                      },
+                    }
+                  : {}),
+              };
+            }
+          )
+        );
         const result = {
           checkedAt: report.checkedAt,
           ...summarizeUsage(providers, report.checkedAt),
@@ -336,7 +458,7 @@ function registerUsageWatchTools(
       {
         description:
           "Subscribe yourself to a provider's remaining subscription usage reaching a threshold, instead of polling get_usage. " +
-          "The value is get_usage's headroomPercent: the tightest quota window's percentage REMAINING (not used). " +
+          "The value is the tightest engine-wide quota window's percentage REMAINING (not used); model-scoped windows are not counted. " +
           "comparison at_or_below fires when remaining <= remainingPercent (e.g. 10 = '10% remaining or less'); at_or_above fires when remaining >= remainingPercent (recovery, e.g. after a reset). Equality matches. " +
           "Returns the watch id, the normalized condition, the current reading and matched (true/false, or null when the report is unknown/stale). " +
           "If already matched, this response is that episode's notice: no separate message follows until usage moves " +
@@ -369,7 +491,7 @@ function registerUsageWatchTools(
             .min(0)
             .max(100)
             .describe(
-              "Threshold as percent REMAINING in the tightest window, 0-100."
+              "Threshold as percent REMAINING in the tightest engine-wide window, 0-100."
             ),
         },
       },

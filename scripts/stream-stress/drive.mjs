@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Stream-stress workload for a live dev stack (repo_dev_up live, with
-// DISPATCH_AGENT_HOST_COMMAND=scripts/stream-stress/stress-host.sh so every
+// RUNNER_HOST_COMMAND=scripts/stream-stress/stress-host.sh so every
 // agent runs the stress engine). Builds one root stream shaped like the
 // dogfood review-flow session (root agent, child builders, reviewer children,
 // reviews with findings, finding discussions, long turns), scaled up, then
@@ -9,8 +9,12 @@
 //   node scripts/stream-stress/drive.mjs setup  --api http://127.0.0.1:PORT [--scale 1]
 //   node scripts/stream-stress/drive.mjs live   --api ... --root agt_x [--seconds 120]
 //
+// Set DISPATCH_AGENT_STATE_ROOT and AUTH_TOKEN for this isolated stack; tool
+// probes run on the same runner as the agents.
+//
 // `setup` prints the ids as JSON (root, children, reviewers, findings) for
 // measure.mjs. Nothing here touches a stack other than the one named.
+import { agentMcpToken, agentMcpEndpoint } from "../mcp-token.mjs";
 import { execSync } from "node:child_process";
 
 const args = Object.fromEntries(
@@ -49,19 +53,26 @@ async function api(path, init = {}) {
 
 /** An agent's MCP tool, called the way the agent itself would. */
 async function tool(agentId, name, argsIn) {
-  const res = await fetch(`${API}/api/mcp/${agentId}`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name, arguments: argsIn },
-    }),
-  });
+  const res = await fetch(
+    await agentMcpEndpoint(
+      agentId,
+      args["agent-state-root"] ?? process.env.DISPATCH_AGENT_STATE_ROOT
+    ),
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${agentMcpToken(agentId)}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: argsIn },
+      }),
+    }
+  );
   const text = await res.text();
   const line = text.split("\n").find((l) => l.startsWith("data: "));
   const payload = JSON.parse(line ? line.slice(6) : text);
@@ -134,7 +145,7 @@ function assertStressHost() {
     .split("\n")[0];
   const env = pid ? execSync(`ps eww -p ${pid} -o command=`).toString() : "";
   if (
-    !/DISPATCH_AGENT_HOST_COMMAND=\S*stress-host\.sh/.test(env) ||
+    !/RUNNER_HOST_COMMAND=\S*stress-host\.sh/.test(env) ||
     !/DISPATCH_ACP_ADAPTER_COMMAND=\["[^"]*\/stress-acp-agent\.mjs"\]/.test(
       env
     ) ||

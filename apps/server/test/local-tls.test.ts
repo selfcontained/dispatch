@@ -14,7 +14,6 @@ import Fastify from "fastify";
 import {
   ensureLocalTls,
   localTlsNames,
-  localAgentCaBundle,
   watchLocalTls,
 } from "../src/local-tls.js";
 import { registerLocalTrustRoutes } from "../src/routes/local-trust.js";
@@ -59,18 +58,6 @@ describe("Mac local certificate trust", () => {
       stop();
       vi.useRealTimers();
     }
-  });
-  it("includes local, public, and existing corporate roots in the agent bundle", () => {
-    const root = directory();
-    ensureLocalTls(root, ["127.0.0.1"]);
-    const caPath = path.join(root, "ca/cert.pem");
-    const bundle = readFileSync(
-      localAgentCaBundle(caPath, caPath, path.join(root, "agent-ca.pem")),
-      "utf8"
-    );
-    expect(bundle).toContain(readFileSync(caPath, "utf8"));
-    expect(bundle.match(/BEGIN CERTIFICATE/g)!.length).toBeGreaterThan(10);
-    expect(bundle).not.toContain("PRIVATE KEY");
   });
   it("keeps the CA and profile stable across address changes and leaf renewal", () => {
     const root = directory();

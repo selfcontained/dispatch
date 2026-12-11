@@ -1,0 +1,13 @@
+{
+  "launch": "launch.json",
+  "socket": "host.sock",
+  "pid": "host.pid",
+  "journal": "journal.jsonl",
+  "journalId": "journal.id",
+  "session": "session.json",
+  "log": "host.log",
+  "receipts": "prompt-receipts.jsonl",
+  "turnActive": "turn-active",
+  "instructions": "engine-instructions.md",
+  "firstText": "first-text.md"
+}

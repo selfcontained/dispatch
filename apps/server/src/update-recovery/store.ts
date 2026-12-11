@@ -272,7 +272,7 @@ export class RecoveryStore {
     return store;
   }
 
-  private static async checkDirectory(directory: string): Promise<void> {
+  static async checkDirectory(directory: string): Promise<void> {
     const stat = await lstat(directory);
     if (
       !stat.isDirectory() ||
@@ -540,7 +540,7 @@ export class RecoveryStore {
     }
   }
 
-  async verify(id: string): Promise<RecoveryManifest> {
+  async readManifest(id: string): Promise<RecoveryManifest> {
     const transaction = await this.read(id);
     if (!transaction.manifestSha256)
       throw new Error("Recovery point has not been sealed");
@@ -560,7 +560,12 @@ export class RecoveryStore {
     ) {
       throw new Error("Recovery point identity mismatch");
     }
-    await this.verifyFiles(directory, manifest);
+    return manifest;
+  }
+
+  async verify(id: string): Promise<RecoveryManifest> {
+    const manifest = await this.readManifest(id);
+    await this.verifyFiles(this.location("points", id), manifest);
     return manifest;
   }
 

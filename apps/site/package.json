@@ -1,6 +1,6 @@
 {
   "name": "@dispatch/site",
-  "version": "1.8.5",
+  "version": "2.0.0-beta.21",
   "private": true,
   "type": "module",
   "scripts": {

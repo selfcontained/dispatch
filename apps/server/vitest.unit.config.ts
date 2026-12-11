@@ -7,6 +7,7 @@ export default defineConfig({
   ...base,
   test: {
     ...base.test,
+    globalSetup: [],
     include: [
       "test/error-message.test.ts",
       "test/format-bytes.test.ts",

@@ -1,0 +1,244 @@
+import { checkoutOperations } from "./helpers/public-checkout-operations.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { sessionFromWire, type Req } from "@dispatch/runner-protocol/contract";
+import { MergeRiskAssessor } from "../src/agents/merge-risk/assessor.js";
+import {
+  loadCodeownersFromFiles,
+  parseCodeowners,
+  type CodeownersConfig,
+} from "../src/personas/codeowners.js";
+import { OWNERS_PATH, LEGACY_OWNERS_PATH } from "../src/personas/paths.js";
+import { runnerDirectory } from "./helpers/runner-host-public.js";
+import {
+  controllerPlacement,
+  placementForRunner,
+} from "./helpers/runner-host-public.js";
+import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
+import {
+  ownedCheckoutFixture,
+  ownerEvidence,
+  ownerReply,
+} from "./helpers/owned-checkout-fixture.js";
+import { startInProcessCheckoutRunner } from "./helpers/inprocess-checkout-runner.js";
+import path from "node:path";
+let fixture: Awaited<ReturnType<typeof ownedCheckoutFixture>>;
+let child: Awaited<ReturnType<typeof startInProcessCheckoutRunner>>;
+beforeAll(async () => {
+  fixture = await ownedCheckoutFixture();
+  const home = path.join(fixture.root, "assessor-home");
+  await mkdir(home);
+  child = await startInProcessCheckoutRunner({
+    agents: fixture.rows,
+  });
+  for (const row of fixture.rows)
+    await child.session.call("workspace.describe", {
+      session: sessionFromWire(row.id),
+    });
+  await fixture.finalizeGone();
+});
+afterAll(async () => {
+  await child?.stop();
+  await fixture?.close();
+});
+const cases = [
+  ["worktree", { "worktree-owner": 1 }],
+  ["no-worktree", { "main-owner": 1 }],
+  ["moved-repository", { "moved-owner": 1 }],
+  ["moved-subfolder", { "moved-owner": 1 }],
+  ["gone-worktree", {}],
+  ["non-repository", { "folder-owner": 1 }],
+] as const;
+function assessor(
+  owners: (
+    id: string,
+    runnerId: string | null
+  ) => Promise<CodeownersConfig | null>
+) {
+  const options = { owners } as ConstructorParameters<
+    typeof MergeRiskAssessor
+  >[0];
+  return new MergeRiskAssessor(options) as unknown as {
+    owners(
+      ids: string[],
+      runnerId: string | null
+    ): Promise<CodeownersConfig | null>;
+  };
+}
+it.each(
+  cases.flatMap(
+    ([name, old]) =>
+      [
+        [name, old, "child"],
+        [name, old, "fake-child"],
+        [name, old, "enrolled"],
+      ] as const
+  )
+)(
+  "pins main's owner-derived assessment (%s, %j, %s)",
+  async (name, old, mode) => {
+    const row = fixture.rows.find((row) => row.name === name)!;
+    const placement =
+      mode === "enrolled"
+        ? placementForRunner("rnr_assessor")
+        : controllerPlacement();
+    const remote = {
+      call(
+        _runner: string,
+        op: "checkout.access" | "checkout.read",
+        input: Req<"checkout.access"> | Req<"checkout.read">
+      ) {
+        return fixture.operation(op, row, input);
+      },
+    } as unknown as RemoteRunnerService;
+    const agent = {
+      ...row,
+      placement,
+    };
+    const runner = runnerDirectory(
+      mode === "enrolled"
+        ? { remote }
+        : mode === "child"
+          ? { child: () => child.session }
+          : testCheckoutRunners(row),
+      agent
+    ).for(placement);
+    const target = {
+      session: sessionFromWire(row.id),
+      checkout: "owned" as const,
+    };
+    const grading = assessor(async () =>
+      loadCodeownersFromFiles({
+        access: (file) =>
+          runner.call("checkout.access", { target, path: file }),
+        read: async (file) =>
+          (
+            await runner.call("checkout.read", {
+              target,
+              path: file,
+              mode: "native",
+              encoding: "utf8",
+              maxBytes: null,
+            })
+          )?.data ?? "",
+      })
+    );
+    const config = await grading.owners(
+      [row.id],
+      mode === "enrolled" ? "rnr_assessor" : null
+    );
+    expect(JSON.stringify(ownerEvidence(config))).toBe(
+      JSON.stringify(row.expected)
+    );
+    expect(await fixture.main(row)).toEqual(row.expected);
+    // Legacy enrolled binding/storage selection is pinned in conformance.
+  }
+);
+it("does not select legacy when the chosen primary disappears during its read", async () => {
+  const calls: string[] = [];
+  const grading = assessor(async () =>
+    loadCodeownersFromFiles({
+      access: async (file) => {
+        calls.push("access:" + file);
+        return true;
+      },
+      read: async (file) => {
+        calls.push("read:" + file);
+        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      },
+    })
+  );
+  expect(await grading.owners(["one"], null)).toBeNull();
+  expect(calls).toEqual(["access:" + OWNERS_PATH, "read:" + OWNERS_PATH]);
+});
+it("preserves access-only primary/legacy selection and never reads an unselected file", async () => {
+  const calls: string[] = [];
+  const config = {
+    version: 1,
+    rules: [{ paths: ["src/**"], personas: ["legacy-owner"] }],
+  };
+  const grading = assessor(async () =>
+    loadCodeownersFromFiles({
+      access: async (file) => {
+        calls.push("access:" + file);
+        return file === LEGACY_OWNERS_PATH;
+      },
+      read: async (file) => {
+        calls.push("read:" + file);
+        return JSON.stringify(config);
+      },
+    })
+  );
+  expect(ownerEvidence(await grading.owners(["one"], null))).toEqual({
+    "legacy-owner": 1,
+  });
+  expect(calls).toEqual([
+    "access:" + OWNERS_PATH,
+    "access:" + LEGACY_OWNERS_PATH,
+    "read:" + LEGACY_OWNERS_PATH,
+  ]);
+});
+
+it("pins old/new enrolled output for deletion between successful access and read", async () => {
+  const home = path.join(fixture.root, "vanishing-grade");
+  for (const file of [OWNERS_PATH, LEGACY_OWNERS_PATH])
+    await mkdir(path.dirname(path.join(home, file)), { recursive: true });
+  const config = (name: string) =>
+    JSON.stringify({
+      version: 1,
+      rules: [{ paths: ["src/**"], personas: [name] }],
+    });
+  await writeFile(path.join(home, OWNERS_PATH), config("primary-owner"));
+  await writeFile(path.join(home, LEGACY_OWNERS_PATH), config("legacy-owner"));
+  const selected = assessor(async () =>
+    loadCodeownersFromFiles({
+      access: (file) =>
+        checkoutOperations.run(
+          "checkout.access",
+          { directory: home, request: { path: file } },
+          {}
+        ),
+      read: async (file) => {
+        await unlink(path.join(home, file));
+        return (
+          (
+            await checkoutOperations.run(
+              "checkout.read",
+              {
+                directory: home,
+                request: {
+                  path: file,
+                  mode: "native",
+                  encoding: "utf8",
+                  maxBytes: null,
+                },
+              },
+              {}
+            )
+          )?.data ?? ""
+        );
+      },
+    })
+  );
+  expect(
+    ownerEvidence(await selected.owners(["vanishing"], "rnr_assessor"))
+  ).toEqual({});
+  const old = assessor(async () => {
+    for (const file of [OWNERS_PATH, LEGACY_OWNERS_PATH]) {
+      const reply = await checkoutOperations.run(
+        "checkout.read",
+        {
+          directory: home,
+          request: { path: file, encoding: "utf8", maxBytes: null },
+        },
+        {}
+      );
+      if (reply) return parseCodeowners(reply.data, file);
+    }
+    return null;
+  });
+  expect(
+    ownerEvidence(await old.owners(["vanishing"], "rnr_assessor"))
+  ).toEqual({ "legacy-owner": 1 });
+});

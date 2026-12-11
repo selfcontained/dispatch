@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import path from "node:path";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import * as files from "../src/update-recovery/files.js";
+import * as recoveryFiles from "../src/update-recovery/files.js";
 import { createUpdateResumeRecovery } from "../src/update-recovery/resume-runtime.js";
 import {
   readResumeReceipt,
@@ -11,195 +11,233 @@ import {
 const roots: string[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))
   );
 });
+
+it("preserves unattempted intent across an EMFILE settlement read and controller restart", async () => {
+  const f = await fixture();
+  f.ready(true);
+  const original = recoveryFiles.readPrivate;
+  let exhaustDescriptors = false;
+  const read = vi
+    .spyOn(recoveryFiles, "readPrivate")
+    .mockImplementation(async (file, options) => {
+      if (file === f.file && exhaustDescriptors) {
+        exhaustDescriptors = false;
+        throw Object.assign(new Error("descriptor exhaustion"), {
+          code: "EMFILE",
+        });
+      }
+      return original(file, options);
+    });
+  const resume = f.resume.getMockImplementation()!;
+  f.resume.mockImplementationOnce(async (entry) => {
+    await resume(entry);
+    exhaustDescriptors = true;
+  });
+  const recovery = createUpdateResumeRecovery(f.deps);
+  await recovery.load();
+  await recovery.start();
+  recovery.close();
+  read.mockRestore();
+  expect(f.started).toEqual(["agt_first"]);
+  expect(await readResumeReceipt(f.file)).toMatchObject({
+    status: "ok",
+    receipt: { agents: f.agents },
+  });
+  const restarted = createUpdateResumeRecovery(f.deps);
+  await restarted.load();
+  await restarted.start();
+  restarted.close();
+  expect(f.started).toEqual(f.agents.map((entry) => entry.id));
+  expect(await readResumeReceipt(f.file)).toEqual({ status: "none" });
+});
+
 async function fixture() {
-  const root = await mkdtemp("/tmp/dispatch-late-resume-");
+  const root = await mkdtemp("/tmp/dispatch-update-resume-");
   roots.push(root);
-  const file = path.join(root, "resume.json");
-  const agents = ["agt_first", "agt_second", "agt_third", "agt_fourth"].map(
-    (id) => ({ id, updatedAt: "2026-01-01 00:00:00.123456+00" })
-  );
+  const file = join(root, "resume.json");
+  const agents = ["agt_first", "agt_second", "agt_third"].map((id) => ({
+    id,
+    updatedAt: "2026-01-01 00:00:00+00",
+  }));
+  await writeResumeReceipt(file, {
+    formatVersion: 1,
+    transactionId: "3f0e1c52-4d4b-4b7e-9b61-5a7f8a2f0c11",
+    createdAt: new Date().toISOString(),
+    agents,
+  });
   const rows = new Map(
     agents.map((entry) => [
       entry.id,
       { status: "running", stamp: entry.updatedAt },
     ])
   );
-  rows.set("agt_user_stopped_before_update", {
-    status: "stopped",
-    stamp: agents[0].updatedAt,
-  });
+  let ready = false;
   const started: string[] = [];
+  const hold = vi.fn();
   const resume = vi.fn(async (entry: (typeof agents)[number]) => {
-    const row = rows.get(entry.id);
-    if (!row || row.status !== "running" || row.stamp !== entry.updatedAt)
-      return;
+    const row = rows.get(entry.id)!;
+    if (row.status !== "running" || row.stamp !== entry.updatedAt) return;
     row.status = "creating";
-    row.stamp = "claimed start";
+    row.stamp = "new claim";
     started.push(entry.id);
   });
-  const hold = vi.fn(async (_entries: typeof agents) => {});
-  const deps = { file, hold, resume, log: { warn: vi.fn(), error: vi.fn() } };
-  const receipt = {
-    formatVersion: 1 as const,
-    transactionId: "3f0e1c52-4d4b-4b7e-9b61-5a7f8a2f0c11",
-    createdAt: new Date().toISOString(),
-    agents,
+  const deps = {
+    file,
+    localReady: () => ready,
+    hold,
+    resume,
+    log: { warn: vi.fn(), error: vi.fn() },
   };
-  await writeResumeReceipt(file, receipt);
-  return { file, agents, rows, started, deps, receipt };
+  return {
+    file,
+    agents,
+    rows,
+    started,
+    hold,
+    resume,
+    deps,
+    ready(value: boolean) {
+      ready = value;
+    },
+  };
 }
 
-it.each([
-  "automatic restart",
-  "Start Server",
-  "Retry",
-  "app relaunch",
-  "reboot",
-])(
-  "retains all four claims through a failed listen, then resumes once on %s",
-  async () => {
-    const f = await fixture();
-    const failed = createUpdateResumeRecovery(f.deps);
-    await failed.load();
-    failed.close(); // HTTP never listened: no resume and no receipt consumption.
+it("keeps intent through repeated offline starts and waits for both Local and HTTP readiness", async () => {
+  const f = await fixture();
+  for (let restart = 0; restart < 2; restart++) {
+    const recovery = createUpdateResumeRecovery(f.deps);
+    await recovery.load();
+    await recovery.ready();
+    await recovery.start();
     expect(f.started).toEqual([]);
     expect(await readResumeReceipt(f.file)).toMatchObject({
       status: "ok",
       receipt: { agents: f.agents },
     });
-    const later = createUpdateResumeRecovery(f.deps);
-    await later.load();
-    await Promise.all([later.start(), later.start()]);
-    await later.start();
-    later.close();
-    expect(f.started).toEqual(f.agents.map((entry) => entry.id));
-    expect(f.rows.get("agt_user_stopped_before_update")?.status).toBe(
-      "stopped"
-    );
-    expect(await readResumeReceipt(f.file)).toEqual({ status: "none" });
-    expect(f.deps.hold).toHaveBeenLastCalledWith([]);
+    recovery.close();
   }
-);
+  f.ready(true);
+  const recovery = createUpdateResumeRecovery(f.deps);
+  await recovery.load();
+  await recovery.ready();
+  expect(f.started).toEqual([]);
+  await Promise.all([recovery.start(), recovery.ready(), recovery.ready()]);
+  await recovery.ready();
+  expect(f.started).toEqual(f.agents.map((entry) => entry.id));
+  expect(await readResumeReceipt(f.file)).toEqual({ status: "none" });
+  expect(f.hold).toHaveBeenLastCalledWith([]);
+  recovery.close();
+});
 
-it("user stop and microsecond-new work supersede the original claims", async () => {
+it("lets a user stop or new work supersede the saved row claim", async () => {
   const f = await fixture();
   const recovery = createUpdateResumeRecovery(f.deps);
   await recovery.load();
-  f.rows.get("agt_first")!.status = "stopped";
-  f.rows.get("agt_second")!.stamp = "2026-01-01 00:00:00.123457+00";
-  expect(Date.parse(f.agents[1].updatedAt)).toBe(
-    Date.parse(f.rows.get("agt_second")!.stamp)
-  );
   await recovery.start();
-  recovery.close();
-  expect(f.started).toEqual(["agt_third", "agt_fourth"]);
+  f.rows.get("agt_first")!.status = "stopped";
+  f.rows.get("agt_second")!.stamp = "user started new work";
+  f.ready(true);
+  await recovery.ready();
+  expect(f.started).toEqual(["agt_third"]);
+  expect(recovery.pending()).toBe(false);
   expect(await readResumeReceipt(f.file)).toEqual({ status: "none" });
+  recovery.close();
 });
 
-it.each([-7, 7])(
-  "does not use elapsed days (%s) as eligibility for an unchanged claim",
-  async (days) => {
-    const f = await fixture();
-    await writeResumeReceipt(f.file, {
-      ...f.receipt,
-      createdAt: new Date(Date.now() + days * 86400_000).toISOString(),
-    });
-    const recovery = createUpdateResumeRecovery(f.deps);
-    await recovery.load();
-    await recovery.start();
-    recovery.close();
-    expect(f.started).toHaveLength(4);
-  }
-);
-
-it("retains unattempted intent across a crash after DB claim and before receipt settlement", async () => {
+it("preserves unattempted entries on a failure and does not repeat a DB-claimed start after restart", async () => {
   const f = await fixture();
-  const resume = f.deps.resume.getMockImplementation()!;
-  f.deps.resume.mockImplementationOnce(async (entry) => {
+  f.ready(true);
+  const recovery = createUpdateResumeRecovery(f.deps);
+  const resume = f.resume.getMockImplementation()!;
+  f.resume.mockImplementationOnce(async (entry) => {
     await resume(entry);
-    throw new Error("crash after claimed start");
+    throw new Error("crash before file fsync");
   });
-  const first = createUpdateResumeRecovery(f.deps);
-  await first.load();
-  await first.start();
-  first.close();
+  await recovery.load();
+  await recovery.start();
+  recovery.close();
   expect(f.started).toEqual(["agt_first"]);
   expect(await readResumeReceipt(f.file)).toMatchObject({
     status: "ok",
     receipt: { agents: f.agents },
   });
-  const second = createUpdateResumeRecovery(f.deps);
-  await second.load();
-  await second.start();
-  second.close();
+  const restarted = createUpdateResumeRecovery(f.deps);
+  await restarted.load();
+  await restarted.start();
   expect(f.started).toEqual(f.agents.map((entry) => entry.id));
   expect(await readResumeReceipt(f.file)).toEqual({ status: "none" });
+  restarted.close();
 });
 
-it("preserves the receipt name and pending agents on operational read errors", async () => {
+it("retains the rest when Local goes down during the first resume, then completes on its next ready event", async () => {
   const f = await fixture();
-  const spy = vi
-    .spyOn(files, "readPrivate")
-    .mockRejectedValueOnce(
-      Object.assign(new Error("descriptor exhaustion"), { code: "EMFILE" })
-    );
-  const recovery = createUpdateResumeRecovery(f.deps);
-  await expect(recovery.load()).rejects.toThrow("descriptor exhaustion");
-  recovery.close();
-  spy.mockRestore();
-  expect(await readResumeReceipt(f.file)).toMatchObject({
-    status: "ok",
-    receipt: f.receipt,
-  });
-  expect(f.started).toEqual([]);
-});
-
-it("retires only the settled agent and keeps remaining claims through shutdown", async () => {
-  const f = await fixture();
-  const recovery = createUpdateResumeRecovery(f.deps);
-  const resume = f.deps.resume.getMockImplementation()!;
-  f.deps.resume.mockImplementationOnce(async (entry) => {
+  f.ready(true);
+  const resume = f.resume.getMockImplementation()!;
+  f.resume.mockImplementationOnce(async (entry) => {
     await resume(entry);
-    recovery.close();
+    f.ready(false);
   });
+  const recovery = createUpdateResumeRecovery(f.deps);
   await recovery.load();
   await recovery.start();
+  expect(f.started).toEqual(["agt_first"]);
   expect(await readResumeReceipt(f.file)).toMatchObject({
     status: "ok",
     receipt: { agents: f.agents.slice(1) },
   });
-  const second = createUpdateResumeRecovery(f.deps);
-  await second.load();
-  await second.start();
-  second.close();
+  f.ready(true);
+  await recovery.ready();
   expect(f.started).toEqual(f.agents.map((entry) => entry.id));
+  recovery.close();
 });
 
-it("retains the claimed entry on settlement I/O failure without duplicating its start", async () => {
+it("does not expire an unchanged update claim because Local took more than a day to recover", async () => {
   const f = await fixture();
+  const saved = await readResumeReceipt(f.file);
+  if (saved.status !== "ok") throw new Error("missing fixture receipt");
+  await writeResumeReceipt(f.file, {
+    ...saved.receipt,
+    createdAt: new Date(Date.now() - 7 * 86400_000).toISOString(),
+  });
   const recovery = createUpdateResumeRecovery(f.deps);
   await recovery.load();
-  const spy = vi
-    .spyOn(files, "readPrivate")
-    .mockRejectedValueOnce(
-      Object.assign(new Error("temporary I/O failure"), { code: "EIO" })
-    );
   await recovery.start();
+  expect(recovery.pending()).toBe(true);
+  expect(await readResumeReceipt(f.file, { maxAgeMs: Infinity })).toMatchObject(
+    { status: "ok" }
+  );
+  f.ready(true);
+  await recovery.ready();
+  expect(f.started).toEqual(f.agents.map((entry) => entry.id));
   recovery.close();
-  spy.mockRestore();
-  expect(f.started).toEqual(["agt_first"]);
-  expect(await readResumeReceipt(f.file)).toMatchObject({
-    status: "ok",
-    receipt: { agents: f.agents },
-  });
-  const later = createUpdateResumeRecovery(f.deps);
-  await later.load();
-  await later.start();
-  later.close();
-  expect(f.started).toEqual(f.agents.map((a) => a.id));
-  expect(await readResumeReceipt(f.file)).toEqual({ status: "none" });
+});
+
+it("keeps a transient failure durable and never lets the retry timer start agents while Local is down", async () => {
+  const f = await fixture();
+  vi.useFakeTimers();
+  f.ready(true);
+  f.resume.mockRejectedValueOnce(new Error("DB unavailable"));
+  const recovery = createUpdateResumeRecovery(f.deps);
+  try {
+    await recovery.load();
+    await recovery.start();
+    expect(f.started).toEqual([]);
+    f.ready(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.started).toEqual([]);
+    expect(await readResumeReceipt(f.file)).toMatchObject({
+      status: "ok",
+      receipt: { agents: f.agents },
+    });
+    f.ready(true);
+    await recovery.ready();
+    expect(f.started).toEqual(f.agents.map((entry) => entry.id));
+  } finally {
+    recovery.close();
+  }
 });

@@ -33,6 +33,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { RowButton } from "@/components/ui/row-button";
 import { agentRoute, THREAD_PARAM } from "@/lib/agent-routes";
 import { useAgentReviewSummary } from "@/hooks/use-agent-review-summary";
+import { isUsageLimited } from "@/hooks/use-agent-activity";
 import { useFirstAgentWithTurnLabel } from "@/hooks/use-agent-turn-label";
 import { cn } from "@/lib/utils";
 
@@ -150,11 +151,20 @@ export function SubAgentRows({
   const ordered = [...working, ...reviewers, ...rest];
   // Collapsed: the same pick as the collapsed card's activity line — the
   // first sub agent with a running step to show.
-  const shown = expanded ? ordered : firstActive ? [firstActive] : [];
+  // With none running, a sub agent the usage limit stopped is the one to see.
+  const firstLimited = childAgents.find(isUsageLimited);
+  const shown = expanded
+    ? ordered
+    : firstActive
+      ? [firstActive]
+      : firstLimited
+        ? [firstLimited]
+        : [];
   const hiddenWorking = childAgents.filter(
     (c) => isLive(c) && !shown.includes(c)
   ).length;
   const liveCount = childAgents.filter(isLive).length;
+  const limitedCount = childAgents.filter(isUsageLimited).length;
 
   const reviewLine = review ? (
     <>
@@ -210,9 +220,15 @@ export function SubAgentRows({
                 <span className="text-status-working">
                   · {liveCount} working
                 </span>
-              ) : (
+              ) : null}
+              {limitedCount ? (
+                <span className="text-status-blocked">
+                  · {limitedCount} at usage limit
+                </span>
+              ) : null}
+              {!liveCount && !limitedCount ? (
                 <span className="text-faint">· idle</span>
-              )}
+              ) : null}
             </span>
             <ChevronDown
               aria-hidden="true"
@@ -393,7 +409,9 @@ function SubAgentRow({
   const isStopped = agent.status !== "running" && agent.status !== "creating";
   const archiving = agent.status === "archiving";
   const name = reviewer ? (agent.persona ?? agent.name) : agent.name;
-  const reviewing = reviewer && !review && agent.status === "running";
+  const limited = isUsageLimited(agent);
+  const reviewing =
+    reviewer && !review && agent.status === "running" && !limited;
   const resume = () => {
     onNavigate?.();
     actions.onResume(agent);
@@ -445,7 +463,7 @@ function SubAgentRow({
             <span />
           )}
         </span>
-        {phase || live ? (
+        {phase || live || limited ? (
           <span className={cn(ROW_GRID, "min-w-0")}>
             <span />
             {phase ? (

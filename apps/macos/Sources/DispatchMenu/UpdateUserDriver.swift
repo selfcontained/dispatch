@@ -216,7 +216,7 @@ final class UpdateUserDriver: SPUStandardUserDriver {
         }
     }
     override func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
-        if AppUpdater.isSleepVeto(error) || AppUpdater.isCrossingDecline(error) || AppUpdater.isPreparationStopped(error) || busyDeferral != nil { acknowledgement(); return }
+        if (error as NSError).domain == AppUpdater.snapshotPreparingDomain || AppUpdater.isSleepVeto(error) || AppUpdater.isCrossingDecline(error) || AppUpdater.isPreparationStopped(error) || busyDeferral != nil { acknowledgement(); return }
         if handleHandoffError(error.localizedDescription) { acknowledgement() }
         else { super.showUpdaterError(error, acknowledgement: acknowledgement) }
     }

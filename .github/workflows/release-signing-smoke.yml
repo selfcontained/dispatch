@@ -47,8 +47,20 @@ jobs:
           echo "container=$CONTAINER" >> "$GITHUB_OUTPUT"
           PORT=$((RANDOM % 10000 + 10000))
           echo "port=$PORT" >> "$GITHUB_OUTPUT"
+          # A runner runs one job at a time, so a container it labelled is
+          # left from an earlier job whose stop step never ran (a cancelled
+          # job the runner lost). RUNNER_TEMP lives in the runner install's
+          # own work directory, so the key is unique per installation even
+          # when two registrations share a RUNNER_NAME.
+          CI_RUNNER_KEY="${RUNNER_NAME:-}@${RUNNER_TEMP:-}"
+          if [ -n "${RUNNER_NAME:-}" ] && [ -n "${RUNNER_TEMP:-}" ]; then
+            for stale in $(docker ps -aq --filter "label=dev.dispatch.ci-runner=$CI_RUNNER_KEY"); do
+              docker rm -f -v "$stale" >/dev/null || true
+            done
+          fi
           docker run --rm -d \
             --name "$CONTAINER" \
+            --label "dev.dispatch.ci-runner=$CI_RUNNER_KEY" \
             -e POSTGRES_USER=dispatch \
             -e POSTGRES_PASSWORD=dispatch \
             -e POSTGRES_DB=postgres \
@@ -220,8 +232,20 @@ jobs:
           echo "container=$CONTAINER" >> "$GITHUB_OUTPUT"
           PORT=$((RANDOM % 10000 + 10000))
           echo "port=$PORT" >> "$GITHUB_OUTPUT"
+          # A runner runs one job at a time, so a container it labelled is
+          # left from an earlier job whose stop step never ran (a cancelled
+          # job the runner lost). RUNNER_TEMP lives in the runner install's
+          # own work directory, so the key is unique per installation even
+          # when two registrations share a RUNNER_NAME.
+          CI_RUNNER_KEY="${RUNNER_NAME:-}@${RUNNER_TEMP:-}"
+          if [ -n "${RUNNER_NAME:-}" ] && [ -n "${RUNNER_TEMP:-}" ]; then
+            for stale in $(docker ps -aq --filter "label=dev.dispatch.ci-runner=$CI_RUNNER_KEY"); do
+              docker rm -f -v "$stale" >/dev/null || true
+            done
+          fi
           docker run --rm -d \
             --name "$CONTAINER" \
+            --label "dev.dispatch.ci-runner=$CI_RUNNER_KEY" \
             -e POSTGRES_USER=dispatch \
             -e POSTGRES_PASSWORD=dispatch \
             -e POSTGRES_DB=postgres \
@@ -297,8 +321,20 @@ jobs:
           echo "container=$CONTAINER" >> "$GITHUB_OUTPUT"
           PORT=$((RANDOM % 10000 + 10000))
           echo "port=$PORT" >> "$GITHUB_OUTPUT"
+          # A runner runs one job at a time, so a container it labelled is
+          # left from an earlier job whose stop step never ran (a cancelled
+          # job the runner lost). RUNNER_TEMP lives in the runner install's
+          # own work directory, so the key is unique per installation even
+          # when two registrations share a RUNNER_NAME.
+          CI_RUNNER_KEY="${RUNNER_NAME:-}@${RUNNER_TEMP:-}"
+          if [ -n "${RUNNER_NAME:-}" ] && [ -n "${RUNNER_TEMP:-}" ]; then
+            for stale in $(docker ps -aq --filter "label=dev.dispatch.ci-runner=$CI_RUNNER_KEY"); do
+              docker rm -f -v "$stale" >/dev/null || true
+            done
+          fi
           docker run --rm -d \
             --name "$CONTAINER" \
+            --label "dev.dispatch.ci-runner=$CI_RUNNER_KEY" \
             -e POSTGRES_USER=dispatch \
             -e POSTGRES_PASSWORD=dispatch \
             -e POSTGRES_DB=postgres \

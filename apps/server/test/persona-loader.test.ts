@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import path from "node:path";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 
@@ -17,8 +18,8 @@ import {
   loadPersonasFromRoots,
   mergePersonasWithWorktreePrecedence,
   parseFrontmatter,
-} from "../src/personas/loader.js";
-import type { PersonaDefinition } from "../src/personas/loader.js";
+} from "./helpers/persona-loader.js";
+import type { PersonaDefinition } from "./helpers/persona-loader.js";
 // ── parseFrontmatter ────────────────────────────────────────────────
 
 describe("parseFrontmatter", () => {
