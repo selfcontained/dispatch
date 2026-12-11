@@ -1,0 +1,1 @@
+The sidebar project picker is now searchable: type to filter, Enter to pick. Its list matches the picker's width and shows each project's agent count, with the running glyph while any of its agents is working. Rows take a subtle tint of their project's color, and "Manage projects" sits in a footer below the list.
