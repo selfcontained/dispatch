@@ -10,9 +10,12 @@ import { Spinner } from "./spinner";
 export const touchTarget =
   "relative pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-['']";
 
-// Match the taller touch target with roomier horizontal padding in each text size.
-const textSize =
-  "gap-1.5 [&>svg]:size-icon-md pointer-coarse:min-h-11 pointer-coarse:min-w-11";
+// Keep the visible height on touch and extend the hit area to 44px across the
+// full width of the button.
+const textSize = cn(
+  touchTarget,
+  "gap-1.5 [&>svg]:size-icon-md pointer-coarse:after:min-w-full"
+);
 const iconSize = "shrink-0 p-0";
 
 // Each size owns height, padding, type, icon and touch target. Call sites
@@ -44,9 +47,9 @@ const buttonVariants = cva(
         info: "",
       },
       size: {
-        xs: cn(textSize, "h-7 px-2 text-body-sm pointer-coarse:px-4"),
-        sm: cn(textSize, "h-8 px-2 text-body-md pointer-coarse:px-4"),
-        md: cn(textSize, "h-9 px-3 text-body-md pointer-coarse:px-5"),
+        xs: cn(textSize, "h-6 px-2 text-body-sm"),
+        sm: cn(textSize, "h-7 px-2 text-body-md"),
+        md: cn(textSize, "h-8 px-3 text-body-md"),
         "icon-xs": cn(iconSize, touchTarget, "size-6 [&>svg]:size-icon-sm"),
         "icon-sm": cn(
           iconSize,
@@ -91,9 +94,9 @@ const buttonVariants = cva(
       },
     },
     compoundVariants: [
-      { wrap: true, size: "xs", class: "min-h-7" },
-      { wrap: true, size: "sm", class: "min-h-8" },
-      { wrap: true, size: "md", class: "min-h-9" },
+      { wrap: true, size: "xs", class: "min-h-6" },
+      { wrap: true, size: "sm", class: "min-h-7" },
+      { wrap: true, size: "md", class: "min-h-8" },
       {
         variant: "ghost",
         tone: "primary",

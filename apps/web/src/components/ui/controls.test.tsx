@@ -24,8 +24,29 @@ it("lets wrap replace a size's fixed height", () => {
   render(<Button wrap>Long label</Button>);
   const classes = screen.getByRole("button").className.split(" ");
   expect(classes).toContain("h-auto");
-  expect(classes).toContain("min-h-9");
-  expect(classes).not.toContain("h-9");
+  expect(classes).toContain("min-h-8");
+  expect(classes).not.toContain("h-8");
+});
+
+it("keeps text button heights compact with an invisible touch target", () => {
+  render(
+    <>
+      <Button size="xs">XS</Button>
+      <Button size="sm">SM</Button>
+      <Button>MD</Button>
+    </>
+  );
+  const byName = (name: string) =>
+    screen.getByRole("button", { name }).className.split(" ");
+  expect(byName("XS")).toContain("h-6");
+  expect(byName("SM")).toContain("h-7");
+  expect(byName("MD")).toContain("h-8");
+  for (const name of ["XS", "SM", "MD"]) {
+    const classes = byName(name);
+    expect(classes).toContain("pointer-coarse:after:size-11");
+    expect(classes).not.toContain("pointer-coarse:min-h-11");
+    expect(classes).not.toContain("pointer-coarse:min-w-11");
+  }
 });
 
 it("keeps a trigger's open state through IconButton and Hint", () => {

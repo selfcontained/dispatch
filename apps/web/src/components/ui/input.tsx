@@ -16,7 +16,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
       <input
         type={type}
         className={cn(
-          "flex h-9 w-full rounded-md px-3 py-1 text-body-md text-foreground transition-colors file:border-0 file:bg-transparent file:text-body-md file:font-medium placeholder:text-muted-foreground focus-ring aria-[invalid=true]:border-danger pointer-coarse:min-h-11",
+          "flex h-8 w-full rounded-md px-3 py-1 text-body-md text-foreground transition-colors file:border-0 file:bg-transparent file:text-body-md file:font-medium placeholder:text-muted-foreground focus-ring aria-[invalid=true]:border-danger",
           glassInset,
           // 16px on touch, or iOS zooms the page on focus.
           dense && "h-7 px-2 text-body-sm pointer-coarse:text-body-lg",
