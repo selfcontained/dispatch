@@ -156,6 +156,48 @@ describe("project picker", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("keeps same-named projects apart for the keyboard", async () => {
+    projects.splice(1, 0, {
+      id: "pa2",
+      name: "Alpha",
+      repoRoot: "/alpha-2",
+      color: "#9575ed",
+    });
+    try {
+      mount("/automations?project=pa");
+      const trigger = screen.getByRole("combobox", {
+        name: "Filter by project",
+      });
+      fireEvent.keyDown(trigger, { key: "ArrowDown" });
+      const search = await screen.findByRole("combobox", {
+        name: "Find a project",
+      });
+      await waitFor(() =>
+        expect(
+          screen
+            .getAllByRole("option")
+            .filter((o) => o.getAttribute("aria-selected") === "true")
+            .map((o) => o.getAttribute("aria-label"))
+        ).toEqual(["Alpha, 2 agents, 1 working"])
+      );
+      fireEvent.keyDown(search, { key: "ArrowDown" });
+      fireEvent.keyDown(search, { key: "Enter" });
+      expect(href()).toBe("/automations?project=pa2");
+    } finally {
+      projects.splice(1, 1);
+    }
+  });
+
+  it("searches by name, never by id", async () => {
+    mount("/automations");
+    open();
+    fireEvent.change(
+      await screen.findByRole("combobox", { name: "Find a project" }),
+      { target: { value: "pb" } }
+    );
+    await waitFor(() => expect(screen.queryAllByRole("option")).toEqual([]));
+  });
+
   it("shows each project's agent count and whether any is working", () => {
     mount("/agents?project=pa");
     open();

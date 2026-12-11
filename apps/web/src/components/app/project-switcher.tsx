@@ -41,6 +41,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 
 type ProjectAgentSummary = { agents: number; working: number };
 const ALL = "";
+/** The All row's picker value: no project id can take it. */
+const ALL_ROW = "__all__";
 
 /**
  * Per project (and "" for all): the sidebar cards listed under it, and how
@@ -213,7 +215,7 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
           label="Find a project"
           placeholder="Find a project…"
           emptyMessage="No projects match."
-          value={project?.name ?? (allowAll ? "All projects" : undefined)}
+          value={project?.id ?? (allowAll ? ALL_ROW : undefined)}
           side="bottom"
           avoidCollisions={false}
           className="w-[var(--radix-popover-trigger-width)]"
@@ -237,7 +239,8 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
         >
           {allowAll && (
             <ComboboxItem
-              value="All projects"
+              value={ALL_ROW}
+              keywords={["All projects"]}
               aria-label={summaryLabel("All projects", summaries.get(ALL))}
               selected={!project}
               onSelect={() => select()}
@@ -251,7 +254,9 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
           {projects.map((p) => (
             <ComboboxItem
               key={p.id}
-              value={p.name}
+              // Names repeat; the id keeps each row its own pick.
+              value={p.id}
+              keywords={[p.name]}
               aria-label={summaryLabel(p.name, summaries.get(p.id))}
               selected={p.id === project?.id}
               onSelect={() => select(p.id)}

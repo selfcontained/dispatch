@@ -30,10 +30,19 @@ function useCombobox(): ComboboxState {
   return state;
 }
 
-/** How every searchable list matches: the rank, or 0 for no match. */
-export function searchRank(text: string, search: string): number {
+/**
+ * How every searchable list matches: the rank, or 0 for no match. An item
+ * with keywords is searched by them alone, so an opaque value (an id) that
+ * keeps same-named items apart never matches a query itself.
+ */
+export function searchRank(
+  text: string,
+  search: string,
+  keywords?: string[]
+): number {
   const query = search.trim();
-  return query ? defaultFilter(text, query) : 1;
+  if (!query) return 1;
+  return defaultFilter(keywords?.length ? keywords.join(" ") : text, query);
 }
 
 /**

@@ -68,9 +68,19 @@ for (const viewport of [
       page.getByRole("combobox", { name: "Find a project" }),
       viewport.height
     );
+    // The list scrolls inside the popover: its last project is reachable,
+    // and search narrows to it.
+    const lastProject = page.getByRole("option", {
+      name: "Project 39",
+      exact: true,
+    });
+    await lastProject.scrollIntoViewIfNeeded();
+    await expectInsideViewport(lastProject, viewport.height);
     await page
-      .getByRole("button", { name: "Manage projects" })
-      .scrollIntoViewIfNeeded();
+      .getByRole("combobox", { name: "Find a project" })
+      .fill("Project 39");
+    await expect(page.getByRole("option")).toHaveCount(1);
+    await expectInsideViewport(lastProject, viewport.height);
     await expectInsideViewport(
       page.getByRole("button", { name: "Manage projects" }),
       viewport.height
@@ -198,9 +208,19 @@ test("phone overlays respect nonzero safe areas, including an upward PR popover"
       top,
       bottom
     );
+    // The list scrolls inside the popover: its last project is reachable,
+    // and search narrows to it.
+    const lastProject = page.getByRole("option", {
+      name: "Project 39",
+      exact: true,
+    });
+    await lastProject.scrollIntoViewIfNeeded();
+    await expectInsideViewport(lastProject, height, top, bottom);
     await page
-      .getByRole("button", { name: "Manage projects" })
-      .scrollIntoViewIfNeeded();
+      .getByRole("combobox", { name: "Find a project" })
+      .fill("Project 39");
+    await expect(page.getByRole("option")).toHaveCount(1);
+    await expectInsideViewport(lastProject, height, top, bottom);
     await expectInsideViewport(
       page.getByRole("button", { name: "Manage projects" }),
       height,
