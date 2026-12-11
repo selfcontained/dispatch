@@ -36,6 +36,12 @@ export default defineConfig({
     ignoreHTTPSErrors: true,
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
+    // The prod build registers a Workbox service worker that precaches in
+    // the background and takes over later navigations mid-test. A
+    // SW-intercepted lazy chunk can come back net::ERR_ABORTED, which
+    // fails the import and swaps the route for its error boundary. No spec
+    // covers the PWA, so keep every page on plain network loads.
+    serviceWorkers: "block",
     extraHTTPHeaders: {},
   },
   webServer: {
