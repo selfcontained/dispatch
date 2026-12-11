@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type CSSProperties } from "react";
 import { panelFrame } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { matchPath, useLocation, useNavigate } from "react-router-dom";
@@ -75,7 +75,7 @@ export function projectAgentSummaries(
 function AgentSummary({ summary }: { summary?: ProjectAgentSummary }) {
   if (!summary?.agents && !summary?.working) return null;
   return (
-    <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2 text-body-sm tabular-nums text-muted-foreground">
+    <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2 pr-2 text-body-sm tabular-nums text-muted-foreground">
       {summary.working > 0 && (
         <TurnGlyph
           summary={{ done: false, failed: false, interrupted: false }}
@@ -84,6 +84,32 @@ function AgentSummary({ summary }: { summary?: ProjectAgentSummary }) {
       {summary.agents}
     </span>
   );
+}
+
+/** A project's color, kept quiet: its initial when it has no logo. */
+function ProjectMark({ project }: { project: Project }) {
+  return (
+    <ProjectIcon
+      project={project}
+      className="h-4 w-4"
+      fallback={
+        <span style={{ color: project.color }}>
+          {project.name.slice(0, 1).toUpperCase()}
+        </span>
+      }
+    />
+  );
+}
+
+/** The highlight and the check take the row's project color. */
+const projectRow =
+  "gap-2 data-[selected=true]:bg-[color-mix(in_srgb,var(--project-color)_16%,transparent)] [&>svg:first-child]:text-[var(--project-color)]";
+
+/** A faint wash of the chosen project's color from the trigger's left edge. */
+function projectWash(color: string): CSSProperties {
+  return {
+    backgroundImage: `linear-gradient(90deg, color-mix(in srgb, ${color} 14%, transparent), transparent 75%)`,
+  };
 }
 
 function summaryLabel(name: string, summary?: ProjectAgentSummary) {
@@ -162,10 +188,11 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
             size="sm"
             className="w-full min-w-0 justify-between text-muted-foreground hover:text-foreground"
             aria-label="Filter by project"
+            style={project ? projectWash(project.color) : undefined}
           >
             <span className="flex min-w-0 items-center gap-2">
               {project ? (
-                <ProjectIcon project={project} className="h-4 w-4" />
+                <ProjectMark project={project} />
               ) : (
                 <Layers className="h-4 w-4 shrink-0" />
               )}
@@ -228,9 +255,10 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
               aria-label={summaryLabel(p.name, summaries.get(p.id))}
               selected={p.id === project?.id}
               onSelect={() => select(p.id)}
-              className="gap-2"
+              className={projectRow}
+              style={{ "--project-color": p.color } as CSSProperties}
             >
-              <ProjectIcon project={p} className="h-4 w-4" />
+              <ProjectMark project={p} />
               <span
                 className="min-w-0 flex-1 truncate"
                 title={p.repoRoot ?? undefined}
