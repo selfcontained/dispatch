@@ -60,11 +60,11 @@ const buttonVariants = cva(
         ),
         // No shadow: the input box clips anything drawn outside its edge.
         // Its bottom-right corner follows the box's: 12px radius, less the
-        // 1px border and 6px inset, so the two curves run parallel.
+        // 1px border and 6px inset, is 5px; xs is the nearest radius step.
         "icon-send": cn(
           iconSize,
           touchTarget,
-          "size-7 rounded-full rounded-br-[5px] shadow-none hover:shadow-none [&>svg]:size-icon-lg max-md:size-10 max-md:[&>svg]:size-6"
+          "size-7 rounded-full rounded-br-xs shadow-none hover:shadow-none [&>svg]:size-icon-lg max-md:size-10 max-md:[&>svg]:size-6"
         ),
         // The composer's pills: the round buttons' height, with a label.
         pill: cn(
