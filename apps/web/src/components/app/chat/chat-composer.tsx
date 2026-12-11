@@ -1554,7 +1554,7 @@ export function ChatComposer({
                               type="submit"
                               variant={canSend ? "primary" : "ghost"}
                               disabled={!canSend}
-                              size="icon-round"
+                              size="icon-send"
                               className={cn(
                                 !canSend &&
                                   "bg-surface-hover disabled:opacity-100 text-muted-foreground/veil"

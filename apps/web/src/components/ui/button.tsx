@@ -58,9 +58,14 @@ const buttonVariants = cva(
           touchTarget,
           "size-7 rounded-full [&>svg]:size-icon-lg"
         ),
+        "icon-send": cn(
+          iconSize,
+          touchTarget,
+          "size-7 rounded-full [&>svg]:size-icon-lg max-md:size-10 max-md:[&>svg]:size-6"
+        ),
         // The composer's pills: the round buttons' height, with a label.
         pill: cn(
-          "relative h-7 min-w-0 gap-1.5 rounded-full px-1 text-label-sm font-normal [&>svg]:size-icon-sm",
+          "relative h-7 min-w-0 gap-1.5 rounded-full px-2 text-label-sm font-normal [&>svg]:size-icon-sm",
           "pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2 pointer-coarse:after:content-['']"
         ),
         "icon-md": cn(

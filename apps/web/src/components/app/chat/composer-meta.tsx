@@ -105,7 +105,7 @@ export function ComposerMeta({
   return (
     <div
       className={cn(
-        "composer-meta flex min-w-0 items-center gap-2",
+        "composer-meta flex min-w-0 items-center justify-between gap-1 md:gap-4",
         agentId && agent && "composer-meta-with-agent"
       )}
       data-testid="composer-meta"
@@ -119,9 +119,9 @@ export function ComposerMeta({
           ) : null}
           <div
             className={cn(
-              "composer-usage-controls flex shrink-0 items-center gap-2",
-              // With the model on the left, status gathers on the right.
-              modelControl && "ml-auto"
+              "composer-usage-controls contents md:flex md:shrink-0 md:items-center md:gap-4",
+              // On desktop, status gathers on the right of the model.
+              modelControl && "md:ml-auto"
             )}
           >
             <SessionUsageChip agent={agent} usage={usage} />
@@ -130,12 +130,11 @@ export function ComposerMeta({
               requestedScope={agent.engineScope}
             />
           </div>
-          {/* Pinned to the far right, so it never moves; with one runner
-              there is nothing here and nothing else moves either. */}
+          {/* The runner ends the row; a single-runner setup needs no slot. */}
           <span
             className={cn(
-              "composer-runner-slot flex min-w-6 items-center justify-end",
-              !modelControl && "ml-auto"
+              "composer-runner-slot flex items-center justify-end empty:hidden",
+              !modelControl && "md:ml-auto"
             )}
           >
             <RunnerStatus agent={agent} />

@@ -159,7 +159,7 @@ function EffortMark({ controls }: { controls: Controls }): JSX.Element {
       />
       <span
         className={cn(
-          "composer-effort-word",
+          "composer-effort-word max-md:hidden",
           !effort && "text-muted-foreground"
         )}
       >
