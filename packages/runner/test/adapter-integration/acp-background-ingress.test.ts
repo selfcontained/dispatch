@@ -57,7 +57,7 @@ describe("pinned SDK background extension ingress", () => {
       try {
         const initialized = await conn.initialize({
           protocolVersion: acp.PROTOCOL_VERSION,
-          clientCapabilities: { _meta: backgroundCapability },
+          clientCapabilities: { _meta: backgroundCapability("codex") },
         });
         expect(initialized.agentCapabilities).toEqual({}); // old host capability fallback
         expect(wire.requests[0]).toMatchObject({

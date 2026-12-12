@@ -220,6 +220,35 @@
             },
             "engineErrorCode": {
               "optional": "string"
+            },
+            "resetsAt": {
+              "optional": "string"
+            },
+            "quotaRejectedAt": {
+              "optional": "string"
+            },
+            "quota": {
+              "optional": {
+                "object": {
+                  "engine": {
+                    "literal": ["claude", "codex"]
+                  },
+                  "observedAt": "string",
+                  "windows": {
+                    "array": {
+                      "object": {
+                        "kind": {
+                          "literal": ["five_hour", "weekly"]
+                        },
+                        "usedPercent": "number",
+                        "resetsAt": {
+                          "optional": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         },
@@ -591,6 +620,9 @@
                       "role": {
                         "literal": ["model", "effort", "mode", "other"]
                       },
+                      "category": {
+                        "optional": "string"
+                      },
                       "kind": {
                         "literal": ["select"]
                       },
@@ -605,6 +637,21 @@
                             },
                             "group": {
                               "optional": "string"
+                            },
+                            "reasoningEfforts": {
+                              "optional": {
+                                "object": {
+                                  "values": {
+                                    "array": "string"
+                                  },
+                                  "recommended": {
+                                    "optional": "string"
+                                  }
+                                }
+                              }
+                            },
+                            "recommended": {
+                              "optional": "boolean"
                             }
                           }
                         }
@@ -620,6 +667,9 @@
                       },
                       "role": {
                         "literal": ["model", "effort", "mode", "other"]
+                      },
+                      "category": {
+                        "optional": "string"
                       },
                       "kind": {
                         "literal": ["boolean"]
@@ -663,6 +713,29 @@
             },
             "updatedAt": {
               "optional": "string"
+            },
+            "quota": {
+              "optional": {
+                "object": {
+                  "engine": {
+                    "literal": ["claude", "codex"]
+                  },
+                  "observedAt": "string",
+                  "windows": {
+                    "array": {
+                      "object": {
+                        "kind": {
+                          "literal": ["five_hour", "weekly"]
+                        },
+                        "usedPercent": "number",
+                        "resetsAt": {
+                          "optional": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         },
@@ -1544,6 +1617,9 @@
                           "role": {
                             "literal": ["model", "effort", "mode", "other"]
                           },
+                          "category": {
+                            "optional": "string"
+                          },
                           "kind": {
                             "literal": ["select"]
                           },
@@ -1558,6 +1634,21 @@
                                 },
                                 "group": {
                                   "optional": "string"
+                                },
+                                "reasoningEfforts": {
+                                  "optional": {
+                                    "object": {
+                                      "values": {
+                                        "array": "string"
+                                      },
+                                      "recommended": {
+                                        "optional": "string"
+                                      }
+                                    }
+                                  }
+                                },
+                                "recommended": {
+                                  "optional": "boolean"
                                 }
                               }
                             }
@@ -1573,6 +1664,9 @@
                           },
                           "role": {
                             "literal": ["model", "effort", "mode", "other"]
+                          },
+                          "category": {
+                            "optional": "string"
                           },
                           "kind": {
                             "literal": ["boolean"]
@@ -1783,6 +1877,35 @@
                         },
                         "engineErrorCode": {
                           "optional": "string"
+                        },
+                        "resetsAt": {
+                          "optional": "string"
+                        },
+                        "quotaRejectedAt": {
+                          "optional": "string"
+                        },
+                        "quota": {
+                          "optional": {
+                            "object": {
+                              "engine": {
+                                "literal": ["claude", "codex"]
+                              },
+                              "observedAt": "string",
+                              "windows": {
+                                "array": {
+                                  "object": {
+                                    "kind": {
+                                      "literal": ["five_hour", "weekly"]
+                                    },
+                                    "usedPercent": "number",
+                                    "resetsAt": {
+                                      "optional": "string"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
                         }
                       }
                     },
@@ -2178,6 +2301,9 @@
                                       "other"
                                     ]
                                   },
+                                  "category": {
+                                    "optional": "string"
+                                  },
                                   "kind": {
                                     "literal": ["select"]
                                   },
@@ -2192,6 +2318,21 @@
                                         },
                                         "group": {
                                           "optional": "string"
+                                        },
+                                        "reasoningEfforts": {
+                                          "optional": {
+                                            "object": {
+                                              "values": {
+                                                "array": "string"
+                                              },
+                                              "recommended": {
+                                                "optional": "string"
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "recommended": {
+                                          "optional": "boolean"
                                         }
                                       }
                                     }
@@ -2212,6 +2353,9 @@
                                       "mode",
                                       "other"
                                     ]
+                                  },
+                                  "category": {
+                                    "optional": "string"
                                   },
                                   "kind": {
                                     "literal": ["boolean"]
@@ -2255,6 +2399,29 @@
                         },
                         "updatedAt": {
                           "optional": "string"
+                        },
+                        "quota": {
+                          "optional": {
+                            "object": {
+                              "engine": {
+                                "literal": ["claude", "codex"]
+                              },
+                              "observedAt": "string",
+                              "windows": {
+                                "array": {
+                                  "object": {
+                                    "kind": {
+                                      "literal": ["five_hour", "weekly"]
+                                    },
+                                    "usedPercent": "number",
+                                    "resetsAt": {
+                                      "optional": "string"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
                         }
                       }
                     },
@@ -2399,6 +2566,9 @@
                           "role": {
                             "literal": ["model", "effort", "mode", "other"]
                           },
+                          "category": {
+                            "optional": "string"
+                          },
                           "kind": {
                             "literal": ["select"]
                           },
@@ -2413,6 +2583,21 @@
                                 },
                                 "group": {
                                   "optional": "string"
+                                },
+                                "reasoningEfforts": {
+                                  "optional": {
+                                    "object": {
+                                      "values": {
+                                        "array": "string"
+                                      },
+                                      "recommended": {
+                                        "optional": "string"
+                                      }
+                                    }
+                                  }
+                                },
+                                "recommended": {
+                                  "optional": "boolean"
                                 }
                               }
                             }
@@ -2428,6 +2613,9 @@
                           },
                           "role": {
                             "literal": ["model", "effort", "mode", "other"]
+                          },
+                          "category": {
+                            "optional": "string"
                           },
                           "kind": {
                             "literal": ["boolean"]
@@ -6082,6 +6270,9 @@
                         "name": "string",
                         "description": {
                           "optional": "string"
+                        },
+                        "recommended": {
+                          "optional": "boolean"
                         }
                       }
                     }

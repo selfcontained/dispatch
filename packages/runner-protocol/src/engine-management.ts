@@ -138,6 +138,7 @@ export type EngineChoice = {
   value: string;
   name: string;
   description?: string;
+  recommended?: boolean;
 };
 export type EngineModelCatalog = {
   current?: string;

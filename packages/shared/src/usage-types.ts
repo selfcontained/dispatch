@@ -9,6 +9,7 @@ export type AgentConfigChoice = {
   value: string;
   name: string;
   description?: string;
+  recommended?: boolean;
   group?: string;
 };
 
@@ -16,6 +17,7 @@ export type AgentConfigChoice = {
 export type AgentConfigOption = {
   id: string;
   name: string;
+  description?: string;
   /** ACP's semantic category: `model`, `thought_level`, `mode`, or the engine's own. */
   category: string | null;
   currentValue: string;
@@ -40,6 +42,8 @@ export type TokenCounts = {
 };
 
 export type AgentUsageResponse = {
+  /** An active session's last report, separate from the account used for resets. */
+  quota?: import("@dispatch/runner-protocol/contract").SessionQuota;
   /** How full the context window was at the newest report; null before any. */
   context: { used: number; size: number } | null;
   /** The engine's running cost for the current session, when it reports one (Claude). */

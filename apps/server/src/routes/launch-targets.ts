@@ -562,7 +562,8 @@ export async function registerLaunchTargetRoutes(
         },
       },
     };
-    // Only the currently selected model is probed; catalog reads never enumerate effort.
+    // A catalog can already include every model's effort choices. Schedule a
+    // separate probe only for a selection whose levels are missing or stale.
     const selectedModel = q.model ?? catalog.defaults?.[engine];
     if (selectedModel)
       readStoredModelCatalog(target.id, engine as AgentType, selectedModel);

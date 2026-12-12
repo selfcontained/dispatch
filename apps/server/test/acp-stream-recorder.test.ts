@@ -578,6 +578,17 @@ describe("StreamRecorder", () => {
       Date.parse(String(payload.resetsAt)) -
       Date.parse(String(payload.endedAt));
 
+    it("preserves an absolute adapter reset on replay and offers no immediate retry", async () => {
+      const resetsAt = "2099-12-12T14:20:00.000Z";
+      const turn = await settle(new StreamRecorder(store), {
+        error: "Usage limit. Resets in 20m.",
+        errorKind: "quota_exhausted",
+        resetsAt,
+      });
+      expect(turn).toMatchObject({ errorKind: "quota_exhausted", resetsAt });
+      expect(turn.retry).toBeUndefined();
+    });
+
     it("blocks a turn agy failed on its quota, with the reset it named, and offers no retry", async () => {
       const turn = await settle(new StreamRecorder(store), { error: AGY });
       expect(turn).toMatchObject({ errorKind: "quota_exhausted", error: AGY });

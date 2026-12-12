@@ -1,9 +1,16 @@
 # Agent model catalog
 
-Dispatch exposes a source-controlled model catalog for its Codex and Claude
-launchers in `apps/server/src/shared/agent-models.ts`. The catalog is
-the allowlist used by the create-agent API and `launch_agent` MCP tool.
-Omitting a model uses the CLI default.
+Dispatch starts with a seed catalog in `apps/server/src/shared/agent-models.ts`.
+Each runner replaces the seed with the models its engine reports. The active
+catalog supplies the choices for the create-agent API and `launch_agent` MCP
+tool. Omitting a model uses the CLI default.
+
+The bundled Claude and Codex adapters advertise `session/options`. Dispatch
+uses it to read the catalog and per-model reasoning levels before launching a
+chat. It marks the engine's recommended level when offered. Older adapters or
+models missing effort metadata can still require a session probe. A running
+agent's controls follow the current session, including speed tiers when the
+adapter offers them. Changing speed affects that session only.
 
 Agents launching agents over MCP cannot see the catalog any other way, so
 `describeAgentModelCatalog()` renders it into the `model` parameter description
@@ -36,7 +43,7 @@ catalog, model ids and Default are unchanged.
 - [Codex model selection](https://learn.chatgpt.com/docs/models.md)
 - [Claude Code CLI reference](https://code.claude.com/docs/en/cli-usage)
 
-## Updating the catalog
+## Updating the seed catalog
 
 Use only the provider documentation linked above. Before adding an ID, verify
 that it is accepted by the relevant launcher, not merely available in a
@@ -68,8 +75,7 @@ provider API:
 
 Keep the `Default` UI option untouched: it deliberately sends no model flag.
 Update the catalog, its labels, and this document when a provider adds, retires,
-or renames a model. Dispatch rejects IDs outside this curated catalog; a
-freeform model-ID setting is a separate future feature.
+or renames a model. New choices must belong to the runner's active catalog.
 
 When removing an id, first check for active agents using it: selected models
 persist in `agents.model` and are passed through unchanged on resume. Existing

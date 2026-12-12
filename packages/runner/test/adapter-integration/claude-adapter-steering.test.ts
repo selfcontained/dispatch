@@ -27,6 +27,7 @@ function fixture(active = true) {
   };
   const agent = {
     sessions: { [sessionId]: session },
+    guardsWriters: Reflect.get(ClaudeAcpAgent.prototype, "guardsWriters"),
     respawnSignedOutSession: vi.fn(),
     publishGoalFromPrompt: vi.fn(),
     exitPlan: { cancel: vi.fn() },

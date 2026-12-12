@@ -24,10 +24,13 @@ metadata remains in the synthetic case. IDs and discriminants were preserved.
 Some tool updates refer to earlier calls outside the excerpt; driver replay
 checks normalization, not whether an excerpt is a complete tool lifecycle.
 
-The three real files total about 835 lines / 20 KB (previously about 18,100
-lines / 813 KB). The single 229-line synthetic file replaces two identical
-400-line files. JSON uses normal repository formatting; the reduction is data
-removal, not minification.
+On 2026-12-12, Claude ACP 0.117.1 and Codex ACP 2.14.1 were recorded through
+the real runner driver in isolated scratch directories. The new excerpts
+retain the steered edit, reply, usage, on/off speed options and per-model
+effort metadata. Codex's settings sample includes Persistent on Astra before
+switching to Luna for the edit. IDs and paths were replaced consistently.
+Account quota snapshots, credentials and unrelated metadata were excluded.
+The older excerpts remain to exercise compatibility.
 
 ## Coverage retained
 
@@ -38,8 +41,9 @@ removal, not minification.
 | Antigravity | No message ID; `update_steps` plan represented as an ordinary tool call; explicit kinds on updates; diff and wrapped execute output; effort config, commands, title and usage.          |
 | Synthetic   | Thought, all three plan forms, compaction/update chunks, parent tool ID, terminal reference, unknown-kind drop.                                                                         |
 
-No real thought, compaction, permission request or steering receipt was observed
-in these full-access recordings. Those are not fabricated as real examples.
+The 2026-12-04 recordings contain no thought, compaction, permission request
+or steering receipt. The newer edits exercised real pickup receipts, which
+are handled separately from the normalized updates in these excerpts.
 Permission snapshots, steering receipts, turn settlement and exit are driver
 lifecycle events rather than normalizer session updates; their synthetic/live
 fake-engine coverage remains in `adapter-integration/acp-driver.test.ts` and

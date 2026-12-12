@@ -74,6 +74,7 @@ it("reaches no Dispatch module", () => {
     "host/opencode-instructions.ts",
     "host/permissions.ts",
     "host/prompt-images.ts",
+    "host/quota.ts",
     "host/types.ts",
     "session-events/adapters.generated.ts",
     "session-events/normalize.ts",

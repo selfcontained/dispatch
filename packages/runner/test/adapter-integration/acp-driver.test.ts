@@ -135,7 +135,15 @@ describe("AcpDriver", () => {
         expect(
           fake.seen.initialize[0]?.clientCapabilities?._meta
         ).toMatchObject({
-          jetbrains: { air: { version: 1, capabilities: ["asyncTasks"] } },
+          jetbrains: {
+            air: {
+              version: 1,
+              capabilities:
+                provider === "claude"
+                  ? ["asyncTasks", "sessionWriterGuard"]
+                  : ["asyncTasks"],
+            },
+          },
         });
       } finally {
         await driver.stop("agt_1");
@@ -675,7 +683,9 @@ describe("AcpDriver", () => {
     );
     expect(fake.seen.initialize[0].clientCapabilities?._meta).toEqual({
       "subagent-transcript": true,
-      jetbrains: { air: { version: 1, capabilities: ["asyncTasks"] } },
+      jetbrains: {
+        air: { version: 1, capabilities: ["asyncTasks", "sessionWriterGuard"] },
+      },
     });
     const req = fake.seen.newSession[0];
     expect(req.cwd).toBe("/tmp/w");
@@ -914,6 +924,259 @@ describe("AcpDriver", () => {
     await driver.stop("agt_1");
   });
 
+  describe("structured account quota", () => {
+    const at = "2099-03-09T12:00:00.000Z";
+    const ref = { poolId: "plan", meterId: "weekly" };
+    const status = {
+      pools: [
+        {
+          poolId: "other",
+          meters: [
+            {
+              meterId: "weekly",
+              status: "exceeded",
+              resetsAt: "2099-01-01T00:00:00Z",
+            },
+          ],
+        },
+        {
+          poolId: "plan",
+          meters: [
+            {
+              meterId: "hourly",
+              status: "exceeded",
+              resetsAt: "2099-02-01T00:00:00Z",
+            },
+            { meterId: "weekly", status: "exceeded", resetsAt: at },
+          ],
+        },
+      ],
+    };
+
+    it.each(["absolute", "push", "read", "unmatched", "empty", "unavailable"])(
+      "only trusts a rejected prompt's reset or its exact exceeded meter (%s)",
+      async (source) => {
+        const quotaStatus = vi.fn(async () => {
+          if (source === "unavailable") throw new Error("offline");
+          return source === "empty" ? { pools: [] } : status;
+        });
+        const fake = createFakeAcpAgent({
+          quotaStatus,
+          turn: async () => {
+            if (source !== "read" && source !== "unavailable")
+              fake.wireQuota(status);
+            if (source === "empty") fake.wireQuota({ pools: [] });
+            throw new acp.RequestError(-32003, "Limit reached", {
+              ...ref,
+              errorKind: "rate_limit",
+              details: "PRIVATE",
+              ...(source === "absolute" && {
+                resetsAt: "2099-03-10T04:00:00-08:00",
+              }),
+              ...(source === "unmatched" && {
+                meterId: "unknown",
+                resetsAt: "tomorrow",
+              }),
+            });
+          },
+        });
+        const { driver } = driverWith(fake);
+        const events: DriverEvent[] = [];
+        driver.onEvent((e) => events.push(e));
+        await driver.start(launch({}, source === "push" ? "codex" : "claude"));
+        try {
+          await expect(driver.prompt("agt_1", "x")).rejects.toThrow(
+            "Limit reached"
+          );
+          const result = events.at(-1);
+          expect(result).toMatchObject({
+            type: "turn",
+            state: "settled",
+            error: "Limit reached",
+            errorKind: "quota_exhausted",
+            engineErrorCode: "-32003",
+            quotaRejectedAt: expect.any(String),
+          });
+          if (source === "unavailable")
+            expect(result).not.toHaveProperty("quota");
+          else
+            expect(result).toHaveProperty(
+              "quota.observedAt",
+              expect.any(String)
+            );
+          expect(JSON.stringify(result)).not.toContain("PRIVATE");
+          if (source === "absolute")
+            expect(result).toHaveProperty(
+              "resetsAt",
+              "2099-03-10T12:00:00.000Z"
+            );
+          else if (source === "read" || source === "push")
+            expect(result).toHaveProperty("resetsAt", at);
+          else expect(result).not.toHaveProperty("resetsAt");
+          expect(quotaStatus).toHaveBeenCalledTimes(
+            source === "absolute" || source === "push" ? 0 : 1
+          );
+        } finally {
+          await driver.stop("agt_1");
+        }
+      }
+    );
+
+    it("does not emit a sign-out when a second quota rejection has no new snapshot", async () => {
+      const quotaStatus = vi.fn(async () => ({ pools: [] }));
+      const fake = createFakeAcpAgent({
+        quotaStatus,
+        turn: async (text) => {
+          if (text === "first")
+            fake.wireQuota({
+              pools: [
+                {
+                  poolId: "plan",
+                  meters: [
+                    { meterId: "hourly", window: "PT5H", usedPercent: 55 },
+                    { meterId: "weekly", window: "P7D", usedPercent: 100 },
+                  ],
+                },
+              ],
+            });
+          if (text === "sign-out") fake.wireQuota({ pools: [] });
+          throw new acp.RequestError(-32003, "Limit reached", {
+            ...ref,
+            resetsAt: at,
+          });
+        },
+      });
+      const { driver } = driverWith(fake);
+      const events: DriverEvent[] = [];
+      driver.onEvent((e) => events.push(e));
+      await driver.start(launch({}, "claude"));
+      try {
+        const reject = async (text: string) => {
+          await expect(driver.prompt("agt_1", text)).rejects.toThrow(
+            "Limit reached"
+          );
+          const event = events.at(-1);
+          expect(event).toMatchObject({
+            type: "turn",
+            state: "settled",
+            errorKind: "quota_exhausted",
+            resetsAt: at,
+          });
+          return event;
+        };
+        expect(await reject("first")).toMatchObject({
+          quota: {
+            windows: [
+              { kind: "five_hour", usedPercent: 55 },
+              { kind: "weekly", usedPercent: 100 },
+            ],
+          },
+        });
+        const retry = await reject("retry");
+        expect(retry).not.toHaveProperty("quota");
+        expect(retry).toHaveProperty("quotaRejectedAt", expect.any(String));
+        expect(await reject("sign-out")).toMatchObject({
+          quota: { windows: [] },
+        });
+        expect(quotaStatus).not.toHaveBeenCalled();
+      } finally {
+        await driver.stop("agt_1");
+      }
+    });
+
+    it("forwards a late quota observation and sign-out without opening another turn", async () => {
+      const fake = createFakeAcpAgent({
+        quotaStatus: async () => ({ pools: [] }),
+        turn: async () => "end_turn",
+      });
+      const { driver } = driverWith(fake);
+      const events: DriverEvent[] = [];
+      driver.onEvent((e) => events.push(e));
+      await driver.start(launch({}, "claude"));
+      try {
+        await driver.prompt("agt_1", "brief");
+        const settled = events.length;
+        fake.wireQuota({
+          pools: [
+            {
+              poolId: "plan",
+              meters: [
+                {
+                  meterId: "seven_day",
+                  window: "P7D",
+                  usedPercent: 20,
+                  resetsAt: at,
+                },
+              ],
+            },
+          ],
+        });
+        fake.wireQuota({ pools: [] });
+        await vi.waitFor(() =>
+          expect(events.slice(settled)).toMatchObject([
+            {
+              type: "session_info",
+              quota: {
+                engine: "claude",
+                windows: [{ kind: "weekly", usedPercent: 20, resetsAt: at }],
+              },
+            },
+            { type: "session_info", quota: { engine: "claude", windows: [] } },
+          ])
+        );
+      } finally {
+        await driver.stop("agt_1");
+      }
+    });
+
+    it("refreshes once on a pushed snapshot without blocking or reusing it on later turns", async () => {
+      const quotaStatus = vi.fn(async () => ({ pools: [] }));
+      const fake = createFakeAcpAgent({
+        quotaStatus,
+        turn: async (text) => {
+          if (text === "first") {
+            fake.wireQuota(status);
+            fake.wireQuota(status);
+          }
+          if (text === "second") fake.wireQuota({ pools: "bad" });
+          if (text === "third")
+            throw new acp.RequestError(-32003, "Blocked", ref);
+          if (text === "fourth")
+            throw acp.RequestError.internalError(
+              { errorKind: "rate_limit" },
+              "Throttled"
+            );
+          return "end_turn";
+        },
+      });
+      const { driver } = driverWith(fake);
+      const events: DriverEvent[] = [];
+      driver.onEvent((e) => events.push(e));
+      await driver.start(launch({}, "codex"));
+      try {
+        await driver.prompt("agt_1", "first");
+        expect(events.at(-1)).toMatchObject({
+          stopReason: "end_turn",
+          quota: { engine: "codex", observedAt: expect.any(String) },
+        });
+        await driver.prompt("agt_1", "second");
+        expect(events.at(-1)).not.toHaveProperty("quota");
+        await expect(driver.prompt("agt_1", "third")).rejects.toThrow(
+          "Blocked"
+        );
+        expect(events.at(-1)).not.toHaveProperty("resetsAt");
+        await expect(driver.prompt("agt_1", "fourth")).rejects.toThrow(
+          "Throttled"
+        );
+        expect(events.at(-1)).toMatchObject({ errorKind: "rate_limited" });
+        expect(events.at(-1)).not.toHaveProperty("quota");
+        expect(quotaStatus).toHaveBeenCalledTimes(1);
+      } finally {
+        await driver.stop("agt_1");
+      }
+    });
+  });
+
   it("a turn the adapter failed with an errorKind carries it apart from the message", async () => {
     const fake = createFakeAcpAgent({
       turn: async () => {
@@ -994,6 +1257,28 @@ describe("AcpDriver", () => {
       /definitely-not-a-real-binary-xyz was not found on PATH \([^)]+\); configure PATH in the login shell profile/
     );
   });
+
+  it.each([
+    ["claude", "thread_active_writer"],
+    ["codex", "thread_active_writer"],
+    ["codex", "model_provider_mismatch"],
+    ["codex", "model_provider_not_configured"],
+    ["codex", "model_provider_policy_conflict"],
+  ] as const)(
+    "keeps %s history on a %s resume refusal",
+    async (engine, reason) => {
+      const fake = createFakeAcpAgent({
+        resumeError: new acp.RequestError(-32602, "Session unavailable", {
+          reason,
+        }),
+      });
+      const { driver } = driverWith(fake);
+      await expect(
+        driver.start(launch({ sessionId: "saved" }, engine))
+      ).rejects.toThrow("Session unavailable");
+      expect(fake.seen.newSession).toHaveLength(0);
+    }
+  );
 
   it("falls back to a new session when the stored one cannot be resumed", async () => {
     const fake = createFakeAcpAgent({ resumeFails: true });

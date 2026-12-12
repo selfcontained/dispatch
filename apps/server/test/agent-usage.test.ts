@@ -200,6 +200,53 @@ describe("loadAgentUsage", () => {
 });
 
 describe("toAgentConfigOptions", () => {
+  it("shares speed and recommendations without exposing model discovery metadata", () => {
+    const options = toAgentConfigOptions([
+      {
+        id: "fast-mode",
+        name: "Fast",
+        kind: "select",
+        role: "other",
+        category: "speed",
+        description: "Increased usage",
+        current: "off",
+        choices: [
+          { value: "on", name: "On" },
+          { value: "off", name: "Off" },
+        ],
+      },
+      {
+        id: "model",
+        name: "Model",
+        kind: "select",
+        role: "model",
+        current: "a",
+        choices: [
+          {
+            value: "a",
+            name: "Model A",
+            reasoningEfforts: { values: ["low"] },
+          },
+        ],
+      },
+      {
+        id: "effort",
+        name: "Effort",
+        kind: "select",
+        role: "effort",
+        current: "low",
+        choices: [{ value: "low", name: "Low", recommended: true }],
+      },
+    ]);
+    expect(options[0]).toMatchObject({
+      category: "speed",
+      description: "Increased usage",
+      currentValue: "off",
+    });
+    expect(options[1]?.choices).toEqual([{ value: "a", name: "Model A" }]);
+    expect(options[2]?.choices[0]?.recommended).toBe(true);
+  });
+
   it("flattens grouped choices and keeps only selects", () => {
     const options = [
       {

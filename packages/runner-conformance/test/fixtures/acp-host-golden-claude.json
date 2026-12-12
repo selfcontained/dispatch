@@ -35,7 +35,7 @@
             "jetbrains": {
               "air": {
                 "version": 1,
-                "capabilities": ["asyncTasks"]
+                "capabilities": ["asyncTasks", "sessionWriterGuard"]
               }
             }
           }

@@ -1,10 +1,13 @@
 import type { Stream, AnyMessage } from "@agentclientprotocol/sdk";
 import { z } from "zod";
 
-// Only this extension is negotiated. Native subagent routing remains unchanged.
-export const backgroundCapability = {
-  jetbrains: { air: { version: 1, capabilities: ["asyncTasks"] } },
-};
+// Native subagent routing remains unchanged. Only Claude opts in to the
+// shared-session writer guard; Codex already checks for active writers.
+export function backgroundCapability(engine: "claude" | "codex") {
+  const capabilities = ["asyncTasks"];
+  if (engine === "claude") capabilities.push("sessionWriterGuard");
+  return { jetbrains: { air: { version: 1, capabilities } } };
+}
 
 const id = z.string().min(1).max(512);
 const text = z.string().max(4096);

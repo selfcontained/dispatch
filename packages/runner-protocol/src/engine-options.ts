@@ -40,20 +40,31 @@ export function modelOptionOf(
   const option = options.find((o) => o.kind === "select" && o.role === "model");
   if (!option || option.kind !== "select") return null;
   const choices: EngineModelChoice[] = [];
-  const add = (o: { value: string; name: string }, group?: string) => {
+  const add = (o: (typeof option.choices)[number]) => {
     // The picker has its own "Default" (no override); the engine's entry
     // for the same thing would be a second one.
     if (o.value === "default") return;
     // A grouped choice is named within its group ("GPT" › "6 Astra"); the
     // flat list needs the whole name.
+    const { group, reasoningEfforts } = o;
     const name = modelLabel(o.value, o.name);
     const label =
       group && !name.toLowerCase().startsWith(group.toLowerCase())
         ? `${group} ${name}`
         : name;
-    choices.push({ id: o.value, label });
+    choices.push({
+      id: o.value,
+      label,
+      ...(reasoningEfforts && {
+        effort: reasoningEfforts.values.map((value) => ({
+          value,
+          name: value.charAt(0).toUpperCase() + value.slice(1),
+          ...(value === reasoningEfforts.recommended && { recommended: true }),
+        })),
+      }),
+    });
   };
-  for (const entry of option.choices) add(entry, entry.group);
+  for (const entry of option.choices) add(entry);
   const current = option.current;
   return { current, choices };
 }
@@ -65,10 +76,11 @@ export function engineEffortOption(options: readonly SessionSetting[]) {
   return effortOption?.kind === "select"
     ? effortOption.choices
         .filter((c) => c.value !== "default")
-        .map(({ value, name, description }) => ({
+        .map(({ value, name, description, recommended }) => ({
           value,
           name,
           ...(description ? { description } : {}),
+          ...(recommended && { recommended }),
         }))
     : [];
 }

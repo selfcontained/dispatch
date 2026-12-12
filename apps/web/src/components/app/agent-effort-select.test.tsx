@@ -44,6 +44,26 @@ describe("AgentEffortSelect", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Default" }));
     expect(onChange).toHaveBeenLastCalledWith(null);
   });
+  it("keeps the provider recommendation separate from the selected Persistent level", async () => {
+    choices.mockReturnValue([
+      { value: "medium", name: "Medium", recommended: true },
+      { value: "persistent", name: "Persistent" },
+    ]);
+    const onChange = vi.fn();
+    render(
+      <AgentEffortSelect value={null} onChange={onChange} agentType="codex" />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Effort: Default" }));
+    expect(screen.getByText("Medium recommended")).toBeTruthy();
+    expect(screen.getByText(/higher usage/i)).toBeTruthy();
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("radio", { name: "Persistent" }));
+    expect(onChange).toHaveBeenCalledWith("persistent");
+    await waitFor(() =>
+      expect(screen.queryByRole("radio", { name: "Persistent" })).toBeNull()
+    );
+  });
+
   it("shows workload choices without enabling the native catalog query", () => {
     choices.mockReturnValue([{ value: "native", name: "Native effort" }]);
     render(

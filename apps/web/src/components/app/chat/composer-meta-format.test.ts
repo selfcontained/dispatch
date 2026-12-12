@@ -13,6 +13,7 @@ import {
   formatResetExpiryDate,
   hasExpiringResets,
   resetExpiresSoon,
+  speedOptions,
   pickableOptions,
   reportAge,
   resetsIn,
@@ -39,6 +40,38 @@ describe("pickableOptions", () => {
       option("thought", "thought_level"),
     ]);
     expect(picked.map((o) => o.id)).toEqual(["model", "reasoning_effort"]);
+  });
+});
+
+describe("speedOptions", () => {
+  const fast = {
+    ...option("fast", "speed", "off"),
+    choices: [
+      { value: "on", name: "On" },
+      { value: "off", name: "Off" },
+    ],
+  };
+  it("only offers the advertised on/off tiers", () => {
+    expect(speedOptions([fast])).toEqual({
+      fast,
+      active: undefined,
+      ultra: undefined,
+    });
+    expect(
+      speedOptions([{ ...fast, id: "ultrafast-mode", currentValue: "on" }])
+    ).toMatchObject({
+      active: { id: "ultrafast-mode" },
+      ultra: { id: "ultrafast-mode" },
+      fast: undefined,
+    });
+    expect(
+      speedOptions([
+        { ...fast, id: "unrelated" },
+        { ...fast, category: null },
+        { ...fast, currentValue: "unknown" },
+        option("fast-mode", "speed", "on"),
+      ])
+    ).toBeNull();
   });
 });
 

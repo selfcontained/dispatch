@@ -40,6 +40,8 @@ export function createFakeAcpAgent(
       params: Record<string, unknown>
     ) => Promise<Record<string, unknown>>;
     resumeFails?: boolean;
+    resumeError?: Error;
+    quotaStatus?: () => Promise<Record<string, unknown>>;
     sessionError?: Error;
     /** Commands advertised right after a session opens. */
     commands?: acp.AvailableCommand[];
@@ -121,6 +123,7 @@ export function createFakeAcpAgent(
         protocolVersion: acp.PROTOCOL_VERSION,
         agentInfo: { name: "fake-acp-agent", version: "0.0.0" },
         agentCapabilities: {
+          ...(opts.quotaStatus && { quota: {} }),
           mcpCapabilities: { http: true },
           promptCapabilities: { image: opts.supportsImages ?? false },
           sessionCapabilities: { close: {}, resume: {} },
@@ -146,6 +149,8 @@ export function createFakeAcpAgent(
       };
     },
     async extMethod(method, params) {
+      if (method === "quota/status" && opts.quotaStatus)
+        return opts.quotaStatus();
       if (method === "_dispatch/mcpInventory" && opts.inventory)
         return opts.inventory(params);
       if (method !== "_session/steering" || !opts.steer)
@@ -165,6 +170,7 @@ export function createFakeAcpAgent(
     },
     async resumeSession(params) {
       seen.resumeSession.push(params);
+      if (opts.resumeError) throw opts.resumeError;
       if (opts.resumeFails) throw new Error("unknown session");
       announce(params.sessionId);
       return { configOptions: opts.configOptions ?? [] };
@@ -232,6 +238,14 @@ export function createFakeAcpAgent(
   connection = new acp.AgentSideConnection(() => agent, stream);
   return {
     child: child as unknown as typeof child & ChildProcessLike,
+    wireQuota: (params: unknown) =>
+      fromAgent.write(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          method: "quota/status_update",
+          params,
+        }) + "\n"
+      ),
     wireUpdate: (sessionId: string, update: unknown) =>
       fromAgent.write(
         JSON.stringify({

@@ -19,20 +19,24 @@ export function toAgentConfigOptions(
       {
         id: option.id,
         name: option.name,
+        ...(option.category === "speed" &&
+          option.description && { description: option.description }),
         category:
           option.role === "other"
-            ? null
+            ? (option.category ?? null)
             : option.role === "effort"
               ? "thought_level"
               : option.role,
         currentValue: option.current,
-        choices: option.choices.filter(
-          (c) =>
-            option.role !== "model" ||
-            !disabledModels.length ||
-            c.value === option.current ||
-            !disabledModels.includes(c.value)
-        ),
+        choices: option.choices
+          .filter(
+            (c) =>
+              option.role !== "model" ||
+              !disabledModels.length ||
+              c.value === option.current ||
+              !disabledModels.includes(c.value)
+          )
+          .map(({ reasoningEfforts: _metadata, ...choice }) => choice),
       },
     ];
   });

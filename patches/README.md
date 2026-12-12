@@ -17,7 +17,7 @@ release checks the stack at event time.
 
 ## Package-manager compatibility
 
-Both ACP adapter patches (`claude-agent-acp@0.108.0`, `codex-acp@2.7.0`) are
+Both ACP adapter patches (`claude-agent-acp@0.117.1`, `codex-acp@2.14.1`) are
 declared in both package.json (pnpm 9 / CI) and pnpm-workspace.yaml (newer
 pnpm), matching this repository's package-manager compatibility convention.
 
@@ -44,10 +44,10 @@ the response shape the driver already expects.
 
 ## Claude steering priority and withdrawal
 
-Claude Code delivers a steer at priority `now` by default, which aborts the
-running cycle. The patch uses `next`, so a steer folds in after the current tool
-batch without aborting a running tool, and the reply arrives as a split response.
-`later` is kept while a permission/elicitation callback is open (IJAI-1191).
+Claude ACP 0.117.0 adopted `next` for ordinary steering. A steer folds in
+after the current tool batch and the reply arrives as a split response.
+The adapter uses `later` while a permission or elicitation callback is open.
+Dispatch leaves that priority choice to upstream.
 
 Because a `next` steer can sit queued in Claude Code, Stop withdraws queued steers
 (`cancelAsyncMessage`) before interrupting, under one shared time budget, and
@@ -66,13 +66,15 @@ The UUID identifies the delivery attempt, independently of message text. This is
 an observation from the runtime, not a claim that the model understood or obeyed
 the message.
 
-- Codex forwards the ID as `turn/start.clientUserMessageId` or `turn/steer.clientUserMessageId` and reports it only
-  when a live `item/started` user-message item returns that `clientId`. Since
-  2.5.0 upstream mints its own `clientUserMessageId` for steers (and matches the
-  landing with `isInsertedUserMessage`); the patch substitutes the Dispatch
-  receipt UUID there and on the prompt's `turn/start`, so upstream's own landing
-  tracking and Dispatch's receipt share one id. This occurs
-  when pending input enters the turn, potentially after an outstanding tool call.
+- Codex forwards the ID as `turn/start.clientUserMessageId` or
+  `turn/steer.clientUserMessageId` and reports it only when a live
+  `item/started` user message returns that `clientId`. The adapter's
+  own insertion ID takes precedence when present. The 2.14.1 steering queue
+  uses the Dispatch receipt UUID for ordinary v1 requests, so the adapter's
+  landing tracking and Dispatch's receipt share an ID. While cancellation,
+  compaction or review prevents injection, upstream returns `promptRequired`
+  and Dispatch owns the follow-up. Effort and speed travel with the turn
+  independently of the steering request.
 - Claude assigns the UUID to the streamed user message and reports pickup when
   the SDK echoes that UUID from a queued prompt or the current turn's `steeredEchoes` set. For normal prompts, a CLI `command_lifecycle.started` frame naming the same UUID also confirms pickup, covering missing echoes. Queued/terminal frames and unrelated IDs never produce receipts.
 

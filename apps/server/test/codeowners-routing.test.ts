@@ -31,11 +31,11 @@ const cases: [string, string[]][] = [
   ],
   ["apps/server/test/events-routes.test.ts", ["agent-runtime-owner"]],
   [
-    "patches/@agentclientprotocol__claude-agent-acp@0.108.0.patch",
+    "patches/@agentclientprotocol__claude-agent-acp@0.117.1.patch",
     ["agent-runtime-owner"],
   ],
   [
-    "patches/@agentclientprotocol__codex-acp@2.7.0.patch",
+    "patches/@agentclientprotocol__codex-acp@2.14.1.patch",
     ["agent-runtime-owner"],
   ],
   [

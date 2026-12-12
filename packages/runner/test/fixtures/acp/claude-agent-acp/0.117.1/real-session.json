@@ -1,0 +1,261 @@
+{
+  "provenance": {
+    "kind": "real",
+    "engine": "claude",
+    "recordedAt": "2026-12-12",
+    "model": "haiku",
+    "notes": "Isolated live ACP driver. File edit after steering, reply, usage and settings excerpts. Paths and IDs anonymized. See ../../README.md."
+  },
+  "initialize": {
+    "protocolVersion": 1,
+    "agentInfo": {
+      "name": "@agentclientprotocol/claude-agent-acp",
+      "title": "Claude Agent",
+      "version": "0.117.1"
+    }
+  },
+  "notifications": [
+    {
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "edit-1",
+        "title": "Edit",
+        "kind": "edit",
+        "status": "pending",
+        "content": [],
+        "locations": []
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "edit-1",
+        "content": [
+          {
+            "type": "diff",
+            "path": "/workspace/check.txt",
+            "oldText": "BEFORE",
+            "newText": "STEERED"
+          }
+        ]
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "edit-1",
+        "status": "completed"
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "STEERED"
+        },
+        "messageId": "reply-1"
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "usage_update",
+        "used": 53993,
+        "size": 1000000,
+        "cost": {
+          "amount": 0.012889190000000002,
+          "currency": "USD"
+        }
+      }
+    }
+  ],
+  "configResponses": [
+    [
+      {
+        "id": "fast",
+        "name": "Fast mode",
+        "description": "Faster responses on supported models",
+        "category": "speed",
+        "type": "select",
+        "currentValue": "off",
+        "options": [
+          {
+            "value": "off",
+            "name": "Off"
+          },
+          {
+            "value": "on",
+            "name": "On"
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "id": "model",
+        "name": "Model",
+        "description": "AI model to use",
+        "category": "model",
+        "type": "select",
+        "currentValue": "haiku",
+        "options": [
+          {
+            "value": "haiku",
+            "name": "Haiku 5.5",
+            "description": "Fastest for quick answers",
+            "_meta": {
+              "jetbrains": {
+                "air": {
+                  "version": 1,
+                  "reasoningEfforts": {
+                    "values": ["low", "medium", "high", "xhigh", "max"],
+                    "recommended": "medium"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "effort",
+        "name": "Effort",
+        "description": "Available effort levels for this model",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "low",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          }
+        ]
+      }
+    ]
+  ],
+  "promptResponses": [
+    {
+      "stopReason": "end_turn",
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 955,
+        "cachedReadTokens": 147139,
+        "cachedWriteTokens": 53985,
+        "totalTokens": 202087
+      }
+    }
+  ],
+  "expected": [
+    {
+      "type": "tool_call",
+      "id": "edit-1",
+      "title": "Edit",
+      "kind": "edit",
+      "status": "pending",
+      "content": [],
+      "locations": []
+    },
+    {
+      "type": "tool_call_update",
+      "id": "edit-1",
+      "content": [
+        {
+          "type": "diff",
+          "path": "/workspace/check.txt",
+          "oldText": "BEFORE",
+          "newText": "STEERED"
+        }
+      ]
+    },
+    {
+      "type": "tool_call_update",
+      "id": "edit-1",
+      "status": "completed"
+    },
+    {
+      "type": "message_chunk",
+      "stream": "assistant",
+      "messageId": "reply-1",
+      "part": {
+        "type": "text",
+        "text": "STEERED"
+      }
+    },
+    {
+      "type": "context_usage",
+      "used": 53993,
+      "size": 1000000,
+      "cost": {
+        "amount": 0.012889190000000002,
+        "currency": "USD"
+      }
+    }
+  ],
+  "expectedSettings": [
+    [
+      {
+        "id": "fast",
+        "name": "Fast mode",
+        "description": "Faster responses on supported models",
+        "kind": "select",
+        "role": "other",
+        "current": "off",
+        "choices": [
+          {
+            "value": "off",
+            "name": "Off"
+          },
+          {
+            "value": "on",
+            "name": "On"
+          }
+        ],
+        "category": "speed"
+      }
+    ],
+    [
+      {
+        "id": "model",
+        "name": "Model",
+        "description": "AI model to use",
+        "kind": "select",
+        "role": "model",
+        "current": "haiku",
+        "choices": [
+          {
+            "value": "haiku",
+            "name": "Haiku 5.5",
+            "description": "Fastest for quick answers",
+            "reasoningEfforts": {
+              "values": ["low", "medium", "high", "xhigh", "max"],
+              "recommended": "medium"
+            }
+          }
+        ]
+      },
+      {
+        "id": "effort",
+        "name": "Effort",
+        "description": "Available effort levels for this model",
+        "kind": "select",
+        "role": "effort",
+        "current": "low",
+        "choices": [
+          {
+            "value": "low",
+            "name": "Low"
+          }
+        ]
+      }
+    ]
+  ],
+  "expectedUsage": [
+    {
+      "inputTokens": 8,
+      "outputTokens": 955,
+      "cachedReadTokens": 147139,
+      "cachedWriteTokens": 53985,
+      "totalTokens": 202087
+    }
+  ]
+}

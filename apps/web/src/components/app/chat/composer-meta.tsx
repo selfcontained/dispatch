@@ -31,6 +31,8 @@ import { cn } from "@/lib/utils";
 import {
   contextRemainingPercent,
   hasExpiringResets,
+  remainingPercent,
+  reportAge,
 } from "./composer-meta-format";
 
 /**
@@ -128,6 +130,8 @@ export function ComposerMeta({
             <PlansChip
               visibleEngines={visibleEngines}
               requestedScope={agent.engineScope}
+              quota={agent.status === "running" ? usage?.quota : undefined}
+              refreshSession={agent.status === "running" ? refresh : undefined}
             />
           </div>
           {/* The runner ends the row; a single-runner setup needs no slot. */}
@@ -208,9 +212,13 @@ const ENGINES: ProviderPlan["engine"][] = ["codex", "claude", "antigravity"];
 function PlansChip({
   visibleEngines,
   requestedScope,
+  quota,
+  refreshSession,
 }: {
   visibleEngines: ProviderPlan["engine"][];
   requestedScope?: EngineScope;
+  quota?: AgentUsageResponse["quota"];
+  refreshSession?: () => void;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
   // Read once on mount (including a closed chip), then use the shared cache.
@@ -219,6 +227,7 @@ function PlansChip({
   const plans = useScopedProviderUsage(scope, true, open);
   const { isStale, refetch } = plans;
   const now = useNow(true);
+  const account = plans.data?.providers.find((p) => p.engine === quota?.engine);
   const expiring =
     plans.configured !== false &&
     (plans.data?.providers ?? []).some(
@@ -233,6 +242,8 @@ function PlansChip({
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
+        // A quota push can land after the last turn's usage was read.
+        if (next) void refreshSession?.();
         // Preserve the old open-time stale refresh without forcing a provider read.
         if (next && plans.configured !== false && isStale) void refetch();
       }}
@@ -279,8 +290,51 @@ function PlansChip({
           configured={plans.configured}
           visibleEngines={visibleEngines}
         />
+        {quota &&
+          plans.configured !== false &&
+          visibleEngines.includes(quota.engine) &&
+          (account?.unavailableReason ||
+            !account?.windows.length ||
+            account.source === "local") &&
+          (!account?.observedAt ||
+            Date.parse(quota.observedAt) > Date.parse(account.observedAt)) && (
+            <SessionPlanReading quota={quota} now={now} />
+          )}
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** An ACP snapshot cannot identify the signed-in account used for a reset.
+ * Keep it separate from the provider report and its controls. */
+function SessionPlanReading({
+  quota,
+  now,
+}: {
+  quota: NonNullable<AgentUsageResponse["quota"]>;
+  now: number;
+}) {
+  const age = reportAge(quota.observedAt, "local", now);
+  const windows = quota.windows.filter(
+    (w) => !w.resetsAt || Date.parse(w.resetsAt) > now
+  );
+  if (!age || !windows.length) return null;
+  return (
+    <div
+      className="space-y-1 px-1 text-label-sm tabular-nums"
+      data-testid="session-plan-reading"
+    >
+      <div className="flex justify-between gap-2 text-muted-foreground">
+        <span>{quota.engine === "claude" ? "Claude" : "Codex"} session</span>
+        <span>{age}</span>
+      </div>
+      {windows.map((w) => (
+        <div key={w.kind} className="flex justify-between gap-2">
+          <span>{w.kind === "weekly" ? "Weekly" : "5-hour"}</span>
+          <span>{remainingPercent(w.usedPercent)}% left</span>
+        </div>
+      ))}
+    </div>
   );
 }
 

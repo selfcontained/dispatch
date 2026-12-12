@@ -4390,6 +4390,128 @@ describe("AgentManager", () => {
       expect(await activityOf(agent.id)).toBe("idle");
     });
 
+    it("shows a late session quota until it is cleared, without changing activity", async () => {
+      const agent = await running();
+      const quota = {
+        engine: "claude" as const,
+        observedAt: new Date().toISOString(),
+        windows: [{ kind: "weekly" as const, usedPercent: 10 }],
+      };
+      await runtime.emit(
+        agent.id,
+        { type: "session_info", agentId: agent.id, quota },
+        1
+      );
+      expect(manager.getSessionQuota(agent.id)).toEqual(quota);
+      expect(await activityOf(agent.id)).toBe("idle");
+      await runtime.emit(
+        agent.id,
+        {
+          type: "session_info",
+          agentId: agent.id,
+          quota: { ...quota, windows: [] },
+        },
+        2
+      );
+      expect(manager.getSessionQuota(agent.id)).toBeUndefined();
+      expect(await activityOf(agent.id)).toBe("idle");
+    });
+
+    it("keeps the last session reading and refreshes on a new rejection without a snapshot", async () => {
+      const agent = await running();
+      const notify = vi.fn();
+      manager.onQuotaUpdated(notify);
+      const old = "2001-01-01T00:00:00Z";
+      const quota = {
+        engine: "claude" as const,
+        observedAt: old,
+        windows: [
+          { kind: "five_hour" as const, usedPercent: 55 },
+          { kind: "weekly" as const, usedPercent: 100 },
+        ],
+      };
+      for (const [i, quotaRejectedAt] of [
+        old,
+        new Date().toISOString(),
+      ].entries()) {
+        await runtime.emit(
+          agent.id,
+          {
+            type: "turn",
+            agentId: agent.id,
+            origin: "prompt",
+            state: "started",
+            text: "x",
+          },
+          i * 2 + 1
+        );
+        await runtime.emit(
+          agent.id,
+          {
+            type: "turn",
+            agentId: agent.id,
+            state: "settled",
+            error: "Limit reached",
+            errorKind: "quota_exhausted",
+            quotaRejectedAt,
+            ...(i === 0 && { quota }),
+          },
+          i * 2 + 2
+        );
+        expect(manager.getSessionQuota(agent.id)).toEqual(quota);
+        expect(notify).toHaveBeenCalledTimes(i);
+      }
+      expect(notify).toHaveBeenCalledWith(defaultRunnerId(), true);
+    });
+
+    it("refreshes the right runner only for fresh quota changes and saves absolute resets", async () => {
+      const agent = await running();
+      const notify = vi.fn();
+      manager.onQuotaUpdated(notify);
+      const resetsAt = "2099-03-09T12:00:00.000Z";
+      for (const [i, at] of [
+        "2001-01-01T00:00:00Z",
+        new Date().toISOString(),
+        new Date().toISOString(),
+      ].entries()) {
+        await runtime.emit(
+          agent.id,
+          {
+            type: "turn",
+            agentId: agent.id,
+            origin: "prompt",
+            state: "started",
+            text: "x",
+          },
+          i * 2 + 1
+        );
+        await runtime.emit(
+          agent.id,
+          {
+            type: "turn",
+            agentId: agent.id,
+            state: "settled",
+            quota: { engine: "codex", observedAt: at, windows: [] },
+            ...(i === 2
+              ? {
+                  error: "Blocked",
+                  errorKind: "quota_exhausted" as const,
+                  resetsAt,
+                }
+              : {}),
+          },
+          i * 2 + 2
+        );
+      }
+      expect(notify.mock.calls).toEqual([
+        [defaultRunnerId(), false],
+        [defaultRunnerId(), true],
+      ]);
+      expect((await manager.getAgent(agent.id))?.usageLimit?.resetsAt).toBe(
+        resetsAt
+      );
+    });
+
     it("reads blocked by usage limit, with the engine's reset, until another turn runs", async () => {
       const agent = await running();
       await runtime.emit(

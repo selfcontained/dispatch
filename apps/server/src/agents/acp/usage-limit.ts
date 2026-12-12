@@ -1,11 +1,11 @@
+import { z } from "zod/v4";
+
 /**
- * A turn the provider's usage limit stopped, read from the engine's own words.
+ * A turn stopped by a provider usage limit.
  *
- * Engines report a spent quota differently: Claude's adapter tags the error
- * (`usage_limit` → `quota_exhausted`); Antigravity fails the turn with, or
- * replies with, the provider's text ("RESOURCE_EXHAUSTED (code 429):
- * Individual quota reached… Resets in 4h8m12s."). Nothing here polls: the
- * verdict and the reset time come from that one message when the turn ends.
+ * ACP quota errors arrive as `quota_exhausted` and can supply an absolute
+ * reset time. Older adapters and Antigravity can instead supply a relative
+ * time in the error or a short notice at the end of a reply.
  */
 export const QUOTA_EXHAUSTED = "quota_exhausted";
 
@@ -20,6 +20,7 @@ const PROVIDER_LIMIT =
 const NOTICE_REPLY =
   /^(?:[^\n:]{0,80}error[^\n:]{0,80}:\s*)?(?:individual quota reached|(?:you(?:'ve|\s+have)\s+)?(?:reached|exhausted|hit)\s+your\s+(?:\w+\s+)?(?:quota|usage limit))|RESOURCE_EXHAUSTED \(code 429\)\.?$/i;
 const RESETS_IN = /\bresets?\s+in\s+((?:\d+\s*[dhms]\s*)+)/i;
+const ABSOLUTE_RESET = z.iso.datetime({ offset: true });
 /** A notice is a short message of its own, not part of an answer. */
 const NOTICE_MAX_CHARS = 600;
 const MESSAGE_MAX_CHARS = 300;
@@ -72,6 +73,7 @@ export type UsageLimitStop = {
 export function usageLimitStop(input: {
   error?: string | null;
   errorKind?: string | null;
+  resetsAt?: string;
   reply?: string | null;
   endedAt: string;
 }): UsageLimitStop | null {
@@ -95,13 +97,17 @@ export function usageLimitStop(input: {
     source = reply;
   }
   if (!source) return null;
-  const resetMs = parseResetIn(source);
-  const endedMs = Date.parse(input.endedAt);
+  const absolute = ABSOLUTE_RESET.safeParse(input.resetsAt);
+  const resetMs = absolute.success ? null : parseResetIn(source);
+  const date = new Date(
+    absolute.success
+      ? absolute.data
+      : resetMs !== null
+        ? Date.parse(input.endedAt) + resetMs
+        : NaN
+  );
   return {
     message: noticeLine(source),
-    resetsAt:
-      resetMs !== null && Number.isFinite(endedMs)
-        ? new Date(endedMs + resetMs).toISOString()
-        : null,
+    resetsAt: Number.isFinite(date.getTime()) ? date.toISOString() : null,
   };
 }

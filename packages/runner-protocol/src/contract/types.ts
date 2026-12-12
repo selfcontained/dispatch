@@ -293,6 +293,7 @@ export const engineChoice = object({
   value: string,
   name: string,
   description: optional(string),
+  recommended: optional(boolean),
 });
 export const engineModels = object({
   current: optional(string),

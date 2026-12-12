@@ -22,6 +22,29 @@ export function pickableOptions(
   return [...model.slice(0, 1), ...effort.slice(0, 1)];
 }
 
+/** ACP v1 exposes speed as mutually exclusive switches. Activating a tier
+ * clears the old one in the adapter, so even a tier change is one write. */
+export function speedOptions(options: readonly AgentConfigOption[]) {
+  const tiers = options.filter(
+    (option) =>
+      option.category === "speed" &&
+      ["fast", "fast-mode", "ultrafast-mode"].includes(option.id) &&
+      ["on", "off"].includes(option.currentValue) &&
+      ["on", "off"].every((value) =>
+        option.choices.some((c) => c.value === value)
+      )
+  );
+  const fast = tiers.find((o) => o.id === "fast" || o.id === "fast-mode");
+  const ultra = tiers.find((o) => o.id === "ultrafast-mode");
+  if (!fast && !ultra) return null;
+  const active = tiers.find((o) => o.currentValue === "on");
+  return {
+    active,
+    fast,
+    ultra,
+  };
+}
+
 export function choiceName(
   option: AgentConfigOption | undefined
 ): string | null {

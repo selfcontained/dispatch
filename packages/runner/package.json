@@ -27,8 +27,8 @@
     "src"
   ],
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.108.0",
-    "@agentclientprotocol/codex-acp": "2.7.0",
+    "@agentclientprotocol/claude-agent-acp": "0.117.1",
+    "@agentclientprotocol/codex-acp": "2.14.1",
     "@agentclientprotocol/sdk": "1.8.0",
     "@dispatch/runner-client": "workspace:*",
     "@dispatch/runner-protocol": "workspace:*",
