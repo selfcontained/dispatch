@@ -13,6 +13,7 @@ const runnerQueryPrefixes = [
   "runner-connect-instructions",
   "runner-pairing-requests",
   "runner-installer",
+  "codex-auto-reset",
 ];
 
 /**

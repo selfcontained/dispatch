@@ -48,7 +48,10 @@ const plan: ProviderPlan = {
   },
 };
 
-function renderButton(providerPlan = plan) {
+function renderButton(
+  providerPlan = plan,
+  options: { seedAutoReset?: boolean } = { seedAutoReset: true }
+) {
   const client = runnerQueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -56,6 +59,14 @@ function renderButton(providerPlan = plan) {
     providers: [providerPlan],
     codexResetAccount: "account",
   });
+  if (options.seedAutoReset !== false) {
+    client.setQueryDefaults(["codex-auto-reset"], { staleTime: Infinity });
+    client.setQueryData(["codex-auto-reset", "fixture-default"], {
+      enabled: false,
+      leadTimeMinutes: 30,
+      lastAttempt: null,
+    });
+  }
   return render(
     <QueryClientProvider client={client}>
       <UseResetButton
@@ -399,6 +410,8 @@ describe("Codex expiry reminder", () => {
         ([url, init]) =>
           url ===
             "/api/v1/engine-management/inventory?runnerId=fixture-default" ||
+          (url === "/api/v1/runners/fixture-default/usage/codex/auto-reset" &&
+            !init?.method) ||
           (url === "/api/v1/engine-management/operations" &&
             JSON.parse(String(init?.body)).operation.type === "provider_usage")
       )
@@ -527,6 +540,98 @@ describe("the usage chip on a runner agent", () => {
       }
     }
   );
+});
+
+describe("UseResetButton auto-apply toggle", () => {
+  it("loads auto-reset state, toggles it via PUT, and renders lastAttempt status", async () => {
+    apiMock.mockImplementation(async (url, init) => {
+      if (url === "/api/v1/runners/fixture-default/usage/codex/auto-reset") {
+        if (init?.method === "PUT") {
+          const body = JSON.parse(String(init.body)) as { enabled: boolean };
+          return {
+            enabled: body.enabled,
+            leadTimeMinutes: 30,
+            lastAttempt: {
+              at: new Date().toISOString(),
+              status: "applied",
+              windowsReset: 2,
+            },
+          };
+        }
+        return {
+          enabled: false,
+          leadTimeMinutes: 30,
+          lastAttempt: null,
+        };
+      }
+      return undefined;
+    });
+
+    renderButton(plan, { seedAutoReset: false });
+    const toggle = await screen.findByTestId("usage-codex-auto-reset-switch");
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(toggle);
+
+    await waitFor(() =>
+      expect(toggle.getAttribute("aria-checked")).toBe("true")
+    );
+    expect(
+      screen.getByTestId("usage-codex-auto-reset-status").textContent
+    ).toContain("2 windows reset");
+    expect(apiMock).toHaveBeenCalledWith(
+      "/api/v1/runners/fixture-default/usage/codex/auto-reset",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ enabled: true }),
+      })
+    );
+  });
+
+  it("shows a loading placeholder while pending and an error with Retry on failure instead of an unchecked switch", async () => {
+    let resolveFirst!: () => void;
+    let rejectFirst!: (err: Error) => void;
+    let attempt = 0;
+    apiMock.mockImplementation(async (url) => {
+      if (url === "/api/v1/runners/fixture-default/usage/codex/auto-reset") {
+        attempt += 1;
+        if (attempt === 1) {
+          return new Promise((_, reject) => {
+            rejectFirst = reject;
+            resolveFirst = () => undefined;
+          });
+        }
+        return {
+          enabled: true,
+          leadTimeMinutes: 30,
+          lastAttempt: null,
+        };
+      }
+      return undefined;
+    });
+
+    renderButton(plan, { seedAutoReset: false });
+
+    // While pending, never show an interactive unchecked switch.
+    expect(screen.getByTestId("usage-codex-auto-reset-loading")).toBeTruthy();
+    expect(screen.queryByTestId("usage-codex-auto-reset-switch")).toBeNull();
+
+    // When GET fails, show error + Retry without falsely presenting it as off.
+    await act(async () => {
+      rejectFirst(new Error("runner unavailable"));
+    });
+    expect(resolveFirst).toBeTruthy();
+    const retry = await screen.findByTestId("usage-codex-auto-reset-retry");
+    expect(
+      screen.getByTestId("usage-codex-auto-reset-error").textContent
+    ).toContain("Couldn’t load setting");
+    expect(screen.queryByTestId("usage-codex-auto-reset-switch")).toBeNull();
+
+    // Retrying loads the runner's actual enabled:true state.
+    fireEvent.click(retry);
+    const toggle = await screen.findByTestId("usage-codex-auto-reset-switch");
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+  });
 });
 
 function runnerQueryClient(

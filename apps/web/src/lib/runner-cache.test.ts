@@ -13,6 +13,7 @@ it("invalidates all cached runner variants without replacing unrelated data", ()
     ["engine-login", "codex", "runner-a"],
     ["plugin", "status", "runner-a"],
     ["runner-github-account", "runner-a"],
+    ["codex-auto-reset", "runner-a"],
   ];
   const untouched = [
     ["templates"],

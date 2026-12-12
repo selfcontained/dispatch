@@ -4,14 +4,16 @@ import {
   PlanLimitsTableSkeleton,
 } from "@/components/app/chat/plan-limits-panel";
 import { Spinner } from "@/components/ui/spinner";
-import type {
-  AgentUsageResponse,
-  PlanLimitResets,
-  PlanWindow,
-  ProviderPlan,
+import {
+  CODEX_AUTO_RESET_LEAD_TIME_MINUTES,
+  type AgentUsageResponse,
+  type CodexAutoResetLastAttempt,
+  type PlanLimitResets,
+  type PlanWindow,
+  type ProviderPlan,
 } from "@dispatch/shared";
 import { RefreshCw } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { AgentTypeIcon } from "@/components/app/agent-type-icon";
@@ -28,15 +30,18 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import {
   agentModelLabel,
   useAgentModelCatalogData,
 } from "@/hooks/use-agent-model-catalog";
 import {
+  useCodexAutoReset,
   useConsumeCodexReset,
   useProviderPlans,
+  useSetCodexAutoReset,
 } from "@/hooks/use-agent-usage";
-import { formatTokenCount } from "@/lib/format";
+import { formatRelativeTime, formatTokenCount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 import {
@@ -480,8 +485,15 @@ export function UseResetButton({
   now: number;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
+  const autoResetId = useId();
   const scope = useDefaultEngineScope(requestedScope);
   const consume = useConsumeCodexReset(scope);
+  const autoReset = useCodexAutoReset(scope, plan.engine === "codex");
+  const setAutoReset = useSetCodexAutoReset(scope);
+  const autoResetSettings = autoReset.data;
+  const leadTimeMinutes =
+    autoResetSettings?.leadTimeMinutes ?? CODEX_AUTO_RESET_LEAD_TIME_MINUTES;
+  const lastAttempt = autoResetSettings?.lastAttempt ?? null;
   const resets: PlanLimitResets | undefined = plan.limitResets;
   const available = resets?.available ?? 0;
   const expiry = formatResetExpiry(resets);
@@ -615,6 +627,86 @@ export function UseResetButton({
             </li>
           ))}
         </ul>
+        {plan.engine === "codex" ? (
+          <div className="space-y-1 border-t border-border-subtle pt-2">
+            <div className="flex items-center justify-between gap-3">
+              <label
+                htmlFor={autoResetSettings ? autoResetId : undefined}
+                className={cn(
+                  "min-w-0 space-y-0.5",
+                  autoResetSettings && "cursor-pointer"
+                )}
+              >
+                <div className="text-label-sm font-medium text-foreground">
+                  Auto-apply before expiry
+                </div>
+                <div className="text-label-xs text-faint">
+                  Uses oldest reset {leadTimeMinutes}m early
+                </div>
+              </label>
+              {autoResetSettings ? (
+                <Switch
+                  id={autoResetId}
+                  checked={autoResetSettings.enabled}
+                  disabled={!scope.runnerId || setAutoReset.isPending}
+                  onCheckedChange={(checked) => setAutoReset.mutate(checked)}
+                  data-testid="usage-codex-auto-reset-switch"
+                />
+              ) : autoReset.isError ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  className="shrink-0"
+                  pending={autoReset.isFetching}
+                  onClick={() => void autoReset.refetch()}
+                  data-testid="usage-codex-auto-reset-retry"
+                >
+                  Retry
+                </Button>
+              ) : (
+                <Skeleton
+                  className="h-6 w-11 shrink-0 rounded-full"
+                  role="status"
+                  aria-label="Loading auto-apply setting"
+                  data-testid="usage-codex-auto-reset-loading"
+                />
+              )}
+            </div>
+            {!autoResetSettings && autoReset.isError ? (
+              <p
+                className="text-label-xs text-danger"
+                role="alert"
+                data-testid="usage-codex-auto-reset-error"
+              >
+                Couldn’t load setting · {runnerError(autoReset.error)}
+              </p>
+            ) : setAutoReset.error ? (
+              <p
+                className="text-label-xs text-danger"
+                role="alert"
+                data-testid="usage-codex-auto-reset-error"
+              >
+                {runnerError(setAutoReset.error)}
+              </p>
+            ) : null}
+            {lastAttempt ? (
+              <p
+                className={cn(
+                  "text-label-xs",
+                  lastAttempt.status === "error"
+                    ? "text-danger"
+                    : lastAttempt.status === "applied"
+                      ? "text-muted-foreground"
+                      : "text-faint"
+                )}
+                data-testid="usage-codex-auto-reset-status"
+              >
+                {formatAutoResetAttempt(lastAttempt)}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </div>
       <DialogContent busy={consume.isPending}>
         <DialogHeader>
@@ -744,4 +836,22 @@ function PlanWindowRow({
       />
     </div>
   );
+}
+
+function formatAutoResetAttempt(attempt: CodexAutoResetLastAttempt): string {
+  const when = formatRelativeTime(attempt.at);
+  const suffix = when ? ` ${when}` : "";
+  if (attempt.status === "applied") {
+    const count = attempt.windowsReset ?? 0;
+    return `Auto-applied${suffix} · ${count} window${count === 1 ? "" : "s"} reset`;
+  }
+  if (attempt.status === "nothing_to_reset") {
+    return `Checked${suffix} · nothing to reset`;
+  }
+  if (attempt.status === "no_credit") {
+    return `Checked${suffix} · no credit available`;
+  }
+  return attempt.error
+    ? `Auto-apply failed${suffix} · ${attempt.error}`
+    : `Auto-apply failed${suffix}`;
 }

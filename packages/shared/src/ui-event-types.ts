@@ -121,6 +121,7 @@ export type SharedUiEvent =
   | { type: "agent_models.changed"; agentType: string }
   /** Subscription plan usage updated asynchronously (e.g. background Antigravity probe). */
   | { type: "usage_plans.changed" }
+  | { type: "codex_auto_reset.changed"; runnerId: string }
   /** The macOS menu app connected, disconnected, or reported update progress. */
   | { type: "mac_app.update_changed"; update: MacAppUpdateSnapshot }
   /**

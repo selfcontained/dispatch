@@ -612,6 +612,9 @@ export function useSSE(authState: AuthState): void {
           void queryClient.invalidateQueries({ queryKey: ["agent-models"] });
           void queryClient.invalidateQueries({ queryKey: ["agent-identity"] });
           void queryClient.invalidateQueries({
+            queryKey: ["codex-auto-reset"],
+          });
+          void queryClient.invalidateQueries({
             queryKey: CACHED_RELEASE_INFO_QUERY_KEY,
           });
           void queryClient.invalidateQueries({
@@ -936,6 +939,12 @@ export function useSSE(authState: AuthState): void {
         }
         if (payload.type === "usage_plans.changed") {
           void queryClient.invalidateQueries({ queryKey: ["usage-plans"] });
+          return;
+        }
+        if (payload.type === "codex_auto_reset.changed") {
+          void queryClient.invalidateQueries({
+            queryKey: ["codex-auto-reset"],
+          });
           return;
         }
 

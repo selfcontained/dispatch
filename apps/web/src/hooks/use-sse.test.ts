@@ -1319,6 +1319,7 @@ describe("useSSE message handling", () => {
       ["tasks"],
       ["agent-models"],
       ["agent-identity"],
+      ["codex-auto-reset"],
       CACHED_RELEASE_INFO_QUERY_KEY,
       MAC_APP_UPDATE_QUERY_KEY,
       ["release", "app-version"],
@@ -2239,6 +2240,31 @@ describe("useSSE message handling", () => {
       queryKey: ["history", "agent", "agt_cleanup"],
       exact: true,
     });
+  });
+
+  it("invalidates codex-auto-reset on live event and after missed events on reconnect snapshot", () => {
+    const { queryClient, emit } = renderMessages();
+    queryClient.setQueryData(["codex-auto-reset", "runner-a"], {
+      enabled: true,
+      leadTimeMinutes: 30,
+      lastAttempt: null,
+    });
+
+    emit({ type: "codex_auto_reset.changed", runnerId: "runner-a" });
+    expect(
+      queryClient.getQueryState(["codex-auto-reset", "runner-a"])?.isInvalidated
+    ).toBe(true);
+
+    // Reset state, then simulate a reconnect snapshot after a missed event.
+    queryClient.setQueryData(["codex-auto-reset", "runner-a"], {
+      enabled: true,
+      leadTimeMinutes: 30,
+      lastAttempt: null,
+    });
+    emit({ type: "snapshot", agents: [] });
+    expect(
+      queryClient.getQueryState(["codex-auto-reset", "runner-a"])?.isInvalidated
+    ).toBe(true);
   });
 
   it("ignores an event type it does not know", () => {
