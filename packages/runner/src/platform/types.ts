@@ -164,6 +164,8 @@ export type WorktreeSpec = {
   branch: string;
   base: string;
   create: boolean;
+  /** Retry a durable recorded launch whose base may have been deleted. */
+  recoverBase?: true;
   /** A directory relative to `directory` to hold it; beside it when absent. */
   nested?: string;
   /**

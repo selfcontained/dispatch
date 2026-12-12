@@ -361,7 +361,8 @@ export function workspaceHandlers(
   async function makeWorktree(
     dir: string,
     receipt: Receipt,
-    emit: (p: Progress) => void
+    emit: (p: Progress) => void,
+    recoverBase = false
   ): Promise<NonNullable<Receipt["worktree"]>> {
     emit({ phase: "workspace" });
     if (!(await sourceMatches(receipt)))
@@ -386,7 +387,10 @@ export function workspaceHandlers(
       receipt.resolvedBase = base;
       await writeReceipt(dir, receipt);
     }
-    const wanted = spec(receipt);
+    const wanted = {
+      ...spec(receipt),
+      ...(recoverBase && { recoverBase: true as const }),
+    };
     const base = wanted.base;
     let made: { path: string; branch: string } | null = null;
     if (receipt.pending) {
@@ -475,7 +479,8 @@ export function workspaceHandlers(
     session: string,
     dir: string,
     receipt: Receipt,
-    emit: (p: Progress) => void
+    emit: (p: Progress) => void,
+    recoverBase = false
   ) {
     let worktree = receipt.worktree;
     if (!worktree) {
@@ -486,7 +491,7 @@ export function workspaceHandlers(
         (await port.repository?.location?.(session)) !== receipt.at
       )
         throw refused("The prepared worktree's location changed.");
-      worktree = await makeWorktree(dir, receipt, emit);
+      worktree = await makeWorktree(dir, receipt, emit, recoverBase);
       receipt = { ...withoutPending(receipt), worktree };
       await writeReceipt(dir, receipt);
     }
@@ -1168,7 +1173,7 @@ export function workspaceHandlers(
       return serialize(session, async () => {
         const receipt = await readReceipt(dir);
         if (!receipt) return null;
-        return finish(session, dir, receipt, emit);
+        return finish(session, dir, receipt, emit, true);
       });
     },
   };
