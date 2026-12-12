@@ -90,6 +90,7 @@ import {
   cleanupGitWorktree,
   cleanupWorktreeBranches,
   createGitWorktree,
+  resolveWorktreeBase,
   GitWorktreeError,
   planGitWorktree,
   worktreePathSlug,
@@ -1135,6 +1136,7 @@ type WorktreeSpec = {
   branch: string;
   base: string;
   create: boolean;
+  recoverBase?: true;
   nested?: string;
   fromDirectory?: true;
 };
@@ -1156,6 +1158,7 @@ function worktreeInput(spec: WorktreeSpec, worktreePath?: string) {
             worktreePathSlug(spec.branch, { createNewBranch: spec.create })
           )),
     createNewBranch: spec.create,
+    allowBaseFallback: spec.recoverBase,
   };
 }
 
@@ -1457,6 +1460,7 @@ export const workspaceWorkload = {
     const result = await createGitWorktree(
       worktreeInput(spec, worktreePath)
     ).catch(worktreeError);
+    if (result.baseFallback) reportBaseFallback(result.baseFallback);
     stepLog.info(
       { worktreePath: result.worktreePath, worktreeBranch: result.branchName },
       "Created worktree."
@@ -1513,6 +1517,13 @@ async function planManagedWorktree(spec: WorktreeSpec & { at: string }) {
   return { path: spec.at, branch: spec.branch, taken: entries.length !== 0 };
 }
 
+function reportBaseFallback(fallback: { requested: string; used: string }) {
+  stepLog.warn(
+    fallback,
+    `Base branch ${fallback.requested} is missing on origin; using ${fallback.used}.`
+  );
+}
+
 async function createManagedWorktree(spec: WorktreeSpec & { at: string }) {
   const { path: at, branch, taken } = await planManagedWorktree(spec);
   if (taken) throw cacheConflict("The session checkout is already in use.");
@@ -1532,11 +1543,12 @@ async function createManagedWorktree(spec: WorktreeSpec & { at: string }) {
     );
     if (remoteBranch.exitCode === 0)
       throw cacheConflict("The new session branch already exists.");
-    const base = spec.fromDirectory
-      ? await resolveBaseRef(spec.directory, spec.base, { fallback: [] })
-      : `refs/remotes/origin/${spec.base}`;
-    if (!base)
-      throw cacheConflict("Could not resolve the requested session base.");
+    const { baseRef: base, baseFallback } = await resolveWorktreeBase(
+      spec.directory,
+      spec.base,
+      { allowBaseFallback: spec.recoverBase }
+    );
+    if (baseFallback) reportBaseFallback(baseFallback);
     await git(
       "worktree",
       "add",

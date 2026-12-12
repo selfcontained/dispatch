@@ -179,15 +179,87 @@ describe("origin-qualified worktree bases", () => {
     }
   );
 
-  it("still fails when the base branch exists neither locally nor on origin", async () => {
+  it("falls back quietly when the recorded remote base was deleted", async () => {
+    await git("push", "origin", ":feature/x");
+    await git("branch", "-D", "feature/x");
+    const worktree = await createGitWorktree({
+      cwd: repo,
+      name: "Deleted base",
+      allowBaseFallback: true,
+      baseBranch: "feature/x",
+      branchName: "child/recovered",
+      createNewBranch: true,
+    });
+    expect(worktree.baseRef).toBe("origin/main");
+    expect(worktree.baseFallback).toEqual({
+      requested: "feature/x",
+      used: "origin/main",
+    });
+    expect(worktree.baseSha).toBe(remoteSha);
+    expect(await git("-C", worktree.worktreePath, "rev-parse", "HEAD")).toBe(
+      remoteSha
+    );
+    expect(
+      await git(
+        "-C",
+        worktree.worktreePath,
+        "rev-parse",
+        "--abbrev-ref",
+        "@{upstream}"
+      )
+    ).toBe("origin/main");
+  });
+
+  it("preserves explicit missing-base failures for direct callers", async () => {
     await expect(
       createGitWorktree({
         cwd: repo,
-        name: "Missing base",
+        name: "Typo",
         baseBranch: "no-such-branch",
         createNewBranch: true,
       })
     ).rejects.toThrow(/couldn't find remote ref/);
+  });
+
+  it("uses the last tracking tip when a recorded base was deleted out of band", async () => {
+    await git(
+      "--git-dir",
+      path.join(tempRoot, "origin.git"),
+      "update-ref",
+      "-d",
+      "refs/heads/feature/x"
+    );
+    await git("branch", "-D", "feature/x");
+    const worktree = await createGitWorktree({
+      cwd: repo,
+      name: "Stale tracking",
+      baseBranch: "feature/x",
+      createNewBranch: true,
+      allowBaseFallback: true,
+    });
+    expect(worktree.baseRef).toBe("origin/feature/x");
+    expect(worktree.baseSha).toBe(remoteSha);
+    expect(worktree.baseFallback).toEqual({
+      requested: "feature/x",
+      used: "origin/feature/x",
+    });
+  });
+
+  it("still fails when origin is unavailable", async () => {
+    await git(
+      "remote",
+      "set-url",
+      "origin",
+      path.join(tempRoot, "missing.git")
+    );
+    await expect(
+      createGitWorktree({
+        cwd: repo,
+        name: "Unavailable origin",
+        baseBranch: "main",
+        createNewBranch: true,
+      })
+    ).rejects.toThrow(/does not appear to be a git repository/);
   });
 
   it.each([

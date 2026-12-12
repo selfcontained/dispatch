@@ -1,3 +1,4 @@
+import { resolveBaseRef } from "./base-ref.js";
 import { detectDefaultBranch } from "./default-branch.js";
 import {
   GitWorktreeError,
@@ -45,6 +46,8 @@ export type CreateGitWorktreeInput = {
   branchName?: string;
   baseBranch?: string;
   updateBase?: boolean;
+  /** Durable runner launches may recover a deleted recorded base. */
+  allowBaseFallback?: boolean;
   worktreePath?: string;
   /**
    * When true, fork a new branch from `baseBranch` (named `branchName` or a
@@ -65,6 +68,7 @@ export type CreateGitWorktreeResult = {
   baseBranch: string;
   baseRef: string;
   baseSha: string;
+  baseFallback?: { requested: string; used: string };
 };
 
 export type CleanupGitWorktreeInput = {
@@ -175,34 +179,15 @@ export async function createGitWorktree(
 
   await ensurePathDoesNotExist(worktreePath);
 
-  const updateBase = input.updateBase ?? true;
-  let baseRef = updateBase ? `origin/${baseBranch}` : baseBranch;
-
-  if (updateBase) {
-    const hasOrigin = await hasRemote(repoRoot, "origin", commandRunner);
-    if (hasOrigin) {
-      try {
-        await commandRunner("git", [
-          "-C",
-          repoRoot,
-          "fetch",
-          "origin",
-          baseBranch,
-          "--quiet",
-        ]);
-      } catch (error) {
-        // A local branch that was never pushed (e.g. a parent agent basing a
-        // child on its own branch) has no origin ref to fetch. Base on the
-        // local branch instead; any other fetch failure still aborts.
-        if (!(await isLocalOnlyBranch(repoRoot, baseBranch, commandRunner))) {
-          throw error;
-        }
-        baseRef = baseBranch;
-      }
-    } else {
-      baseRef = baseBranch;
-    }
-  }
+  const { baseRef, baseFallback } = await resolveWorktreeBase(
+    repoRoot,
+    baseBranch,
+    {
+      updateBase: input.updateBase,
+      allowBaseFallback: createNewBranch && input.allowBaseFallback,
+    },
+    commandRunner
+  );
   await ensureGitRefExists(repoRoot, baseRef, commandRunner);
 
   const baseSha = await resolveGitRef(repoRoot, baseRef, commandRunner);
@@ -264,7 +249,74 @@ export async function createGitWorktree(
     baseBranch,
     baseRef,
     baseSha,
+    ...(baseFallback && { baseFallback }),
   };
+}
+
+/** The same base selection for ordinary and supervisor-managed runner worktrees. */
+export async function resolveWorktreeBase(
+  repoRoot: string,
+  baseBranch: string,
+  options: { updateBase?: boolean; allowBaseFallback?: boolean } = {},
+  commandRunner: CommandRunner = runCommand
+): Promise<{
+  baseRef: string;
+  baseFallback?: { requested: string; used: string };
+}> {
+  const updateBase = options.updateBase ?? true;
+  let baseFallback: CreateGitWorktreeResult["baseFallback"];
+  let baseRef = updateBase ? `origin/${baseBranch}` : baseBranch;
+
+  if (updateBase) {
+    const hasOrigin = await hasRemote(repoRoot, "origin", commandRunner);
+    if (hasOrigin) {
+      try {
+        await commandRunner("git", [
+          "-C",
+          repoRoot,
+          "fetch",
+          "origin",
+          baseBranch,
+          "--quiet",
+        ]);
+      } catch (error) {
+        // A recorded parent branch may have been deleted or never pushed.
+        // Confirm it is absent on origin before using the normal base resolver;
+        // network/auth failures must still abort provisioning.
+        if (!options.allowBaseFallback) {
+          const local = await commandRunner(
+            "git",
+            [
+              "-C",
+              repoRoot,
+              "show-ref",
+              "--verify",
+              "--quiet",
+              `refs/heads/${baseBranch}`,
+            ],
+            { allowedExitCodes: [0, 1] }
+          );
+          if (local.exitCode !== 0) throw error;
+        }
+        if (
+          !(await isMissingRemoteBranch(repoRoot, baseBranch, commandRunner))
+        ) {
+          throw error;
+        }
+        const fallback = options.allowBaseFallback
+          ? await resolveBaseRef(repoRoot, baseBranch, {
+              runCommand: commandRunner,
+            })
+          : baseBranch;
+        if (!fallback) throw error;
+        baseRef = fallback;
+        baseFallback = { requested: baseBranch, used: baseRef };
+      }
+    } else {
+      baseRef = baseBranch;
+    }
+  }
+  return { baseRef, ...(baseFallback && { baseFallback }) };
 }
 
 export async function cleanupGitWorktree(
@@ -587,24 +639,11 @@ async function hasRemote(
   return result.exitCode === 0;
 }
 
-async function isLocalOnlyBranch(
+async function isMissingRemoteBranch(
   repoRoot: string,
   branchName: string,
   commandRunner: CommandRunner
 ): Promise<boolean> {
-  const local = await commandRunner(
-    "git",
-    [
-      "-C",
-      repoRoot,
-      "show-ref",
-      "--verify",
-      "--quiet",
-      `refs/heads/${branchName}`,
-    ],
-    { allowedExitCodes: [0, 1] }
-  );
-  if (local.exitCode !== 0) return false;
   // exit 2 = origin reachable but has no such branch; network or auth
   // failures exit 128 and must not be mistaken for an unpushed branch.
   const remote = await commandRunner(
