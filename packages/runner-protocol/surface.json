@@ -224,6 +224,9 @@
             "resetsAt": {
               "optional": "string"
             },
+            "quotaRejectedAt": {
+              "optional": "string"
+            },
             "quota": {
               "optional": {
                 "object": {
@@ -1876,6 +1879,9 @@
                           "optional": "string"
                         },
                         "resetsAt": {
+                          "optional": "string"
+                        },
+                        "quotaRejectedAt": {
                           "optional": "string"
                         },
                         "quota": {

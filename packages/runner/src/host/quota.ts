@@ -49,13 +49,15 @@ export class ConnectionQuota {
   update(value: unknown) {
     this.revision++;
     const parsed = snapshot.safeParse(value);
+    if (!parsed.success) return;
     // Snapshots replace each other, including an empty list after sign-out.
     this.latest = parsed.data;
-    if (parsed.success) this.changedAt = Date.now();
+    this.changedAt = Date.now();
   }
 
-  takeChange(exhausted = false) {
-    const at = this.changedAt ?? (exhausted ? Date.now() : undefined);
+  /** Omission keeps the previous reading. Only a snapshot can replace it. */
+  takeChange() {
+    const at = this.changedAt;
     const status = this.latest;
     this.changedAt = undefined;
     this.latest = undefined;

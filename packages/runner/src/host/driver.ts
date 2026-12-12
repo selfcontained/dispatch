@@ -1653,7 +1653,11 @@ export class AcpDriver {
           agentId,
           state: "settled",
           error: message,
-          ...entry.quota.takeChange(errorKind === "-32003"),
+          ...entry.quota.takeChange(),
+          ...(errorKind === "-32003" &&
+            (entry.engine === "claude" || entry.engine === "codex") && {
+              quotaRejectedAt: new Date().toISOString(),
+            }),
           ...(resetsAt && { resetsAt }),
           ...(errorKind
             ? { errorKind: mapErrorKind(errorKind), engineErrorCode: errorKind }

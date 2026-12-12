@@ -191,6 +191,8 @@ export const sessionEvent = union(
     errorKind: optional(turnErrorKind),
     engineErrorCode: optional(string),
     resetsAt: optional(string),
+    /** A rejection can request a refresh without replacing the session's windows. */
+    quotaRejectedAt: optional(string),
     quota: optional(sessionQuota),
   }),
   object({

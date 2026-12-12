@@ -995,8 +995,15 @@ describe("AcpDriver", () => {
             error: "Limit reached",
             errorKind: "quota_exhausted",
             engineErrorCode: "-32003",
-            quota: { observedAt: expect.any(String) },
+            quotaRejectedAt: expect.any(String),
           });
+          if (source === "unavailable")
+            expect(result).not.toHaveProperty("quota");
+          else
+            expect(result).toHaveProperty(
+              "quota.observedAt",
+              expect.any(String)
+            );
           expect(JSON.stringify(result)).not.toContain("PRIVATE");
           if (source === "absolute")
             expect(result).toHaveProperty(
@@ -1014,6 +1021,68 @@ describe("AcpDriver", () => {
         }
       }
     );
+
+    it("does not emit a sign-out when a second quota rejection has no new snapshot", async () => {
+      const quotaStatus = vi.fn(async () => ({ pools: [] }));
+      const fake = createFakeAcpAgent({
+        quotaStatus,
+        turn: async (text) => {
+          if (text === "first")
+            fake.wireQuota({
+              pools: [
+                {
+                  poolId: "plan",
+                  meters: [
+                    { meterId: "hourly", window: "PT5H", usedPercent: 55 },
+                    { meterId: "weekly", window: "P7D", usedPercent: 100 },
+                  ],
+                },
+              ],
+            });
+          if (text === "sign-out") fake.wireQuota({ pools: [] });
+          throw new acp.RequestError(-32003, "Limit reached", {
+            ...ref,
+            resetsAt: at,
+          });
+        },
+      });
+      const { driver } = driverWith(fake);
+      const events: DriverEvent[] = [];
+      driver.onEvent((e) => events.push(e));
+      await driver.start(launch({}, "claude"));
+      try {
+        const reject = async (text: string) => {
+          await expect(driver.prompt("agt_1", text)).rejects.toThrow(
+            "Limit reached"
+          );
+          const event = events.at(-1);
+          expect(event).toMatchObject({
+            type: "turn",
+            state: "settled",
+            errorKind: "quota_exhausted",
+            resetsAt: at,
+          });
+          return event;
+        };
+        expect(await reject("first")).toMatchObject({
+          quota: {
+            windows: [
+              { kind: "five_hour", usedPercent: 55 },
+              { kind: "weekly", usedPercent: 100 },
+            ],
+          },
+        });
+        const retry = await reject("retry");
+        expect(retry).not.toHaveProperty("quota");
+        expect(retry).toHaveProperty("quotaRejectedAt", expect.any(String));
+        expect(await reject("sign-out")).toMatchObject({
+          quota: { windows: [] },
+        });
+        expect(quotaStatus).not.toHaveBeenCalled();
+      } finally {
+        await driver.stop("agt_1");
+      }
+    });
 
     it("forwards a late quota observation and sign-out without opening another turn", async () => {
       const fake = createFakeAcpAgent({

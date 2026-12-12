@@ -1132,16 +1132,15 @@ export class AgentManager {
   ): Promise<void> {
     const agent = await this.getAgent(agentId);
     if (!agent || agent.status !== "running") return;
-    // An old journal replay must not trigger a fresh provider lookup.
-    if (
-      event.state === "settled" &&
-      event.quota &&
-      Math.abs(Date.now() - Date.parse(event.quota.observedAt)) < 60_000
-    ) {
-      this.quotaUpdated?.(
-        runnerIdForPlacement(agent.placement),
-        event.errorKind === "quota_exhausted"
-      );
+    if (event.state === "settled") {
+      // A fresh rejection can arrive without a new plan snapshot. Never
+      // refresh from a stale journal replay of either observation.
+      const exhausted = event.errorKind === "quota_exhausted";
+      const at = exhausted
+        ? (event.quotaRejectedAt ?? event.quota?.observedAt)
+        : event.quota?.observedAt;
+      if (at && Math.abs(Date.now() - Date.parse(at)) < 60_000)
+        this.quotaUpdated?.(runnerIdForPlacement(agent.placement), exhausted);
     }
     if (event.state === "settled" && (event.error || agent.usageLimit)) {
       await this.emitAttention(

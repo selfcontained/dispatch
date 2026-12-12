@@ -203,8 +203,15 @@ for (const [contract, decoder, proof] of [
         type: "turn",
         state: "settled",
         errorKind: "quota_exhausted",
+        quotaRejectedAt: at,
         resetsAt: at,
         quota,
+      },
+      {
+        type: "turn",
+        state: "settled",
+        errorKind: "quota_exhausted",
+        quotaRejectedAt: at,
       },
       { type: "session_info", quota },
     ]) {

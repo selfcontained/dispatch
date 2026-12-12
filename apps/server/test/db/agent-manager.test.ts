@@ -4417,6 +4417,53 @@ describe("AgentManager", () => {
       expect(await activityOf(agent.id)).toBe("idle");
     });
 
+    it("keeps the last session reading and refreshes on a new rejection without a snapshot", async () => {
+      const agent = await running();
+      const notify = vi.fn();
+      manager.onQuotaUpdated(notify);
+      const old = "2001-01-01T00:00:00Z";
+      const quota = {
+        engine: "claude" as const,
+        observedAt: old,
+        windows: [
+          { kind: "five_hour" as const, usedPercent: 55 },
+          { kind: "weekly" as const, usedPercent: 100 },
+        ],
+      };
+      for (const [i, quotaRejectedAt] of [
+        old,
+        new Date().toISOString(),
+      ].entries()) {
+        await runtime.emit(
+          agent.id,
+          {
+            type: "turn",
+            agentId: agent.id,
+            origin: "prompt",
+            state: "started",
+            text: "x",
+          },
+          i * 2 + 1
+        );
+        await runtime.emit(
+          agent.id,
+          {
+            type: "turn",
+            agentId: agent.id,
+            state: "settled",
+            error: "Limit reached",
+            errorKind: "quota_exhausted",
+            quotaRejectedAt,
+            ...(i === 0 && { quota }),
+          },
+          i * 2 + 2
+        );
+        expect(manager.getSessionQuota(agent.id)).toEqual(quota);
+        expect(notify).toHaveBeenCalledTimes(i);
+      }
+      expect(notify).toHaveBeenCalledWith(defaultRunnerId(), true);
+    });
+
     it("refreshes the right runner only for fresh quota changes and saves absolute resets", async () => {
       const agent = await running();
       const notify = vi.fn();
