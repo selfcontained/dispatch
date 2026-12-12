@@ -137,6 +137,32 @@ if (args === "--version") {
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   afterEach(() => executor?.close());
 
+  it.each(["claude", "codex"] as const)(
+    "resolves a bare %s CLI name before cold catalog discovery",
+    async (engine) => {
+      const worker =
+        await import("../src/workload/agents/remote/engine-capability-worker.js");
+      const read = vi
+        .spyOn(worker, "readCatalog")
+        .mockResolvedValue({ models: [], defaultModel: null });
+      const port = localEngineWorkload(
+        { [engine]: path.basename(fake) },
+        { env: { HOME: dir, PATH: dir } }
+      );
+      try {
+        await port.models({ engine });
+        expect(read).toHaveBeenCalledWith(
+          engine,
+          expect.objectContaining({ [`${engine}Bin`]: fake }),
+          undefined
+        );
+      } finally {
+        read.mockRestore();
+        port.close();
+      }
+    }
+  );
+
   it("disables Antigravity auto-update while probing its version", async () => {
     const cli = path.join(dir, "fake-agy.mjs");
     writeFileSync(

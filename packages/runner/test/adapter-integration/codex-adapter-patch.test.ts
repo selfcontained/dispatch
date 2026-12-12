@@ -130,20 +130,21 @@ describe("installed Codex adapter Dispatch contracts", () => {
     const runTurn = vi.fn();
     const turnSteer = vi.fn();
     const client = {
-      codexClient: { runTurn, turnSteer },
+      codexClient: { runTurn, turnSteer, runningTurnId: () => undefined },
+      runPromptTurn: adapter.CodexAcpClient.prototype.runPromptTurn,
       refreshSkills: vi.fn(),
     };
     await adapter.CodexAcpClient.prototype.sendPrompt.call(
       client,
       params,
       { sandboxPolicy: { type: "dangerFullAccess" } },
-      { model: "test" },
-      undefined,
+      { model: "test", effort: "persistent" },
+      "ultrafast",
       false,
       "/tmp",
       [],
       undefined,
-      undefined,
+      () => false,
       receiptId
     );
     await adapter.CodexAcpClient.prototype.steerTurn.call(client, {
@@ -155,6 +156,8 @@ describe("installed Codex adapter Dispatch contracts", () => {
     expect(runTurn).toHaveBeenCalledWith(
       expect.objectContaining({
         threadId: params.sessionId,
+        effort: "persistent",
+        serviceTier: "ultrafast",
         clientUserMessageId: receiptId,
       }),
       undefined
@@ -168,6 +171,46 @@ describe("installed Codex adapter Dispatch contracts", () => {
     );
   });
 
+  it("reflects mutually exclusive speed selections using the installed v1 adapter", () => {
+    const { createSessionConfigOptions, applySpeedChange } =
+      adapter.CodexAcpServer.prototype;
+    const host = {
+      findCurrentModel: () => undefined,
+      booleanConfigOptionsSupported: false,
+    };
+    const state = {
+      currentModelId: "sample[medium]",
+      availableModels: [],
+      supportedReasoningEfforts: [],
+      currentModelSpeedTiers: { fast: true, ultrafast: { id: "ultrafast" } },
+      speedTier: null,
+      agentMode: { toConfigOption: () => ({}) },
+      clientCapabilities: {},
+      collaborationMode: "default",
+    };
+    const speeds = () =>
+      createSessionConfigOptions
+        .call(host, state)
+        .filter((o: { category: string }) => o.category === "speed")
+        .map((o: { id: string; type: string; currentValue: string }) => [
+          o.id,
+          o.type,
+          o.currentValue,
+        ]);
+    applySpeedChange.call(host, state, "fast", { value: "on" });
+    expect(speeds()).toEqual([
+      ["fast-mode", "select", "on"],
+      ["ultrafast-mode", "select", "off"],
+    ]);
+    applySpeedChange.call(host, state, "ultrafast", { value: "on" });
+    expect(speeds()).toEqual([
+      ["fast-mode", "select", "off"],
+      ["ultrafast-mode", "select", "on"],
+    ]);
+    applySpeedChange.call(host, state, "ultrafast", { value: "off" });
+    expect(state.speedTier).toBeNull();
+  });
+
   it("preserves steering metadata and returns promptRequired without starting a turn", async () => {
     const proto = adapter.CodexAcpServer.prototype;
     // Parse the actual extension params before delivery, as the CLI does.
@@ -178,6 +221,8 @@ describe("installed Codex adapter Dispatch contracts", () => {
       proto.performSteeringRequest.call(
         {
           getSessionState: () => ({ supportedInputModalities: ["text"] }),
+          activePrompts: new Map(),
+          tryInjectSteeringRequest: proto.tryInjectSteeringRequest,
           assertSteerInputSupported: proto.assertSteerInputSupported,
           getSteerableTurnId: async () => null,
           startNewTurnFromSteering,
@@ -187,6 +232,34 @@ describe("installed Codex adapter Dispatch contracts", () => {
     ).resolves.toEqual({ outcome: "promptRequired", reason: "noRunningTurn" });
     expect(startNewTurnFromSteering).not.toHaveBeenCalled();
   });
+
+  it.each(["compact", "review", "cancelling"])(
+    "queues during %s even if the app server still reports a running turn",
+    async (name) => {
+      const proto = adapter.CodexAcpServer.prototype;
+      const getSteerableTurnId = vi.fn(async () => "stale-turn");
+      const active = {
+        inputKind: { kind: "codexTurnCommand", name },
+        cancelRequested: name === "cancelling",
+      };
+      await expect(
+        proto.performSteeringRequest.call(
+          {
+            getSessionState: () => ({ supportedInputModalities: ["text"] }),
+            activePrompts: new Map([[params.sessionId, active]]),
+            tryInjectSteeringRequest: proto.tryInjectSteeringRequest,
+            assertSteerInputSupported: proto.assertSteerInputSupported,
+            getSteerableTurnId,
+          },
+          params
+        )
+      ).resolves.toEqual({
+        outcome: "promptRequired",
+        reason: "noRunningTurn",
+      });
+      expect(getSteerableTurnId).not.toHaveBeenCalled();
+    }
+  );
 
   it.each([
     ["the receipt", params, receiptId],
@@ -200,6 +273,8 @@ describe("installed Codex adapter Dispatch contracts", () => {
         proto.performSteeringRequest.call(
           {
             getSessionState: () => ({ supportedInputModalities: ["text"] }),
+            activePrompts: new Map(),
+            tryInjectSteeringRequest: proto.tryInjectSteeringRequest,
             assertSteerInputSupported: proto.assertSteerInputSupported,
             getSteerableTurnId: async () => "turn-1",
             injectSteerIntoActiveTurn,

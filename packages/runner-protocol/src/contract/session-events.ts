@@ -118,6 +118,8 @@ const settingFields = {
   name: string,
   description: optional(string),
   role: settingRole,
+  /** Optional on older hosts. Keep the closed v1 role set compatible. */
+  category: optional(string),
 };
 export const sessionSetting = union(
   object({
@@ -130,6 +132,11 @@ export const sessionSetting = union(
         name: string,
         description: optional(string),
         group: optional(string),
+        /** Effort levels advertised for this model, independent of the active model. */
+        reasoningEfforts: optional(
+          object({ values: array(string), recommended: optional(string) })
+        ),
+        recommended: optional(boolean),
       })
     ),
   }),
@@ -141,6 +148,20 @@ export const sessionCommand = object({
   inputHint: optional(string),
 });
 const receipt = { receiptId: string, source: optional(json), at: string };
+/** Display-only plan windows reported by this session. Never include account
+ * identifiers, provider-specific pools, credit balances or reset tokens. */
+const sessionQuota = object({
+  engine: literal("claude", "codex"),
+  observedAt: string,
+  windows: array(
+    object({
+      kind: literal("five_hour", "weekly"),
+      usedPercent: number,
+      resetsAt: optional(string),
+    })
+  ),
+});
+export type SessionQuota = Infer<typeof sessionQuota>;
 export const sessionEvent = union(
   object({
     type: literal("steered"),
@@ -169,6 +190,8 @@ export const sessionEvent = union(
     error: optional(string),
     errorKind: optional(turnErrorKind),
     engineErrorCode: optional(string),
+    resetsAt: optional(string),
+    quota: optional(sessionQuota),
   }),
   object({
     type: literal("message_chunk"),
@@ -241,6 +264,8 @@ export const sessionEvent = union(
     type: literal("session_info"),
     title: optional(string),
     updatedAt: optional(string),
+    /** Account updates can arrive after a short turn has settled. */
+    quota: optional(sessionQuota),
   }),
   object({
     type: literal("exit"),

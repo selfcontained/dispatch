@@ -94,10 +94,15 @@ export async function registerAgentUsageRoutes(
     const id = (request.params as { id?: string }).id ?? "";
     const agent = await deps.agentManager.getAgent(id);
     if (!agent) return reply.code(404).send({ error: "Agent not found." });
-    return loadAgentUsage(deps.pool, {
+    const usage = await loadAgentUsage(deps.pool, {
       id: agent.id,
       cliSessionId: agent.cliSessionId ?? null,
     });
+    const quota =
+      agent.status === "running"
+        ? deps.agentManager.getSessionQuota(id)
+        : undefined;
+    return quota && quota.engine === agent.type ? { ...usage, quota } : usage;
   });
 
   app.get("/api/v1/usage/plans", async (request) => {

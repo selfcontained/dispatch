@@ -126,7 +126,23 @@ const MODEL_OPTION = (current) => ({
   currentValue: current,
   options: [
     { value: "default-model", name: "Default model" },
-    { value: "other-model", name: "Other model" },
+    {
+      value: "other-model",
+      name: "Other model",
+      ...(ENGINE === "codex" && {
+        _meta: {
+          jetbrains: {
+            air: {
+              version: 1,
+              reasoningEfforts: {
+                values: ["medium", "persistent"],
+                recommended: "medium",
+              },
+            },
+          },
+        },
+      }),
+    },
   ],
 });
 const recordedOptions = require("../../apps/server/test/fixtures/antigravity/config-options.json");
@@ -136,6 +152,36 @@ const fixtureDefaults = {
   mode: "auto",
   thought_level: "high",
 };
+// Only the second Codex model advertises speed and extended effort.
+function codexOptions(sessionId) {
+  if (ENGINE !== "codex" || modelBySession.get(sessionId) !== "other-model")
+    return [];
+  const settings = settingsBySession.get(sessionId);
+  return [
+    {
+      id: "reasoning_effort",
+      name: "Effort",
+      type: "select",
+      category: "thought_level",
+      currentValue: settings?.reasoning_effort ?? "medium",
+      options: [
+        { value: "medium", name: "Medium" },
+        { value: "persistent", name: "Persistent" },
+      ],
+    },
+    {
+      id: "fast-mode",
+      name: "Fast mode",
+      type: "select",
+      category: "speed",
+      currentValue: settings?.["fast-mode"] ?? "off",
+      options: [
+        { value: "off", name: "Off" },
+        { value: "on", name: "On" },
+      ],
+    },
+  ];
+}
 const configOptions = (sessionId) =>
   ENGINE === "antigravity"
     ? recordedOptions.map((o) => ({
@@ -151,7 +197,10 @@ const configOptions = (sessionId) =>
           settingsBySession.get(sessionId)?.[o.id] ?? fixtureDefaults[o.id],
       }))
     : PROFILE.model
-      ? [MODEL_OPTION(modelBySession.get(sessionId) ?? "default-model")]
+      ? [
+          MODEL_OPTION(modelBySession.get(sessionId) ?? "default-model"),
+          ...codexOptions(sessionId),
+        ]
       : [];
 
 const agent = {
@@ -221,7 +270,10 @@ const agent = {
     return {};
   },
   async setSessionConfigOption(params) {
-    if (ENGINE === "antigravity") {
+    if (
+      ENGINE === "antigravity" ||
+      (ENGINE === "codex" && params.configId !== "model")
+    ) {
       const option = configOptions(params.sessionId).find(
         (item) => item.id === params.configId
       );
@@ -417,6 +469,12 @@ async function runPrompt(params) {
         await emit({
           sessionUpdate: "session_info_update",
           _meta: { "dispatch/steering": { pickedUp: receiptId } },
+        });
+      }
+      if (text.includes("fixture-quota-exceeded")) {
+        throw new acp.RequestError(-32003, "Plan allowance exhausted", {
+          errorKind: "rate_limit",
+          resetsAt: new Date(Date.now() + 2 * 60 * 60_000).toISOString(),
         });
       }
       const signedOut = SIGNED_OUT.exec(text);

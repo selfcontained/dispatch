@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { expect, it } from "vitest";
 import {
   CONTRACT_VERSION,
+  SESSION_EVENTS_VERSION,
   RUNNER_UPDATE_CONTRACT_FLOOR,
   hostMessage,
   clientMessage,
@@ -31,6 +32,12 @@ function withoutOptionalAdditions(
   current: unknown,
   recorded: unknown
 ): unknown {
+  // Unions contain object schemas, too. Keep every member and its order so
+  // adding/removing a variant or changing a literal remains incompatible.
+  if (Array.isArray(current) && Array.isArray(recorded))
+    return current.map((item, i) =>
+      withoutOptionalAdditions(item, recorded[i])
+    );
   if (
     !current ||
     !recorded ||
@@ -51,6 +58,23 @@ function withoutOptionalAdditions(
       .map(([key, value]) => [key, withoutOptionalAdditions(value, old[key])])
   );
 }
+
+it("only permits optional field additions inside existing union members", () => {
+  const shape = (more: object) => ({
+    union: [{ object: { id: "string", ...more } }],
+  });
+  const recorded = shape({});
+  expect(
+    withoutOptionalAdditions(shape({ at: { optional: "string" } }), recorded)
+  ).toEqual(recorded);
+  for (const changed of [
+    shape({ at: "string" }),
+    shape({ id: "number" }),
+    { union: [] },
+    { union: [...recorded.union, ...recorded.union] },
+  ])
+    expect(withoutOptionalAdditions(changed, recorded)).not.toEqual(recorded);
+});
 
 it("requires the previous contract generation before a release bump", () => {
   expect(
@@ -138,6 +162,64 @@ for (const [contract, decoder, proof] of [
   [7, old7, proof7],
   [8, old8, proof8],
 ] as const) {
+  it(`preserves contract-${contract} replay of session settings and quota updates`, () => {
+    const at = "2026-12-12T00:00:00Z";
+    const quota = {
+      engine: "codex",
+      observedAt: at,
+      windows: [{ kind: "weekly", usedPercent: 5 }],
+    };
+    for (const event of [
+      {
+        type: "settings",
+        source: "engine",
+        settings: [
+          {
+            id: "model",
+            role: "model",
+            kind: "select",
+            name: "Model",
+            current: "a",
+            choices: [
+              {
+                value: "a",
+                name: "A",
+                reasoningEfforts: { values: ["low"], recommended: "low" },
+              },
+            ],
+          },
+          {
+            id: "fast-mode",
+            role: "other",
+            kind: "select",
+            category: "speed",
+            name: "Fast",
+            current: "off",
+            choices: [{ value: "off", name: "Off" }],
+          },
+        ],
+      },
+      {
+        type: "turn",
+        state: "settled",
+        errorKind: "quota_exhausted",
+        resetsAt: at,
+        quota,
+      },
+      { type: "session_info", quota },
+    ]) {
+      const frame = {
+        type: "event",
+        v: SESSION_EVENTS_VERSION,
+        seq: 1,
+        at,
+        event,
+      };
+      expect(hostMessage.check(frame)).toBe(true);
+      expect(proof.hostMessage.check(frame)).toBe(true);
+    }
+  });
+
   it(`decodes contract-${contract} retained fence and NDJSON attach proof both ways`, () => {
     const tape = JSON.parse(
       read(`retained-v1/contract-${contract}/conversation.json`)

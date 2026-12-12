@@ -264,7 +264,9 @@ it("renders the installed engine's block the same in both hosts", async () => {
   expect(
     screen.getByRole("combobox", { name: "Type" }).parentElement!.parentElement!
       .className
-  ).toContain("grid-cols-[minmax(6rem,1fr)_minmax(0,1.4fr)_4.75rem]");
+  ).toContain(
+    "grid-cols-[minmax(6rem,1fr)_minmax(0,1.4fr)_fit-content(8.5rem)]"
+  );
   cleanup();
 
   const create = await blockIn("create", true);
@@ -291,7 +293,7 @@ it("keeps the Model field in Create Agent without a catalog", async () => {
   const create = await blockIn("create", true);
   const trigger = await blockIn("trigger", false);
   expect(create).toContain("create-agent-model");
-  expect(trigger).toContain("grid-cols-[minmax(0,1fr)_4.75rem]");
+  expect(trigger).toContain("grid-cols-[minmax(0,1fr)_fit-content(8.5rem)]");
   expect(trigger).toContain("/usr/local/bin/opencode");
 });
 

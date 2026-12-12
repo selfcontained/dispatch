@@ -3,13 +3,13 @@
  * beside the recipients. All share one quiet shape (see `QUIET`).
  */
 import { agentConfigError, runnerError } from "@/lib/runner-error";
-import { Server } from "lucide-react";
+import { Server, Zap } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { AgentConfigOption } from "@dispatch/shared";
 
 import { EngineGlyph } from "@/components/app/agent-type-icon";
-import { Meter } from "@/components/app/effort-picker";
+import { EffortLevels, Meter } from "@/components/app/effort-picker";
 import { type Agent } from "@/components/app/types";
 import { Button } from "@/components/ui/button";
 import {
@@ -39,7 +39,11 @@ import { useAgentConfig, useSetAgentConfig } from "@/hooks/use-agent-usage";
 import { useRunners } from "@/hooks/use-runners";
 import { cn } from "@/lib/utils";
 
-import { choiceName, pickableOptions } from "./composer-meta-format";
+import {
+  choiceName,
+  pickableOptions,
+  speedOptions,
+} from "./composer-meta-format";
 
 const NEXT_TURN = "Applies from the next turn of this session.";
 const NOT_RUNNING = "Start the agent to change its model";
@@ -53,8 +57,21 @@ function useAgentControls(agentId: string, agent: Agent, active: boolean) {
   const config = useAgentConfig(agentId, active);
   const setConfig = useSetAgentConfig(agentId);
   const data = config.data;
-  const options = pickableOptions(data?.options ?? []);
+  const advertised = data?.options ?? [];
+  const options = pickableOptions(advertised);
   const running = data?.running ?? false;
+  const speed = speedOptions(advertised);
+  const speedChange = advertised.some(
+    (o) => o.category === "speed" && o.id === setConfig.variables?.configId
+  );
+  const speedRejected =
+    speedChange &&
+    setConfig.data &&
+    !setConfig.data.options.some(
+      (o) =>
+        o.id === setConfig.variables?.configId &&
+        o.currentValue === setConfig.variables?.value
+    );
   const model = options.find((o) => o.category === "model" || o.id === "model");
   const effort = options.find((o) => o !== model);
   // Before the session reports its options, the agent's own record names the
@@ -79,6 +96,7 @@ function useAgentControls(agentId: string, agent: Agent, active: boolean) {
   return {
     engine: agent.type ?? null,
     model,
+    speed,
     effort,
     levels,
     level,
@@ -88,7 +106,11 @@ function useAgentControls(agentId: string, agent: Agent, active: boolean) {
     shortLabel,
     running,
     pending: setConfig.isPending,
-    error: setConfig.error ? agentConfigError(setConfig.error) : undefined,
+    error: speedRejected
+      ? "Speed unavailable for this model or plan"
+      : setConfig.error
+        ? agentConfigError(setConfig.error, speedChange)
+        : undefined,
     reset: () => setConfig.reset(),
     // A failed change shows through `error`; nothing else awaits it.
     apply: async (configId: string, value: string) => {
@@ -153,7 +175,7 @@ function EffortMark({ controls }: { controls: Controls }): JSX.Element {
     >
       <Meter
         index={effort ? controls.level : -1}
-        count={effort ? controls.levels.length : 4}
+        levels={effort ? controls.levels : undefined}
         size="md"
         mono
       />
@@ -221,7 +243,7 @@ function ModelSelect({ controls }: { controls: Controls }): JSX.Element | null {
   );
 }
 
-function EffortLevels({
+function EffortSelect({
   controls,
   effort,
 }: {
@@ -250,39 +272,87 @@ function EffortLevels({
           </span>
         </SegmentedControlItem>
       ) : null}
-      {controls.levels.map((choice, index) => (
-        <SegmentedControlItem
-          key={choice.value}
-          value={choice.value}
-          aria-label={choice.name}
-        >
-          <Meter index={index} count={controls.levels.length} size="md" mono />
-          <span className="max-w-full truncate">{choice.name}</span>
-        </SegmentedControlItem>
-      ))}
+      <EffortLevels levels={controls.levels} size="md" mono />
     </SegmentedControl>
+  );
+}
+
+function SpeedSelect({ controls }: { controls: Controls }) {
+  if (!controls.speed) return null;
+  const { active, fast, ultra } = controls.speed;
+  // Claude appends its eligibility explanation to the description. Give
+  // touch users the same information without relying on hover. The adapter
+  // remains responsible for accepting a change.
+  const explanation =
+    fast?.id === "fast" && fast.currentValue === "off"
+      ? fast.description?.split(" — ")[1]
+      : undefined;
+  return (
+    <Section
+      title="Speed"
+      note={
+        controls.engine === "claude"
+          ? "Fast may cost extra"
+          : "Higher speeds may use more quota"
+      }
+    >
+      <div className="px-2">
+        <SegmentedControl
+          layout="fill"
+          aria-label="Speed"
+          value={active?.id ?? "standard"}
+          disabled={controls.pending}
+          onValueChange={(id) => {
+            if (id === "standard") {
+              if (active) void controls.apply(active.id, "off");
+            } else void controls.apply(id, "on");
+          }}
+        >
+          <SegmentedControlItem value="standard">Standard</SegmentedControlItem>
+          {fast && (
+            <SegmentedControlItem value={fast.id} hint={fast.description}>
+              Fast
+            </SegmentedControlItem>
+          )}
+          {ultra && (
+            <SegmentedControlItem value={ultra.id} hint={ultra.description}>
+              Ultrafast
+            </SegmentedControlItem>
+          )}
+        </SegmentedControl>
+      </div>
+      {explanation && (
+        <p className="px-2 text-label-sm text-muted-foreground">
+          Fast mode {explanation}
+        </p>
+      )}
+    </Section>
   );
 }
 
 function Section({
   title,
+  note,
   children,
 }: {
   title: string;
+  note?: string;
   children: ReactNode;
 }): JSX.Element {
   return (
     <section className="space-y-1.5">
-      <h3 className="px-2 text-label-sm font-medium text-muted-foreground">
-        {title}
-      </h3>
+      <div className="flex items-center justify-between gap-2 px-2 text-muted-foreground">
+        <h3 className="text-label-sm font-medium">{title}</h3>
+        {note && <span className="text-label-xs">{note}</span>}
+      </div>
       {children}
     </section>
   );
 }
 
-function ModelAndEffort({ controls }: { controls: Controls }): JSX.Element {
+function ModelSettings({ controls }: { controls: Controls }): JSX.Element {
   const { effort } = controls;
+  const recommended = controls.levels.find((c) => c.recommended);
   return (
     <>
       <Section title="Model">
@@ -290,18 +360,24 @@ function ModelAndEffort({ controls }: { controls: Controls }): JSX.Element {
           <ModelSelect controls={controls} />
         </div>
       </Section>
-      <Section title="Effort">
+      <Section
+        title="Effort"
+        note={recommended && `${recommended.name} recommended`}
+      >
         <div className="px-2">
           {effort ? (
-            <EffortLevels controls={controls} effort={effort} />
+            <EffortSelect controls={controls} effort={effort} />
           ) : (
             <p className="flex h-9 items-center gap-2 text-body-sm text-muted-foreground">
-              <Meter index={-1} count={4} size="md" mono />
+              <Meter index={-1} size="md" mono />
               {controls.label} has no effort levels
             </p>
           )}
         </div>
-        <p className="px-2 pt-1 text-label-sm text-muted-foreground">
+      </Section>
+      <SpeedSelect controls={controls} />
+      <div className="space-y-1.5">
+        <p role="status" className="px-2 text-label-sm text-muted-foreground">
           {controls.pending ? "Applying…" : NEXT_TURN}
         </p>
         {controls.error ? (
@@ -309,7 +385,7 @@ function ModelAndEffort({ controls }: { controls: Controls }): JSX.Element {
             {controls.error}
           </p>
         ) : null}
-      </Section>
+      </div>
     </>
   );
 }
@@ -396,7 +472,7 @@ export function ComposerModelControl({
   const controls = useAgentControls(agentId, agent, active);
   return (
     <Panel
-      title="Model and effort"
+      title={controls.speed ? "Model, effort and speed" : "Model and effort"}
       testId="composer-model-picker"
       onOpenChange={(open) => {
         if (!open) controls.reset();
@@ -416,7 +492,7 @@ export function ComposerModelControl({
               "aria-haspopup": "dialog" as const,
               "aria-expanded": open,
             })}
-            aria-label={`Model ${controls.label}, effort ${controls.effortName ?? "not available"}`}
+            aria-label={`Model ${controls.label}, effort ${controls.effortName ?? "not available"}${controls.speed?.active ? ", " + controls.speed.active.name : ""}`}
             aria-description={controls.running ? undefined : NOT_RUNNING}
             data-testid="composer-model-chip"
             className={cn(QUIET, "min-w-0 max-w-full shrink")}
@@ -424,11 +500,14 @@ export function ComposerModelControl({
             <EngineGlyph type={controls.engine} mono />
             <span className="min-w-0 truncate">{controls.shortLabel}</span>
             <EffortMark controls={controls} />
+            {controls.speed?.active && (
+              <Zap className="size-3.5 shrink-0" aria-hidden />
+            )}
           </Button>
         </Hint>
       )}
     >
-      <ModelAndEffort controls={controls} />
+      <ModelSettings controls={controls} />
     </Panel>
   );
 }

@@ -215,7 +215,9 @@ async function learnEngineCatalog(
     report.choices = report.choices.map((choice) => {
       const known =
         choice.id === report.current
-          ? effort
+          ? effort.length
+            ? effort
+            : (choice.effort ?? [])
           : (choice.effort ??
             previous.find((old) => old.id === choice.id)?.effort);
       return known === undefined ? choice : { ...choice, effort: known };

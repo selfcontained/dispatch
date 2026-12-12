@@ -1391,6 +1391,15 @@ async function registerRoutes() {
     warn: (err, msg) =>
       app.log.warn({ err }, msg ?? "codex auto-reset deferred"),
   });
+  // The ACP account is scoped to a connection. Re-read the runner's own
+  // authenticated plan, retaining its cache, coalescing and reset-credit rules.
+  agentManager.onQuotaUpdated((runnerId, exhausted) => {
+    void Promise.resolve()
+      .then(() => usageForRunner(runnerId).providerPlans({ force: exhausted }))
+      .catch((err) =>
+        app.log.debug({ err, runnerId }, "Quota refresh deferred")
+      );
+  });
   await codexAutoReset
     .start()
     .catch((err) => app.log.warn({ err }, "codex auto-reset start failed"));

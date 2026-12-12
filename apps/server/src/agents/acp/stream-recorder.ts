@@ -493,6 +493,7 @@ export class StreamRecorder {
             : usageLimitStop({
                 error: event.error,
                 errorKind: event.errorKind,
+                resetsAt: event.resetsAt,
                 reply,
                 endedAt,
               });

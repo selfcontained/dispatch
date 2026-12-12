@@ -155,6 +155,148 @@ it("edits engine-reported effort independently of model and follows updated capa
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("uses one write per speed change, shows refusals, and removes unavailable tiers", async () => {
+  const apiMock = vi.mocked(api);
+  const writes: unknown[] = [];
+  const tiers = (active?: string) =>
+    ["fast-mode", "ultrafast-mode"].map((id) => ({
+      id,
+      category: "speed",
+      name: id,
+      currentValue: id === active ? "on" : "off",
+      choices: [
+        { value: "on", name: "On" },
+        { value: "off", name: "Off" },
+      ],
+    }));
+  const base = [
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      currentValue: "a",
+      choices: [{ value: "a", name: "A" }],
+    },
+    {
+      id: "effort",
+      name: "Effort",
+      category: "thought_level",
+      currentValue: "medium",
+      choices: [
+        { value: "medium", name: "Medium", recommended: true },
+        { value: "persistent", name: "Persistent" },
+      ],
+    },
+  ];
+  apiMock.mockImplementation(async (url, init) => {
+    if (!url.endsWith("/config")) return { models: {} };
+    if (init?.method === "PUT") {
+      const request = JSON.parse(init.body as string);
+      writes.push(request);
+      return {
+        running: true,
+        options: [
+          ...base,
+          ...tiers(writes.length === 1 ? "ultrafast-mode" : undefined),
+        ],
+      };
+    }
+    return { running: true, options: [...base, ...tiers("fast-mode")] };
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <ComposerModelControl
+        agentId="speed"
+        agent={{ id: "speed", type: "codex" } as Agent}
+        active
+      />
+    </QueryClientProvider>
+  );
+  const chip = await screen.findByTestId("composer-model-chip");
+  await waitFor(() => expect(chip.textContent).toContain("Medium"));
+  fireEvent.click(chip);
+  const radio = (name: string) => screen.getByRole("radio", { name });
+  expect(screen.getByText("Medium recommended")).toBeTruthy();
+  expect(radio("Fast").getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(radio("Ultrafast"));
+  await waitFor(() =>
+    expect(radio("Ultrafast").getAttribute("aria-checked")).toBe("true")
+  );
+  fireEvent.click(radio("Standard"));
+  await waitFor(() =>
+    expect(radio("Standard").getAttribute("aria-checked")).toBe("true")
+  );
+  fireEvent.click(radio("Fast"));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Speed unavailable"
+  );
+  expect(radio("Standard").getAttribute("aria-checked")).toBe("true");
+  expect(writes).toEqual([
+    { configId: "ultrafast-mode", value: "on" },
+    { configId: "ultrafast-mode", value: "off" },
+    { configId: "fast-mode", value: "on" },
+  ]);
+  client.setQueryData(["agent-config", "speed"], {
+    running: true,
+    options: base,
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole("radiogroup", { name: "Speed" })).toBeNull()
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("shows Claude's Fast cost and eligibility before a change without requiring hover", async () => {
+  vi.mocked(api).mockImplementation(async (url) =>
+    url.endsWith("/config")
+      ? {
+          running: true,
+          options: [
+            {
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "opus",
+              choices: [{ value: "opus", name: "Opus" }],
+            },
+            {
+              id: "fast",
+              name: "Fast mode",
+              category: "speed",
+              currentValue: "off",
+              description:
+                "Faster responses on supported models — requires extra usage to be enabled for this account",
+              choices: [
+                { value: "off", name: "Off" },
+                { value: "on", name: "On" },
+              ],
+            },
+          ],
+        }
+      : { models: {} }
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <ComposerModelControl
+        agentId="claude"
+        agent={{ id: "claude", type: "claude" } as Agent}
+        active
+      />
+    </QueryClientProvider>
+  );
+  const chip = await screen.findByTestId("composer-model-chip");
+  await waitFor(() => expect(chip.textContent).toContain("Opus"));
+  fireEvent.click(chip);
+  expect(await screen.findByText("Fast may cost extra")).toBeTruthy();
+  expect(screen.getByText(/Fast mode requires extra usage/)).toBeTruthy();
+});
+
 it("shows the short model name within its group, never a blank label", async () => {
   vi.mocked(api).mockImplementation(async (url) => {
     if (url.endsWith("/config"))

@@ -17,11 +17,13 @@ export function runnerError(
 }
 
 /** Actionable config feedback without surfacing raw server diagnostics. */
-export function agentConfigError(error: unknown) {
+export function agentConfigError(error: unknown, speed = false) {
   if (error instanceof ApiError) {
-    if (error.status === 400) return "Choose another model or effort";
-    if (error.status === 409) return "Settings locked until the turn ends";
+    if (error.status === 400)
+      return speed ? "Choose another speed" : "Choose another model or effort";
+    if (error.status === 409 && !speed)
+      return "Settings locked until the turn ends";
     if (error.status === 404) return "Agent unavailable";
   }
-  return "Couldn’t change model or effort";
+  return speed ? "Couldn’t change speed" : "Couldn’t change model or effort";
 }

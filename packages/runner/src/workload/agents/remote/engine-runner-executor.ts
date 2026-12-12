@@ -453,17 +453,29 @@ export function localEngineWorkload(
   } = {}
 ): EngineWorkload {
   const statuses = () => engineStatuses(bins, seams.env ?? process.env);
+  const resolveBin = async (engine: AcpEngineId) =>
+    (await statuses()).find((status) => status.id === engine)?.path ?? null;
   return new EngineWorkload({
     models: async (request) => {
       const { readCatalog } = await import("./engine-capability-worker.js");
+      // The local runner normally receives bare CLI names. Use inventory's
+      // resolution, as launch does, so a probe cannot use a bundled CLI.
+      const engine = request.engine as RunnerEngine;
+      const bin = bins.adapter ? undefined : await resolveBin(engine);
+      if (bin === null)
+        throw new RunnerCallError({
+          code: "unsupported",
+          message: "Engine unavailable.",
+        });
       return readCatalog(
-        request.engine as RunnerEngine,
+        engine,
         {
           claudeBin: bins.claude ?? "claude",
           codexBin: bins.codex ?? null,
           opencodeBin: bins.opencode,
           antigravityBin: bins.antigravity,
           adapter: bins.adapter,
+          ...(bin && { [`${engine}Bin`]: bin }),
         },
         request.model
       );
@@ -563,8 +575,7 @@ export function localEngineWorkload(
       }));
     },
     logins: {
-      resolveBin: async (engine) =>
-        (await statuses()).find((status) => status.id === engine)?.path ?? null,
+      resolveBin,
       ...seams,
     },
   });

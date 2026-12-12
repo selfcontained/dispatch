@@ -18,9 +18,9 @@ export function AgentConfigRow({
       className={cn(
         "grid grid-cols-1 gap-2 sm:gap-3 [&>*]:min-w-0",
         showModel && showEffort
-          ? "grid-cols-[minmax(0,1fr)_4.75rem] max-sm:[&>:first-child]:col-span-2 sm:grid-cols-[minmax(6rem,1fr)_minmax(0,1.4fr)_4.75rem]"
+          ? "grid-cols-[minmax(0,1fr)_fit-content(8.5rem)] max-sm:[&>:first-child]:col-span-2 sm:grid-cols-[minmax(6rem,1fr)_minmax(0,1.4fr)_fit-content(8.5rem)]"
           : showEffort
-            ? "grid-cols-[minmax(0,1fr)_4.75rem]"
+            ? "grid-cols-[minmax(0,1fr)_fit-content(8.5rem)]"
             : showModel && "grid-cols-2",
         className
       )}

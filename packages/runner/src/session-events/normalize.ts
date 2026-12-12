@@ -71,6 +71,30 @@ export function inferToolKind(kind: unknown, title: string): string {
   if (/think|plan|todo/.test(name)) return "think";
   return "other";
 }
+function airMetadata(option: Obj): Obj {
+  return obj(obj(obj(option._meta).jetbrains).air);
+}
+
+/** Missing or malformed metadata means we still need a selected-model probe. */
+function modelEfforts(choice: Obj) {
+  const { values, recommended } = obj(airMetadata(choice).reasoningEfforts);
+  if (
+    !Array.isArray(values) ||
+    !values.length ||
+    !values.every(
+      (v): v is string => typeof v === "string" && !!v.trim() && v.length <= 128
+    )
+  )
+    return undefined;
+  const levels = [...new Set(values.filter((v) => v !== "default"))];
+  if (!levels.length) return undefined;
+  return {
+    values: levels,
+    ...(typeof recommended === "string" &&
+      levels.includes(recommended) && { recommended }),
+  };
+}
+
 export function normalizeSettings(options: unknown): SessionSetting[] {
   const settings: SessionSetting[] = [];
   for (const value of list(options)) {
@@ -94,6 +118,7 @@ export function normalizeSettings(options: unknown): SessionSetting[] {
         description: str(v.description),
       }),
       role,
+      ...(v.category === "speed" && { category: "speed" }),
     } as const;
     if (v.type === "boolean" && typeof v.currentValue === "boolean")
       settings.push({ ...base, kind: "boolean", current: v.currentValue });
@@ -102,6 +127,7 @@ export function normalizeSettings(options: unknown): SessionSetting[] {
         [];
       const add = (value: unknown, group?: string) => {
         const c = obj(value);
+        const efforts = role === "model" ? modelEfforts(c) : undefined;
         if (typeof c.value === "string" && typeof c.name === "string")
           choices.push({
             value: c.value,
@@ -110,6 +136,11 @@ export function normalizeSettings(options: unknown): SessionSetting[] {
               description: str(c.description),
             }),
             ...(group !== undefined && { group }),
+            ...(efforts && { reasoningEfforts: efforts }),
+            ...(role === "effort" &&
+              airMetadata(v).recommendedValue === c.value && {
+                recommended: true,
+              }),
           });
       };
       for (const choice of list(v.options)) {
@@ -125,6 +156,18 @@ export function normalizeSettings(options: unknown): SessionSetting[] {
         choices,
       });
     }
+  }
+  const model = settings.find((s) => s.role === "model");
+  const effort = settings.find((s) => s.role === "effort");
+  if (
+    model?.kind === "select" &&
+    effort?.kind === "select" &&
+    !effort.choices.some((c) => c.recommended)
+  ) {
+    const recommended = model.choices.find((c) => c.value === model.current)
+      ?.reasoningEfforts?.recommended;
+    const choice = effort.choices.find((c) => c.value === recommended);
+    if (choice) choice.recommended = true;
   }
   return settings;
 }
@@ -169,7 +212,12 @@ export function mapErrorKind(value: unknown): TurnErrorKind {
       "authentication_required",
     ],
     access_denied: ["verification_required", "cloud_credential_error"],
-    quota_exhausted: ["billing_error", "account_on_hold", "usage_limit"],
+    quota_exhausted: [
+      "-32003",
+      "billing_error",
+      "account_on_hold",
+      "usage_limit",
+    ],
     rate_limited: ["rate_limit"],
     transport_lost: ["transport_lost", "worker_shutdown"],
     bad_request: ["invalid_request", "model_not_found"],
@@ -377,12 +425,14 @@ export function normalizeUpdate(
       };
       break;
     case "session_info_update":
-      if (!obj(v._meta)["dispatch/turn"] && !obj(v._meta)["dispatch/steering"])
-        event = clean({
-          type: "session_info",
-          title: v.title,
-          updatedAt: v.updatedAt,
-        });
+      // Private lifecycle markers are consumed by the driver.
+      if (obj(v._meta)["dispatch/turn"] || obj(v._meta)["dispatch/steering"])
+        return null;
+      event = clean({
+        type: "session_info",
+        title: v.title,
+        updatedAt: v.updatedAt,
+      });
       break;
   }
   if (sessionEvent.check(event)) return event;
@@ -399,7 +449,8 @@ export function sessionEventIngress(
   ctx: NormalizerContext,
   receiveUnstable: (
     notification: acp.SessionNotification
-  ) => Promise<void> | void
+  ) => Promise<void> | void,
+  receiveQuota: (snapshot: unknown) => void
 ): acp.Stream {
   const known = new Set([
     "agent_message_chunk",
@@ -422,6 +473,16 @@ export function sessionEventIngress(
     readable: stream.readable.pipeThrough(
       new TransformStream<acp.AnyMessage, acp.AnyMessage>({
         async transform(message, controller) {
+          // SDK extension handlers run asynchronously and can be overtaken by
+          // the prompt response. Apply replacement snapshots in wire order.
+          if (
+            "method" in message &&
+            message.method === "quota/status_update" &&
+            !("id" in message)
+          ) {
+            receiveQuota(message.params);
+            return;
+          }
           if (
             "method" in message &&
             message.method === "session/update" &&

@@ -31,6 +31,7 @@ import {
 } from "./background-ingress.js";
 import { BackgroundWorkRegistry } from "./background-work.js";
 import { setTimeout as delay } from "node:timers/promises";
+import { ConnectionQuota } from "./quota.js";
 import { parseMcpInventory } from "./mcp-inventory.js";
 import { PermissionRequests } from "./permissions.js";
 import {
@@ -109,6 +110,8 @@ export type SpawnFn = (
 type ExitInfo = { code: number | null; signal: string | null; error?: Error };
 
 type Live = {
+  quota: ConnectionQuota;
+  supportsQuota: boolean;
   supportsImages: boolean;
   mcpInventorySupported: boolean;
   backgroundWork: BackgroundWorkRegistry;
@@ -328,6 +331,13 @@ function describeRpcError(
       errorKind: AUTHENTICATION_REQUIRED,
     };
   }
+  // Claude also sends its legacy rate_limit classification. The ACP
+  // quota code wins and the remaining provider data is not display text.
+  if ((err as { code?: number }).code === -32003)
+    return {
+      message: err.message.trim() || "Quota exceeded",
+      errorKind: "-32003",
+    };
   const raw = (err as { data?: unknown }).data;
   let data = raw;
   let errorKind: string | undefined;
@@ -670,6 +680,23 @@ export class AcpDriver {
           "dropped ACP update"
         ),
     };
+    const quota = new ConnectionQuota(engine.id);
+    let supportsQuota = false;
+    const publishIdleQuota = () => {
+      const entry = this.live.get(launch.agentId);
+      if (
+        entry?.quota !== quota ||
+        entry.prompting ||
+        entry.selfTurn ||
+        entry.stopping
+      )
+        return;
+      // A short reply can settle before the CLI reports its plan. Do not
+      // wait for the next prompt or synthesize a second turn to deliver it.
+      const change = quota.takeChange();
+      if (change.quota)
+        this.emit({ type: "session_info", agentId: launch.agentId, ...change });
+    };
     const client: acp.Client = {
       sessionUpdate: async (params) => {
         const receipt = params.update._meta?.["dispatch/steering"];
@@ -790,7 +817,12 @@ export class AcpDriver {
           )
         ),
         normalizer,
-        (notification) => client.sessionUpdate(notification)
+        (notification) => client.sessionUpdate(notification),
+        (snapshot) => {
+          if (!supportsQuota) return;
+          quota.update(snapshot);
+          publishIdleQuota();
+        }
       )
     );
 
@@ -841,7 +873,7 @@ export class AcpDriver {
                     ? { "subagent-transcript": true }
                     : {}),
                   ...(engine.id === "claude" || engine.id === "codex"
-                    ? backgroundCapability
+                    ? backgroundCapability(engine.id)
                     : {}),
                 },
               }
@@ -867,6 +899,9 @@ export class AcpDriver {
       });
       normalizer.adapter = this.identities.get(launch.agentId)?.adapter ?? null;
       initializing = false;
+      const capabilities = initialized.agentCapabilities;
+      supportsQuota =
+        !!capabilities && "quota" in capabilities && capabilities.quota != null;
       supportsImages =
         initialized.agentCapabilities?.promptCapabilities?.image === true;
       backgroundSupported =
@@ -930,6 +965,22 @@ export class AcpDriver {
           config.options = resumed.configOptions ?? config.options;
           session = { sessionId: launch.sessionId, resumed: true };
         } catch (err) {
+          const { code, data } = (err ?? {}) as {
+            code?: number;
+            data?: { reason?: unknown };
+          };
+          const reason = data?.reason;
+          // A stored session can exist but be unavailable to this writer or
+          // provider. Starting fresh would silently sever its history.
+          if (
+            code === -32000 ||
+            code === -32003 ||
+            reason === "thread_active_writer" ||
+            reason === "model_provider_mismatch" ||
+            reason === "model_provider_not_configured" ||
+            reason === "model_provider_policy_conflict"
+          )
+            throw err;
           if (nativeLabel) {
             throw new Error(
               `${nativeLabel} could not resume the saved session. Retry to keep its context, or create a new agent to start fresh. ${describeRpcError(err, engine.id).message}`,
@@ -1105,6 +1156,8 @@ export class AcpDriver {
     }
 
     const entry: Live = {
+      quota,
+      supportsQuota,
       supportsImages,
       mcpInventorySupported,
       backgroundWork,
@@ -1133,6 +1186,7 @@ export class AcpDriver {
       promptTurns: new Map(),
     };
     this.live.set(launch.agentId, entry);
+    publishIdleQuota();
     backgroundReady = true;
     for (const notification of pendingBackground.splice(0))
       receiveBackground(notification);
@@ -1574,6 +1628,7 @@ export class AcpDriver {
         agentId,
         state: "settled",
         stopReason: res.stopReason,
+        ...entry.quota.takeChange(),
         ...(usage ? { usage: normalizeUsage(usage) } : {}),
       });
       this.promptSettled(agentId, entry, promptTurnIdOf(res));
@@ -1583,6 +1638,13 @@ export class AcpDriver {
       await entry.steering.catch(() => {});
       entry.steeringReceipts.clear();
       const { message, errorKind } = describeRpcError(err, entry.engine);
+      const resetsAt =
+        errorKind === "-32003" && !exited
+          ? await entry.quota.resetForError(
+              (err as { data?: unknown }).data,
+              entry.supportsQuota ? entry.conn : undefined
+            )
+          : undefined;
       // The exit event already settled the turn row; a second settle would
       // only add a duplicate status line.
       if (!exited) {
@@ -1591,6 +1653,8 @@ export class AcpDriver {
           agentId,
           state: "settled",
           error: message,
+          ...entry.quota.takeChange(errorKind === "-32003"),
+          ...(resetsAt && { resetsAt }),
           ...(errorKind
             ? { errorKind: mapErrorKind(errorKind), engineErrorCode: errorKind }
             : {}),
@@ -1798,6 +1862,7 @@ export class AcpDriver {
       agentId,
       state: "settled",
       stopReason,
+      ...entry.quota.takeChange(),
       ...(error ? { error } : {}),
     });
     self.resolve();

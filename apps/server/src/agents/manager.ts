@@ -12,6 +12,7 @@ import {
   type Res,
   type Placement,
   type SessionSetting,
+  type SessionQuota,
   type SessionCommand,
 } from "@dispatch/runner-protocol/contract";
 
@@ -591,6 +592,18 @@ export class AgentManager {
 
   private readonly pool: Pool;
   private readonly attentionHistory: AttentionHistory;
+  // Session observations must never populate the runner's account-bound
+  // reset, auto-reset or watch state. Forget them when the host goes away.
+  private readonly sessionQuotas = new Map<string, SessionQuota>();
+  getSessionQuota(id: string) {
+    return this.sessionQuotas.get(id);
+  }
+  private quotaUpdated?: (runnerId: string, exhausted: boolean) => void;
+  onQuotaUpdated(
+    listener: (runnerId: string, exhausted: boolean) => void
+  ): void {
+    this.quotaUpdated = listener;
+  }
   private readonly attentionHistoryListeners = new Set<() => void>();
   onAttentionHistoryChanged(listener: () => void): void {
     this.attentionHistoryListeners.add(listener);
@@ -951,6 +964,16 @@ export class AgentManager {
     seq: number,
     receivedRemotely = false
   ): Promise<void> {
+    if (event.type === "exit") this.sessionQuotas.delete(agentId);
+    if (
+      (event.type === "session_info" ||
+        (event.type === "turn" && event.state === "settled")) &&
+      event.quota
+    ) {
+      if (event.quota.windows.length)
+        this.sessionQuotas.set(agentId, event.quota);
+      else this.sessionQuotas.delete(agentId);
+    }
     if (event.type === "exit" && event.stderrTail === "host_replaced") {
       await this.recoverReplacedHost(agentId, undefined, undefined, true);
       return;
@@ -1109,6 +1132,17 @@ export class AgentManager {
   ): Promise<void> {
     const agent = await this.getAgent(agentId);
     if (!agent || agent.status !== "running") return;
+    // An old journal replay must not trigger a fresh provider lookup.
+    if (
+      event.state === "settled" &&
+      event.quota &&
+      Math.abs(Date.now() - Date.parse(event.quota.observedAt)) < 60_000
+    ) {
+      this.quotaUpdated?.(
+        runnerIdForPlacement(agent.placement),
+        event.errorKind === "quota_exhausted"
+      );
+    }
     if (event.state === "settled" && (event.error || agent.usageLimit)) {
       await this.emitAttention(
         agentId,

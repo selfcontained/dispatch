@@ -125,6 +125,58 @@ test.describe("Live agent", () => {
     });
   });
 
+  test("model-specific speed, persistent effort and structured quota reset", async ({
+    page,
+    request,
+  }, testInfo) => {
+    const agent = await createAgentViaAPI(request, {
+      type: "codex",
+      name: "ACP settings fixture",
+    });
+    await page.goto(`/agents/${agent.id}`, { waitUntil: "domcontentloaded" });
+    const chip = page.getByTestId("composer-model-chip");
+    const select = page.getByTestId("composer-model-select");
+    const speed = page.getByRole("radiogroup", { name: "Speed" });
+    await chip.click();
+    await expect(select).toBeVisible();
+    await expect(speed).toHaveCount(0);
+    await select.click();
+    await page.getByRole("option", { name: "Other model" }).click();
+    await expect(page.getByText("Medium recommended")).toBeVisible();
+    const persistent = page.getByRole("radio", { name: "Persistent" });
+    const fast = speed.getByRole("radio", { name: "Fast", exact: true });
+    await persistent.click();
+    await expect(persistent).toHaveAttribute("aria-checked", "true");
+    await fast.click();
+    await expect(fast).toHaveAttribute("aria-checked", "true");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await chip.click();
+    await expect(persistent).toHaveAttribute("aria-checked", "true");
+    await expect(fast).toHaveAttribute("aria-checked", "true");
+    await select.click();
+    await page.getByRole("option", { name: "Default model" }).click();
+    await expect(speed).toHaveCount(0);
+    await expect(persistent).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await sendChat(page, "fixture-quota-exceeded");
+    const blocked = page.getByTestId(`agent-status-line-${agent.id}`);
+    await expect(blocked).toContainText(/Usage limit.*resets in/i, {
+      timeout: TURN_TIMEOUT,
+    });
+    await expect(page.getByTestId("harness-send-again")).toHaveCount(0);
+    const state = await request.get(`/api/v1/agents/${agent.id}`, {
+      headers: authHeaders(),
+    });
+    const current = (await state.json()).agent;
+    expect(current.activity).toBe("blocked");
+    expect(
+      Date.parse(current.usageLimit.resetsAt) - Date.now()
+    ).toBeGreaterThan(110 * 60_000);
+    await testInfo.attach("structured reset", {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
+  });
   test("Antigravity accepts a prompt with the isolated fake adapter", async ({
     page,
     request,

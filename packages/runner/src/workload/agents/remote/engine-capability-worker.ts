@@ -31,6 +31,91 @@ import {
 } from "@dispatch/runner-protocol/engine-options";
 import { childProcessEnv } from "../../shared/process/child-environment.js";
 
+function catalogFromOptions(options: unknown): EngineModelCatalog {
+  const settings = normalizeSettings(options);
+  const report = modelOptionOf(settings);
+  const current = report?.current;
+  const effort = engineEffortOption(settings);
+  return {
+    current,
+    defaultModel: current === "default" ? null : (current ?? null),
+    models: (report?.choices ?? []).map((choice) =>
+      choice.id === current && (effort.length || !choice.effort)
+        ? { ...choice, effort }
+        : choice
+    ),
+  };
+}
+
+/** A preview reports every model without creating a chat. An older adapter or
+ * a model without advertised levels still gets the selected-model probe. */
+export async function readSessionCatalog(
+  conn: Pick<
+    acp.ClientSideConnection,
+    "initialize" | "request" | "newSession" | "setSessionConfigOption"
+  >,
+  engine: RunnerEngine,
+  cwd: string,
+  model?: string
+): Promise<EngineModelCatalog> {
+  const bundled = engine === "claude" || engine === "codex";
+  const { agentCapabilities } = await conn.initialize({
+    protocolVersion: acp.PROTOCOL_VERSION,
+    ...(bundled && {
+      clientCapabilities: {
+        _meta: {
+          jetbrains: {
+            air: { version: 1, capabilities: ["recommendedValue"] },
+          },
+        },
+      },
+    }),
+  });
+  const capabilities = agentCapabilities?.sessionCapabilities;
+  if (
+    bundled &&
+    capabilities &&
+    "options" in capabilities &&
+    capabilities.options != null
+  ) {
+    try {
+      const preview = await conn.request<{ configOptions?: unknown }>(
+        "session/options",
+        { cwd }
+      );
+      const catalog = catalogFromOptions(preview?.configOptions);
+      if (
+        catalog.models.length &&
+        (!model ||
+          catalog.models.some((m) => m.id === model && m.effort !== undefined))
+      )
+        return catalog;
+    } catch (error) {
+      // Only a missing method justifies another request. Never sidestep an auth or policy refusal.
+      if ((error as { code?: number })?.code !== -32601) throw error;
+    }
+  }
+  const session = await conn.newSession({ cwd, mcpServers: [] });
+  const catalog = catalogFromOptions(session.configOptions);
+  if (!model || model === catalog.current) return catalog;
+  const choice = catalog.models.find((m) => m.id === model);
+  const option = normalizeSettings(session.configOptions).find(
+    (o) => o.role === "model" && o.kind === "select"
+  );
+  if (!choice || !option) throw new Error("Model unavailable");
+  if (choice.effort !== undefined) return catalog;
+  const response = await conn.setSessionConfigOption({
+    sessionId: session.sessionId,
+    configId: option.id,
+    value: model,
+  });
+  const selected = normalizeSettings(response.configOptions);
+  if (modelOptionOf(selected)?.current !== model)
+    throw new Error("Model unavailable");
+  choice.effort = engineEffortOption(selected);
+  return { ...catalog, current: model };
+}
+
 export async function readCatalog(
   engine: RunnerEngine,
   bins: EngineBins,
@@ -89,47 +174,6 @@ export async function readCatalog(
         Readable.toWeb(child.stdout)
       )
     );
-    const read = async () => {
-      await conn.initialize({ protocolVersion: acp.PROTOCOL_VERSION });
-      const session = await conn.newSession({ cwd, mcpServers: [] });
-      const options = session.configOptions ?? [];
-      const report = modelOptionOf(normalizeSettings(options));
-      const modelOption = options.find(
-        (option) =>
-          option.type === "select" &&
-          (option.category === "model" || option.id === "model")
-      );
-      const defaultModel =
-        report?.current === "default" ? null : (report?.current ?? null);
-      let selected = report?.current;
-      let reportedOptions = options;
-      if (model && model !== selected) {
-        if (
-          !modelOption ||
-          !report?.choices.some((choice) => choice.id === model)
-        ) {
-          throw new Error("Model unavailable");
-        }
-        ({ configOptions: reportedOptions } = await conn.setSessionConfigOption(
-          {
-            sessionId: session.sessionId,
-            configId: modelOption.id,
-            value: model,
-          }
-        ));
-        selected = modelOptionOf(normalizeSettings(reportedOptions))?.current;
-      }
-      const effort = engineEffortOption(normalizeSettings(reportedOptions));
-      return {
-        current: selected,
-        defaultModel,
-        models: (report?.choices ?? []).map(({ id, label }) => ({
-          id,
-          label,
-          ...(id === selected ? { effort } : {}),
-        })),
-      };
-    };
     const stop = new Promise<never>((_, reject) => {
       deadline = setTimeout(
         () => reject(new Error("Catalog timed out")),
@@ -138,7 +182,10 @@ export async function readCatalog(
       child.once("error", reject);
       child.once("exit", () => reject(new Error("Adapter exited")));
     });
-    return await Promise.race([read(), stop]);
+    return await Promise.race([
+      readSessionCatalog(conn, engine, cwd, model),
+      stop,
+    ]);
   } finally {
     clearTimeout(deadline);
     child.kill("SIGKILL");

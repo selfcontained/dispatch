@@ -28,7 +28,8 @@ Element.prototype.scrollIntoView ??= () => {};
 
 function mount(
   windows: PlanWindow[],
-  context: AgentUsageResponse["context"] = { used: 120_000, size: 200_000 }
+  context: AgentUsageResponse["context"] = { used: 120_000, size: 200_000 },
+  quota?: AgentUsageResponse["quota"]
 ) {
   const providers: ProviderPlan[] = (["codex", "claude"] as const).map(
     (engine) => ({
@@ -43,6 +44,7 @@ function mount(
   );
   const usage: AgentUsageResponse = {
     context,
+    quota,
     session: {
       input: 100,
       output: 20,
@@ -79,7 +81,7 @@ function mount(
     <QueryClientProvider client={client}>
       <ComposerMeta
         agentId="fixture"
-        agent={{ id: "fixture", type: "codex" } as Agent}
+        agent={{ id: "fixture", type: "codex", status: "running" } as Agent}
         active
         liveUsage={null}
         turnKey="idle"
@@ -111,6 +113,33 @@ afterEach(() => {
 });
 
 describe("capacity presentation", () => {
+  it.each([false, true])(
+    "shows a separate session reading only while the account report is older (older=%s)",
+    async (older) => {
+      mount([], null, {
+        engine: "codex",
+        observedAt: new Date(Date.now() + (older ? 1000 : -1000)).toISOString(),
+        windows: [
+          { kind: "five_hour", usedPercent: 65 },
+          {
+            kind: "weekly",
+            usedPercent: 30,
+            resetsAt: "2020-01-01T00:00:00.000Z",
+          },
+        ],
+      });
+      await screen.findByRole("button", { name: "Context: not reported yet" });
+      fireEvent.click(screen.getByTestId("composer-plans-chip"));
+      await screen.findByTestId("usage-plan-codex");
+      if (older) {
+        const reading = await screen.findByTestId("session-plan-reading");
+        expect(reading.textContent).toContain("Codex session");
+        expect(reading.textContent).toContain("35% left");
+        expect(reading.textContent).not.toContain("Weekly");
+        expect(within(reading).queryByRole("button")).toBeNull();
+      } else expect(screen.queryByTestId("session-plan-reading")).toBeNull();
+    }
+  );
   it("uses remaining label and exact fill across both providers and reset summary without consuming", async () => {
     mount([
       { id: "weekly", label: "Weekly", usedPercent: 60, resetsAt: null },

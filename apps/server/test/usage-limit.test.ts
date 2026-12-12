@@ -7,6 +7,23 @@ const END = "2026-12-09T13:11:01.000Z";
 const at = (ms: number) => new Date(Date.parse(END) + ms).toISOString();
 
 describe("usageLimitStop", () => {
+  it("prefers an absolute reset, falls back on malformed values and ignores unrelated failures", () => {
+    const input = {
+      error: "Usage limit. Resets in 12m.",
+      errorKind: "quota_exhausted",
+      endedAt: END,
+      resetsAt: "2026-12-09T10:00:00-05:00",
+    };
+    expect(usageLimitStop(input)?.resetsAt).toBe("2026-12-09T15:00:00.000Z");
+    expect(usageLimitStop({ ...input, resetsAt: "later" })?.resetsAt).toBe(
+      at(12 * 60_000)
+    );
+    expect(usageLimitStop({ ...input, errorKind: "rate_limited" })).toBeNull();
+    expect(
+      usageLimitStop({ resetsAt: input.resetsAt, endedAt: END })
+    ).toBeNull();
+  });
+
   it("reads agy's quota error and its reset", () => {
     expect(
       usageLimitStop({

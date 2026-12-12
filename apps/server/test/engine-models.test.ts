@@ -692,6 +692,47 @@ describe("recordEngineModels", () => {
     expect(first.modelsChanged).toBe(true);
     expect(again.modelsChanged).toBe(false);
   });
+  it("learns preferred effort for the active and unselected models from one report", async () => {
+    const p = pool();
+    const deps = { pool: withClient(p) as never, logger };
+    await recordEngineModels(
+      deps,
+      { id: "agt_1", type: "codex", model: null },
+      [
+        modelOption("a", [
+          {
+            value: "a",
+            name: "A",
+            reasoningEfforts: { values: ["low"], recommended: "low" },
+          },
+          {
+            value: "b",
+            name: "B",
+            reasoningEfforts: {
+              values: ["medium", "persistent"],
+              recommended: "medium",
+            },
+          },
+        ]),
+      ]
+    );
+    expect(agentModelDefaults().codex).toBe("a");
+    expect(getAgentModelOptions("codex")).toEqual([
+      {
+        id: "a",
+        label: "A",
+        effort: [{ value: "low", name: "Low", recommended: true }],
+      },
+      {
+        id: "b",
+        label: "B",
+        effort: [
+          { value: "medium", name: "Medium", recommended: true },
+          { value: "persistent", name: "Persistent" },
+        ],
+      },
+    ]);
+  });
   it("learns exact per-model effort choices, persists them, and refreshes changed capabilities", async () => {
     const p = pool();
     const deps = { pool: withClient(p) as never, logger };
