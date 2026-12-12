@@ -179,15 +179,47 @@ describe("origin-qualified worktree bases", () => {
     }
   );
 
-  it("still fails when the base branch exists neither locally nor on origin", async () => {
+  it("falls back quietly when the recorded remote base was deleted", async () => {
+    await git("push", "origin", ":feature/x");
+    await git("branch", "-D", "feature/x");
+    const worktree = await createGitWorktree({
+      cwd: repo,
+      name: "Deleted base",
+      baseBranch: "feature/x",
+      branchName: "child/recovered",
+      createNewBranch: true,
+    });
+    expect(worktree.baseRef).toBe("origin/main");
+    expect(worktree.baseSha).toBe(remoteSha);
+    expect(await git("-C", worktree.worktreePath, "rev-parse", "HEAD")).toBe(
+      remoteSha
+    );
+    expect(
+      await git(
+        "-C",
+        worktree.worktreePath,
+        "rev-parse",
+        "--abbrev-ref",
+        "@{upstream}"
+      )
+    ).toBe("origin/main");
+  });
+
+  it("still fails when origin is unavailable", async () => {
+    await git(
+      "remote",
+      "set-url",
+      "origin",
+      path.join(tempRoot, "missing.git")
+    );
     await expect(
       createGitWorktree({
         cwd: repo,
-        name: "Missing base",
-        baseBranch: "no-such-branch",
+        name: "Unavailable origin",
+        baseBranch: "main",
         createNewBranch: true,
       })
-    ).rejects.toThrow(/couldn't find remote ref/);
+    ).rejects.toThrow(/does not appear to be a git repository/);
   });
 
   it.each([

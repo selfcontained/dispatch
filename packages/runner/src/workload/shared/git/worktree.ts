@@ -1,3 +1,4 @@
+import { resolveBaseRef } from "./base-ref.js";
 import { detectDefaultBranch } from "./default-branch.js";
 import {
   GitWorktreeError,
@@ -191,13 +192,19 @@ export async function createGitWorktree(
           "--quiet",
         ]);
       } catch (error) {
-        // A local branch that was never pushed (e.g. a parent agent basing a
-        // child on its own branch) has no origin ref to fetch. Base on the
-        // local branch instead; any other fetch failure still aborts.
-        if (!(await isLocalOnlyBranch(repoRoot, baseBranch, commandRunner))) {
+        // A recorded parent branch may have been deleted or never pushed.
+        // Confirm it is absent on origin before using the normal base resolver;
+        // network/auth failures must still abort provisioning.
+        if (
+          !(await isMissingRemoteBranch(repoRoot, baseBranch, commandRunner))
+        ) {
           throw error;
         }
-        baseRef = baseBranch;
+        const fallback = await resolveBaseRef(repoRoot, baseBranch, {
+          runCommand: commandRunner,
+        });
+        if (!fallback) throw error;
+        baseRef = fallback;
       }
     } else {
       baseRef = baseBranch;
@@ -587,24 +594,11 @@ async function hasRemote(
   return result.exitCode === 0;
 }
 
-async function isLocalOnlyBranch(
+async function isMissingRemoteBranch(
   repoRoot: string,
   branchName: string,
   commandRunner: CommandRunner
 ): Promise<boolean> {
-  const local = await commandRunner(
-    "git",
-    [
-      "-C",
-      repoRoot,
-      "show-ref",
-      "--verify",
-      "--quiet",
-      `refs/heads/${branchName}`,
-    ],
-    { allowedExitCodes: [0, 1] }
-  );
-  if (local.exitCode !== 0) return false;
   // exit 2 = origin reachable but has no such branch; network or auth
   // failures exit 128 and must not be mistaken for an unpushed branch.
   const remote = await commandRunner(
