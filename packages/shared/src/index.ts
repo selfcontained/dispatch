@@ -202,12 +202,16 @@ export type {
   MacAppUpdateSnapshot,
   MacAppUpdateState,
 } from "./mac-app-update-types.js";
+export { CODEX_AUTO_RESET_LEAD_TIME_MINUTES } from "./usage-types.js";
 export type {
   AgentConfigChoice,
   AgentConfigOption,
   AgentConfigResponse,
   AgentConfigUpdateRequest,
   AgentUsageResponse,
+  CodexAutoResetLastAttempt,
+  CodexAutoResetSettings,
+  CodexAutoResetUpdateRequest,
   PlanCredits,
   PlanLimitResets,
   PlanSpend,

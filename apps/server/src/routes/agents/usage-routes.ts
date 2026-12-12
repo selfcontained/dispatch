@@ -1,4 +1,5 @@
 import { unavailableEngineCalls } from "../../runners/host.js";
+import { CodexAutoResetService } from "../../agents/codex-auto-reset.js";
 import { createRunnerUsage } from "../../agents/codex-reset.js";
 import { createCodexResetCoordinator } from "../../agents/codex-reset.js";
 import * as z from "zod/v4";
@@ -173,6 +174,45 @@ export async function registerAgentUsageRoutes(
     async (request, reply) => {
       const usage = deps.usageForRunner!((request.params as { id: string }).id);
       return consume(request, reply, usage.redeemCodexReset);
+    }
+  );
+
+  const codexAutoReset =
+    deps.codexAutoReset ??
+    new CodexAutoResetService({
+      pool: deps.pool,
+      usageForRunner: (id) =>
+        deps.usageForRunner ? deps.usageForRunner(id) : fallbackUsage,
+    });
+  const resolveDefaultRunnerId = () => deps.defaultRunnerId?.() ?? "default";
+  const autoResetBodySchema = z.object({ enabled: z.boolean() });
+
+  app.get("/api/v1/usage/codex/auto-reset", async () =>
+    codexAutoReset.getSettings(resolveDefaultRunnerId())
+  );
+  app.put("/api/v1/usage/codex/auto-reset", async (request, reply) => {
+    const parsed = autoResetBodySchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "enabled must be a boolean." });
+    }
+    return codexAutoReset.setEnabled(
+      resolveDefaultRunnerId(),
+      parsed.data.enabled
+    );
+  });
+  app.get("/api/v1/runners/:id/usage/codex/auto-reset", async (request) => {
+    const runnerId = (request.params as { id: string }).id;
+    return codexAutoReset.getSettings(runnerId);
+  });
+  app.put(
+    "/api/v1/runners/:id/usage/codex/auto-reset",
+    async (request, reply) => {
+      const runnerId = (request.params as { id: string }).id;
+      const parsed = autoResetBodySchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "enabled must be a boolean." });
+      }
+      return codexAutoReset.setEnabled(runnerId, parsed.data.enabled);
     }
   );
 }

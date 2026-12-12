@@ -211,6 +211,7 @@
         "apps/server/test/pull-request*",
         "packages/shared/src/pull-requests.ts",
         "apps/server/test/codex-reset.test.ts",
+        "apps/server/test/codex-auto-reset.test.ts",
         "apps/server/test/antigravity-*.test.ts",
         "packages/runner/test/provider-plans.test.ts",
         "apps/server/src/routes/plugin.ts",

@@ -58,3 +58,33 @@ export type {
   ProviderPlan,
   ProviderPlansResponse,
 } from "@dispatch/runner-protocol/engine-plans";
+
+/** Lead time before a Codex reset credit expires when Dispatch auto-applies it. */
+export const CODEX_AUTO_RESET_LEAD_TIME_MINUTES = 30;
+
+export type CodexAutoResetLastAttempt = {
+  /** ISO timestamp when the automatic reset attempt finished. */
+  at: string;
+  /** Outcome of the attempt. */
+  status: "applied" | "nothing_to_reset" | "no_credit" | "error";
+  /** Number of quota windows reset when status is "applied". */
+  windowsReset?: number;
+  /** Reset credit id targeted, when known. */
+  creditId?: string | null;
+  /** Reset credit title, when known. */
+  creditTitle?: string | null;
+  /** Error message when status is "error". */
+  error?: string | null;
+};
+
+export type CodexAutoResetSettings = {
+  enabled: boolean;
+  /** Minutes before credit expiry when Dispatch auto-applies the reset. */
+  leadTimeMinutes: number;
+  /** Outcome of the most recent automatic reset attempt for this runner, if any. */
+  lastAttempt: CodexAutoResetLastAttempt | null;
+};
+
+export type CodexAutoResetUpdateRequest = {
+  enabled: boolean;
+};

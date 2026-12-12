@@ -3,6 +3,7 @@ import type {
   AgentConfigResponse,
   AgentConfigUpdateRequest,
   AgentUsageResponse,
+  CodexAutoResetSettings,
   ProviderPlansResponse,
 } from "@dispatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -21,6 +22,8 @@ const configKey = (agentId: string | null) => ["agent-config", agentId];
 const usageKey = (agentId: string | null) => ["agent-usage", agentId];
 export const providerPlansKey = (scope: EngineScope) =>
   ["usage-plans", engineScopeQuery(scope)] as const;
+export const codexAutoResetKey = (scope: EngineScope) =>
+  ["codex-auto-reset", scope.runnerId] as const;
 type PlansReport = ProviderPlansResponse & { codexResetAccount?: string };
 async function readProviderPlans(
   scope: EngineScope,
@@ -139,6 +142,41 @@ export function useConsumeCodexReset(requestedScope?: EngineScope) {
     },
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: providerPlansKey(scope) }),
+  });
+}
+
+/** Per-runner setting for automatically applying expiring Codex reset credits. */
+export function useCodexAutoReset(
+  requestedScope?: EngineScope,
+  enabled = true
+) {
+  const scope = useDefaultEngineScope(requestedScope);
+  return useQuery<CodexAutoResetSettings>({
+    queryKey: codexAutoResetKey(scope),
+    queryFn: () =>
+      api(
+        `/api/v1/runners/${encodeURIComponent(scope.runnerId)}/usage/codex/auto-reset`
+      ),
+    enabled: enabled && !!scope.runnerId,
+    staleTime: 30_000,
+  });
+}
+
+export function useSetCodexAutoReset(requestedScope?: EngineScope) {
+  const scope = useDefaultEngineScope(requestedScope);
+  const queryClient = useQueryClient();
+  return useMutation<CodexAutoResetSettings, Error, boolean>({
+    mutationFn: (enabled) =>
+      api(
+        `/api/v1/runners/${encodeURIComponent(scope.runnerId)}/usage/codex/auto-reset`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ enabled }),
+        }
+      ),
+    onSuccess: (data) => {
+      queryClient.setQueryData(codexAutoResetKey(scope), data);
+    },
   });
 }
 

@@ -47,6 +47,7 @@ import {
   registerPortfolioRoutes,
 } from "./routes/portfolio.js";
 import { installRequestLifecycle } from "./server/request-lifecycle.js";
+import { CodexAutoResetService } from "./agents/codex-auto-reset.js";
 import { createRunnerUsage } from "./agents/codex-reset.js";
 import { TaskWatchNotifier } from "./tasks/watch-notifier.js";
 import { UsageWatchService } from "./agents/usage-watches.js";
@@ -1314,6 +1315,7 @@ async function registerRoutes() {
       stopUsageReports.push(
         usage.providerPlans.onReport((report) => {
           usageWatches.evaluate();
+          codexAutoReset.observeReport(calls.settings.runnerId, report);
           uiEventBroker.publish({ type: "usage_plans.changed" });
           if (
             calls.settings.runnerId ===
@@ -1381,6 +1383,17 @@ async function registerRoutes() {
     },
     warn: (err) => app.log.warn({ err }, "usage watch delivery deferred"),
   });
+  const codexAutoReset = new CodexAutoResetService({
+    pool,
+    usageForRunner,
+    onChanged: (runnerId) =>
+      uiEventBroker.publish({ type: "codex_auto_reset.changed", runnerId }),
+    warn: (err, msg) =>
+      app.log.warn({ err }, msg ?? "codex auto-reset deferred"),
+  });
+  await codexAutoReset
+    .start()
+    .catch((err) => app.log.warn({ err }, "codex auto-reset start failed"));
   // Archived agents never claim a notice; the tick sweeps their rows.
   await usageWatches
     .recover()
@@ -1388,6 +1401,7 @@ async function registerRoutes() {
   usageWatches.start();
   app.addHook("onClose", async () => {
     for (const stop of stopUsageReports) stop();
+    codexAutoReset.dispose();
     usageWatches.dispose();
   });
   const mcpDeps: McpRouteDeps = {
@@ -1776,6 +1790,9 @@ async function registerRoutes() {
     usageForAgent,
     providerPlans,
     redeemCodexReset,
+    codexAutoReset,
+    defaultRunnerId: () =>
+      defaultEngineScope(agentManager.checkoutReadRunners()).runnerId,
     tasks: {
       reserveAgentCreation: (taskId) =>
         taskService.reserveAgentCreation(taskId),

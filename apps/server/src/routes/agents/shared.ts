@@ -67,6 +67,8 @@ export type AgentRouteDeps = {
   }>;
   redeemCodexReset?: RedeemCodexReset;
   consumeCodexReset?: () => Promise<CodexResetOutcome>;
+  codexAutoReset?: import("../../agents/codex-auto-reset.js").CodexAutoResetService;
+  defaultRunnerId?: () => string;
   /**
    * An agent created with `taskId` is briefed on the task and becomes its
    * assignee; absent (tests), `taskId` is refused.
