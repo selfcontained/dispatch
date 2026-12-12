@@ -309,7 +309,9 @@ function CreateAgentDialogContent({
               {accessCard}
             </DialogBody>
             <CreateFailure error={form.submitError} />
+            {/* One row from phone width up; wraps below, like every other footer. */}
             <DialogFooter
+              className="min-[390px]:flex-nowrap min-[390px]:[&>div]:flex-nowrap"
               start={
                 <Button
                   type="button"
@@ -338,7 +340,7 @@ function CreateAgentDialogContent({
                 }
                 data-testid="create-agent-submit"
               >
-                Create agent
+                Start
               </Button>
             </DialogFooter>
           </DialogForm>
@@ -406,7 +408,9 @@ function CreateAgentDialogContent({
               <Alert title={form.compatibilityError} />
             )}
             <CreateFailure error={form.submitError} />
+            {/* One row from phone width up; wraps below, like every other footer. */}
             <DialogFooter
+              className="min-[390px]:flex-nowrap min-[390px]:[&>div]:flex-nowrap"
               start={
                 <Button
                   type="button"
@@ -434,7 +438,7 @@ function CreateAgentDialogContent({
                 }
                 data-testid="create-agent-context-submit"
               >
-                Create agent
+                Start
               </Button>
             </DialogFooter>
           </DialogForm>

@@ -309,7 +309,7 @@ it("requires a runner project and loads branches from its repository", async () 
   const project = screen.getByRole("combobox", {
     name: "Project or repository",
   });
-  const submit = screen.getByRole("button", { name: "Create agent" });
+  const submit = screen.getByRole("button", { name: "Start" });
   expect(project.getAttribute("aria-required")).toBe("true");
   expect(submit).toHaveProperty("disabled", true);
   expect(screen.queryByTestId("project-location")).toBeNull();
@@ -677,7 +677,7 @@ it("adds Local repository search alongside the unchanged folder path and history
   await advanceTimers(0);
   expect(picker.textContent).toContain("local-repo");
   expect(folder.closest("[hidden]")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start" }));
   await advanceTimers(0);
   expect(
     vi
@@ -826,7 +826,7 @@ it.each(["Local", "Runner A"])(
     fireEvent.change(branch, { target: { value: "feature/task-repository" } });
     fireEvent.click(starting);
     fireEvent.click(await screen.findByRole("option", { name: "release" }));
-    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
     await waitFor(() =>
       expect(
         vi
@@ -955,7 +955,7 @@ it.each([true, false])(
     fireEvent.change(branch, { target: { value: "feature/hp-launch-smoke" } });
     fireEvent.click(starting);
     fireEvent.click(await screen.findByRole("option", { name: "master" }));
-    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
     await waitFor(() =>
       expect(
         vi
@@ -1389,7 +1389,7 @@ it("keeps Local's Folder field free of another runner's checkout path and restor
   const addContext = screen.getByTestId("create-agent-with-context");
   await within(machine).findByText("Local");
   // Local with nothing remembered defaults to its home directory (never ubu's checkout),
-  // keeping Create agent and Add context enabled.
+  // keeping Start and Add context enabled.
   await waitFor(() => expect(folder.value).toBe("/Users/dev"));
   expect(screen.queryByText("Directory not found")).toBeNull();
   expect(submit).toHaveProperty("disabled", false);
