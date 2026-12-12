@@ -21,10 +21,19 @@ const textSize =
   "gap-1.5 [&>svg]:size-icon-md pointer-coarse:min-h-11 pointer-coarse:min-w-11";
 const iconSize = "shrink-0 p-0";
 
-// Each size owns height, padding, type, icon and touch target. Call sites
+// Controls tighten their corner radius with their height instead of sharing
+// the global rounded-md (0.6rem ≈ 10px) token, which reads pill-like on small
+// buttons. Input, SelectTrigger, and SplitButton import these to stay flush.
+export const controlRadius = {
+  xs: "rounded-xs",
+  sm: "rounded-[5px]",
+  md: "rounded-[6px]",
+} as const;
+
+// Each size owns height, padding, radius, type, icon and touch target. Call sites
 // choose a size and never restate those (`dispatch/controls` lint rule).
 const buttonVariants = cva(
-  "inline-flex items-center justify-center whitespace-nowrap rounded-md font-medium transition-colors focus-ring disabled-state [&>svg]:shrink-0",
+  "inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors focus-ring disabled-state [&>svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -50,11 +59,29 @@ const buttonVariants = cva(
         info: "",
       },
       size: {
-        xs: cn(compactTextSize, "h-6 px-2 text-body-sm"),
-        sm: cn(compactTextSize, "h-7 px-2 text-body-md"),
-        md: cn(textSize, "h-9 px-3 text-body-md pointer-coarse:px-5"),
-        "icon-xs": cn(iconSize, touchTarget, "size-6 [&>svg]:size-icon-sm"),
-        "icon-sm": cn(iconSize, touchTarget, "size-7 [&>svg]:size-icon-md"),
+        xs: cn(
+          compactTextSize,
+          controlRadius.xs,
+          "h-[26px] px-2.5 text-body-sm"
+        ),
+        sm: cn(compactTextSize, controlRadius.sm, "h-[30px] px-3 text-body-md"),
+        md: cn(
+          textSize,
+          controlRadius.md,
+          "h-9 px-3.5 text-body-md pointer-coarse:px-5"
+        ),
+        "icon-xs": cn(
+          iconSize,
+          touchTarget,
+          controlRadius.xs,
+          "size-[26px] [&>svg]:size-icon-sm"
+        ),
+        "icon-sm": cn(
+          iconSize,
+          touchTarget,
+          controlRadius.sm,
+          "size-[30px] [&>svg]:size-icon-md"
+        ),
         // The composer's round buttons: small to see, 44px to tap.
         "icon-round": cn(
           iconSize,
@@ -69,13 +96,19 @@ const buttonVariants = cva(
         ),
         // The composer's pills: the round buttons' height, with a label.
         pill: cn(
-          "relative h-7 min-w-0 gap-1.5 px-2 text-label-sm font-normal [&>svg]:size-icon-sm",
+          "relative h-7 min-w-0 gap-1.5 rounded-md px-2 text-label-sm font-normal [&>svg]:size-icon-sm",
           "pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2 pointer-coarse:after:content-['']"
         ),
-        "icon-md": cn(iconSize, touchTarget, "size-8 [&>svg]:size-icon-lg"),
+        "icon-md": cn(
+          iconSize,
+          touchTarget,
+          controlRadius.md,
+          "size-8 [&>svg]:size-icon-lg"
+        ),
         // Sidebar navigation grows below the app's 768px mobile breakpoint.
         "icon-nav": cn(
           iconSize,
+          controlRadius.md,
           "size-8 [&>svg]:size-icon-lg pointer-coarse:size-11 max-md:size-11 max-md:[&>svg]:size-6"
         ),
         // Runs with the text around it and takes that text's size.
@@ -91,11 +124,11 @@ const buttonVariants = cva(
       },
     },
     compoundVariants: [
-      { wrap: true, size: "xs", class: "min-h-6" },
-      { wrap: true, size: "sm", class: "min-h-7" },
+      { wrap: true, size: "xs", class: "min-h-[26px]" },
+      { wrap: true, size: "sm", class: "min-h-[30px]" },
       { wrap: true, size: "md", class: "min-h-9" },
-      // Field buttons sit among Input and SelectTrigger, which keep px-3 on touch.
-      { variant: "field", size: "md", class: "pointer-coarse:px-3" },
+      // Field buttons sit among Input and SelectTrigger, which keep px-3.
+      { variant: "field", size: "md", class: "px-3 pointer-coarse:px-3" },
       {
         variant: "ghost",
         tone: "primary",

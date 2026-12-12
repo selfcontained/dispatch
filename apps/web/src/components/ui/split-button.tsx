@@ -3,7 +3,7 @@ import { ChevronDown } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
-import { Button, type ButtonProps } from "./button";
+import { Button, controlRadius, type ButtonProps } from "./button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,7 +33,7 @@ export interface SplitButtonProps extends Omit<
 const halfShadow = "shadow-none hover:shadow-none";
 
 const overlay =
-  "relative after:pointer-events-none after:absolute after:inset-0 after:rounded-md after:content-['']";
+  "relative after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:content-['']";
 
 function sharedShadow(variant: ButtonProps["variant"], inactive: boolean) {
   const shadow =
@@ -95,7 +95,8 @@ const SplitButton = React.forwardRef<HTMLButtonElement, SplitButtonProps>(
     return (
       <div
         className={cn(
-          "inline-flex min-w-0 max-w-full items-stretch rounded-md",
+          "inline-flex min-w-0 max-w-full items-stretch",
+          controlRadius[size],
           sharedShadow(variant, Boolean(disabled || props.pending))
         )}
       >

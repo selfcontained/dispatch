@@ -94,9 +94,21 @@ export default tseslint.config(
     files: ["src/**/*.{ts,tsx}"],
     ignores: ["**/*.test.{ts,tsx}"],
     plugins: { dispatch },
-    // No exceptions today. A new one is { file, token }, naming the one file
-    // and the one class, with a comment saying why no token fits.
-    rules: { "dispatch/design-tokens": ["error", { allow: [] }] },
+    // A new exception is { file, token }, naming the one file and the one
+    // class, with a comment saying why no token fits.
+    rules: {
+      "dispatch/design-tokens": [
+        "error",
+        {
+          allow: [
+            // Controls step down from the global rounded-md (0.6rem ≈ 10px)
+            // without changing global borderRadius tokens for cards/popovers.
+            { file: "components/ui/button.tsx", token: "rounded-[5px]" },
+            { file: "components/ui/button.tsx", token: "rounded-[6px]" },
+          ],
+        },
+      ],
+    },
   },
   {
     files: ["src/**/*.tsx"],

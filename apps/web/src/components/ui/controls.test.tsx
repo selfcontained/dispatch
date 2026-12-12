@@ -34,6 +34,7 @@ it("keeps compact text and icon buttons fixed on touch with an invisible target"
       <Button size="xs">XS</Button>
       <Button size="sm">SM</Button>
       <Button>MD</Button>
+      <IconButton size="icon-xs" label="XS icon" />
       <IconButton size="icon-sm" label="Small icon" />
       <IconButton size="icon-md" label="Medium icon" />
     </>
@@ -41,9 +42,15 @@ it("keeps compact text and icon buttons fixed on touch with an invisible target"
   const byName = (name: string) =>
     screen.getByRole("button", { name }).className.split(" ");
 
-  expect(byName("XS")).toContain("h-6");
-  expect(byName("SM")).toContain("h-7");
+  expect(byName("XS")).toContain("h-[26px]");
+  expect(byName("XS")).toContain("px-2.5");
+  expect(byName("XS")).toContain("rounded-xs");
+  expect(byName("SM")).toContain("h-[30px]");
+  expect(byName("SM")).toContain("px-3");
+  expect(byName("SM")).toContain("rounded-[5px]");
   expect(byName("MD")).toContain("h-9");
+  expect(byName("MD")).toContain("px-3.5");
+  expect(byName("MD")).toContain("rounded-[6px]");
   expect(byName("MD")).toContain("pointer-coarse:min-h-11");
 
   for (const name of ["XS", "SM"]) {
@@ -52,21 +59,26 @@ it("keeps compact text and icon buttons fixed on touch with an invisible target"
     expect(classes).not.toContain("pointer-coarse:min-h-11");
     expect(classes).not.toContain("pointer-coarse:min-w-11");
   }
-  for (const [name, box] of [
-    ["Small icon", "size-7"],
-    ["Medium icon", "size-8"],
+  for (const [name, box, radius] of [
+    ["XS icon", "size-[26px]", "rounded-xs"],
+    ["Small icon", "size-[30px]", "rounded-[5px]"],
+    ["Medium icon", "size-8", "rounded-[6px]"],
   ]) {
     const classes = byName(name);
     expect(classes).toContain(box);
+    expect(classes).toContain(radius);
     expect(classes).toContain("pointer-coarse:after:size-11");
     expect(classes).not.toContain("pointer-coarse:size-11");
   }
 });
 
-it("keeps field md buttons at px-3 on touch to match Input and SelectTrigger", () => {
+it("keeps field md buttons at px-3 on desktop and touch to match Input and SelectTrigger", () => {
   render(<Button variant="field">Default</Button>);
   const classes = screen.getByRole("button").className.split(" ");
+  expect(classes).toContain("px-3");
   expect(classes).toContain("pointer-coarse:px-3");
+  expect(classes).toContain("rounded-[6px]");
+  expect(classes).not.toContain("px-3.5");
   expect(classes).not.toContain("pointer-coarse:px-5");
 });
 

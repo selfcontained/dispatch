@@ -5,6 +5,7 @@ import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { glassInset, glassOverlay } from "@/lib/glass";
 import { cn } from "@/lib/utils";
 import { useSafeCollisionPadding } from "@/lib/viewport-insets";
+import { controlRadius } from "./button";
 import { useFieldControl } from "./field-context";
 import { pickerItem } from "./picker-styles";
 
@@ -18,7 +19,8 @@ const SelectGroup = SelectPrimitive.Group;
 const SelectValue = SelectPrimitive.Value;
 
 export const selectTriggerClassName = cn(
-  "flex h-9 w-full items-center justify-between rounded-md px-3 py-2 text-left text-body-md",
+  "flex h-9 w-full items-center justify-between px-3 py-2 text-left text-body-md",
+  controlRadius.md,
   glassInset,
   "placeholder:text-muted-foreground focus-ring aria-[invalid=true]:border-danger pointer-coarse:min-h-11",
   "disabled:cursor-not-allowed disabled-state [&>span]:line-clamp-1 disabled:pointer-events-auto"
@@ -37,7 +39,7 @@ const SelectTrigger = React.forwardRef<
       ref={ref}
       className={cn(
         selectTriggerClassName,
-        dense && "h-7 px-2 py-0 text-body-sm",
+        dense && cn(controlRadius.sm, "h-7 px-2 py-0 text-body-sm"),
         className
       )}
       {...props}

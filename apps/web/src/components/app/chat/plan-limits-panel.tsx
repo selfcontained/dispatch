@@ -3,6 +3,7 @@ import { AlertTriangle, ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { AgentTypeIcon } from "@/components/app/agent-type-icon";
+import { controlRadius } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -37,7 +38,7 @@ const ENGINE_ROWS: Record<
 };
 
 const TABLE_GRID_CLASS =
-  "grid grid-cols-[minmax(0,1fr)_3.125rem_3.125rem_2.75rem_1.75rem] items-center gap-x-1.5 sm:grid-cols-[minmax(0,1fr)_3.5rem_3.5rem_3.25rem_1.75rem] sm:gap-x-2";
+  "grid grid-cols-[minmax(0,1fr)_3.125rem_3.125rem_2.75rem_1.875rem] items-center gap-x-1.5 sm:grid-cols-[minmax(0,1fr)_3.5rem_3.5rem_3.25rem_1.875rem] sm:gap-x-2";
 
 type WindowSplit = {
   fiveHour: PlanWindow | null;
@@ -587,7 +588,7 @@ export function PlanLimitsTableSkeleton({
               <Skeleton className="h-11 w-11 rounded-full" />
             </div>
             <div className="flex justify-end">
-              <Skeleton className="size-7 rounded-md" />
+              <Skeleton className={cn("size-[30px]", controlRadius.sm)} />
             </div>
           </div>
         ))}
