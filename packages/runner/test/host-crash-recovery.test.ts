@@ -191,45 +191,61 @@ it.each(["current", "legacy"])(
   }
 );
 
-it.each(["clean shutdown", "settled before kill", "settled with stale marker"])(
-  "does not settle again after %s",
-  async (mode) => {
-    const dir = setup();
-    let host = await start(dir);
-    host.send({
-      type: "prompt",
-      id: "done",
-      journalId: host.welcome.journalId,
-      text: mode === "clean shutdown" ? "hold" : "done",
-    });
-    await host.wait((m) => m.type === "prompt_accepted");
-    if (mode === "clean shutdown") {
-      const exit = once(host.child, "exit");
-      host.send({ type: "shutdown" });
-      await exit;
-    } else {
-      await host.wait(
-        (m) =>
-          m.type === "event" &&
-          m.event.type === "turn" &&
-          m.event.state === "settled"
+it.each([
+  "clean shutdown",
+  "force shutdown",
+  "settled before kill",
+  "settled with stale marker",
+])("does not settle again after %s", async (mode) => {
+  const dir = setup();
+  let host = await start(dir);
+  host.send({
+    type: "prompt",
+    id: "done",
+    journalId: host.welcome.journalId,
+    text: mode.endsWith("shutdown") ? "hold" : "done",
+  });
+  await host.wait((m) => m.type === "prompt_accepted");
+  if (mode.endsWith("shutdown")) {
+    const exit = once(host.child, "exit");
+    host.send({ type: "shutdown", force: mode === "force shutdown" });
+    await exit;
+  } else {
+    await host.wait(
+      (m) =>
+        m.type === "event" &&
+        m.event.type === "turn" &&
+        m.event.state === "settled"
+    );
+    await stop(host.child);
+    if (mode === "settled with stale marker")
+      writeFileSync(
+        hostFile(dir, "turnActive"),
+        JSON.stringify({
+          journalId: host.welcome.journalId,
+          seq: 2,
+          promptId: "done",
+        })
       );
-      await stop(host.child);
-      if (mode === "settled with stale marker")
-        writeFileSync(
-          hostFile(dir, "turnActive"),
-          JSON.stringify({
-            journalId: host.welcome.journalId,
-            seq: 2,
-            promptId: "done",
-          })
-        );
-    }
-    host = await start(dir);
+  }
+  // Before restart, a requested stop already has its boundary and no marker.
+  if (mode.endsWith("shutdown")) {
     expect(settlements(dir)).toHaveLength(1);
+    expect(settlements(dir)[0]!.event).not.toHaveProperty("error");
     expect(existsSync(hostFile(dir, "turnActive"))).toBe(false);
   }
-);
+  host = await start(dir);
+  expect(settlements(dir)).toHaveLength(1);
+  expect(existsSync(hostFile(dir, "turnActive"))).toBe(false);
+  host.send({
+    type: "prompt_receipt",
+    id: "done",
+    journalId: host.welcome.journalId,
+  });
+  const receipt = await host.wait((m) => m.type === "prompt_receipt_result");
+  expect(receipt).toMatchObject({ state: "accepted" });
+  expect(receipt).not.toHaveProperty("outcome");
+});
 
 it("finishes receipt cleanup after a crash following the recovery journal append", async () => {
   const dir = setup();

@@ -355,7 +355,15 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
     socket.write(encodeMessage(message));
   };
 
-  driver.onEvent((event) => {
+  const recordEvent = (event: DriverEvent) => {
+    // Shutdown owns the final boundary. Late adapter callbacks cannot open a
+    // fresh turn or settle one that shutdown has already closed.
+    if (
+      shuttingDown &&
+      event.type === "turn" &&
+      (event.state === "started" || !openTurn)
+    )
+      return;
     const entry = journal.append(
       event.type === "settings"
         ? { ...event, source: bins.adapter ? "override" : "engine" }
@@ -403,7 +411,8 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
       // and the server marks the agent from the closed socket.
       setTimeout(() => process.exit(event.code === 0 ? 0 : 1), EXIT_LINGER_MS);
     }
-  });
+  };
+  driver.onEvent(recordEvent);
 
   // A session id the host itself recorded outlives the launch file's: a
   // restarted host resumes the session it opened, not the one the server
@@ -770,6 +779,16 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
         driver.stop(agentId),
         new Promise((resolve) => setTimeout(resolve, TEARDOWN_STEP_MS * 4)),
       ]);
+    }
+    // A deliberate stop is a cancellation, even when the engine never gets
+    // time to emit its own end signal. Persist it before killing the child.
+    if (openTurn) {
+      recordEvent({
+        type: "turn",
+        agentId,
+        state: "settled",
+        stopReason: "cancelled",
+      });
     }
     driver.killAll();
     server.close();
