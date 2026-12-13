@@ -53,6 +53,17 @@ const DOWNLOAD_STEPS = [
 function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
   const tag = job.tag ?? "the update";
   const progress = job.progress;
+  const shortLabels: Record<string, string> = {
+    "validating-artifact":
+      progress?.totalSteps === 2 ? "Preparing recovery" : "Checking package",
+    "extracting-artifact": "Installing",
+    "verifying-runtime": "Checking runtime",
+    "recording-release": "Recording version",
+    "restarting-service": "Checking readiness",
+  };
+  const label = progress
+    ? (shortLabels[progress.step] ?? progress.label)
+    : null;
   const stepLabel = (label: string) =>
     progress?.stepNumber && progress.totalSteps
       ? `Step ${progress.stepNumber} of ${progress.totalSteps} · ${label}`
@@ -78,7 +89,7 @@ function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
     return {
       key: "restarting",
       title: "Restarting Dispatch…",
-      line: stepLabel(progress?.label ?? "Restarting and checking health"),
+      line: stepLabel(label ?? "Checking readiness"),
       tone: "info",
       bar: {},
       button: null,
@@ -101,7 +112,7 @@ function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
   return {
     key: "installing",
     title: `Installing ${tag}`,
-    line: stepLabel(progress?.label ?? "Preparing install"),
+    line: stepLabel(label ?? "Preparing install"),
     tone: "info",
     bar: {},
     button: null,

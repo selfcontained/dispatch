@@ -77,13 +77,13 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
   const agents = `${count} ${count === 1 ? "agent" : "agents"}`;
   const attemptPhaseLabel = attempt
     ? !online
-      ? "Waiting for the runner to reconnect…"
+      ? "Reconnecting"
       : attempt.phase === "draining"
         ? `Waiting on ${agents}`
         : attempt.phase === "interrupting"
           ? attempt.agents
             ? `Interrupting ${agents}`
-            : "Interrupting agents…"
+            : "Interrupting agents"
           : attempt.phase === "resuming"
             ? `Resuming ${agents}`
             : PHASES[attempt.phase]
@@ -92,14 +92,12 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
   const step = attempt ? runnerUpdateStep(attempt.phase) : null;
   const attemptPhaseText =
     attemptPhaseLabel && step != null
-      ? `Step ${step + 1} of ${RUNNER_UPDATE_STEPS} · ${attemptPhaseLabel}`
+      ? `${step + 1}/${RUNNER_UPDATE_STEPS} ${attemptPhaseLabel}`
       : attemptPhaseLabel;
   const serverFeedback: ActionFeedbackState = attempt
     ? {
         phase: "progress",
         label: `${attempt.version ? `Updating to ${attempt.version}` : "Updating"} · ${attemptPhaseText}`,
-        step: runnerUpdateStep(attempt.phase),
-        totalSteps: RUNNER_UPDATE_STEPS,
       }
     : result?.state === "updated" && !available
       ? {
@@ -162,7 +160,7 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
         }
       },
       {
-        pendingLabel: "Interrupting agents…",
+        pendingLabel: "Interrupting agents",
         step: 0,
         totalSteps: RUNNER_UPDATE_STEPS,
       }
@@ -295,6 +293,7 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
           }
           meta={
             <ActionLine
+              lines={2}
               state={shown}
               rest={rest}
               restKey={rest}
@@ -350,17 +349,19 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
             />
           }
           trailing={
-            <ActionButton
-              label={label}
-              labels={["Update", "Update now", "Try again"]}
-              variant={
-                label === "Try again" && !attempt ? "primary" : "secondary"
-              }
-              pending={working}
-              disabled={!online || (draining && start.isPending)}
-              onClick={onClick}
-              data-testid={`runner-update-${runner.id}`}
-            />
+            working ? null : (
+              <ActionButton
+                label={label}
+                labels={["Update", "Update now", "Try again"]}
+                variant={
+                  label === "Try again" && !attempt ? "primary" : "secondary"
+                }
+                pending={working}
+                disabled={!online || (draining && start.isPending)}
+                onClick={onClick}
+                data-testid={`runner-update-${runner.id}`}
+              />
+            )
           }
           bar={<ActionBar state={shown} label="Runner update" />}
         />

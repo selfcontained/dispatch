@@ -428,7 +428,7 @@ const STEP_LABELS = {
   verify: "Verifying backup",
   replace: "Replacing app",
   start: "Starting server",
-  health: "Checking server and runner",
+  health: "Checking readiness",
   "restore-service": "Restoring service",
   rollback: "Restoring Dispatch",
 } as const;

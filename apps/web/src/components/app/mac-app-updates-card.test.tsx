@@ -450,7 +450,7 @@ it("holds the last step while the event stream is down, then replays progress", 
     ).toBe("installing")
   );
   expect(screen.getByTestId("update-card").textContent).toContain(
-    "Step 9 of 10 · Checking server and runner"
+    "Step 9 of 10 · Checking readiness"
   );
 });
 

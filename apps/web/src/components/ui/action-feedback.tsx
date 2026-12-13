@@ -298,6 +298,7 @@ export function ActionLine({
   tone = "neutral",
   action,
   className,
+  lines = 1,
   "data-testid": testId,
 }: {
   state?: ActionFeedbackState;
@@ -308,6 +309,7 @@ export function ActionLine({
   tone?: ActionLineTone;
   action?: ReactNode;
   className?: string;
+  lines?: 1 | 2;
   "data-testid"?: string;
 }): JSX.Element {
   const reduced = useReducedMotion();
@@ -328,7 +330,8 @@ export function ActionLine({
   return (
     <span
       className={cn(
-        "flex h-[1lh] min-w-0 items-center gap-2 text-body-sm",
+        "flex min-w-0 items-center gap-2 text-body-sm",
+        lines === 2 ? "h-[2lh]" : "h-[1lh]",
         className
       )}
     >
@@ -336,7 +339,10 @@ export function ActionLine({
         role={failed ? "alert" : "status"}
         data-testid={testId}
         data-action-phase={active?.phase ?? "idle"}
-        className="relative h-[1lh] min-w-0 overflow-hidden"
+        className={cn(
+          "relative min-w-0 overflow-hidden",
+          lines === 2 ? "h-[2lh] flex-1" : "h-[1lh]"
+        )}
       >
         <AnimatePresence initial={false} mode="popLayout">
           <motion.span
@@ -346,7 +352,8 @@ export function ActionLine({
             exit={reduced ? { opacity: 0 } : { opacity: 0, y: -8 }}
             transition={{ duration: 0.2, ease: ACTION_EASE }}
             className={cn(
-              "flex h-[1lh] max-w-full items-center gap-1.5",
+              "flex max-w-full gap-1.5",
+              lines === 2 ? "h-[2lh] items-start" : "h-[1lh] items-center",
               LINE_TONE[shownTone]
             )}
           >
@@ -357,7 +364,12 @@ export function ActionLine({
             {active?.phase === "failed" && (
               <AlertCircle className="size-3 shrink-0" aria-hidden="true" />
             )}
-            <span className="min-w-0 truncate">
+            <span
+              className={cn(
+                "min-w-0",
+                lines === 2 ? "whitespace-normal break-words" : "truncate"
+              )}
+            >
               {active ? active.label : rest}
             </span>
           </motion.span>
@@ -397,7 +409,7 @@ export function ActionBar({
   }
   const percent = value === null ? null : Math.max(0, Math.min(100, value));
   return (
-    <AnimatePresence initial={false}>
+    <AnimatePresence>
       {busy && (
         <motion.span
           role="progressbar"
@@ -430,11 +442,12 @@ export function ActionBar({
           ) : (
             <motion.span
               className="block h-full w-2/5 rounded-full bg-primary"
-              initial={{ x: "-100%" }}
-              animate={{ x: "250%" }}
+              initial={{ x: "0%" }}
+              animate={{ x: "150%" }}
               transition={{
                 duration: 1.4,
                 repeat: Infinity,
+                repeatType: "reverse",
                 ease: ACTION_EASE,
               }}
             />

@@ -152,16 +152,19 @@ it("offers Update without a terminal warning", () => {
 });
 
 it.each([
-  ["preparing", "Preparing…"],
-  ["staging", "Downloading and verifying…"],
-  ["settling", "Waiting for work to settle…"],
-  ["switching", "Switching to the new build…"],
-  ["confirming", "Confirming the new build…"],
-  ["cancelling", "Cancelling the update…"],
+  ["preparing", "Preparing"],
+  ["staging", "Downloading"],
+  ["settling", "Waiting for idle"],
+  ["switching", "Switching build"],
+  ["confirming", "Checking build"],
+  ["cancelling", "Cancelling"],
 ] as const)("shows %s", (phase, progress) => {
   show({ attempt: { id: "a", phase, version } });
   expect(text()).toContain("Updating to 1.8.0");
   expect(text()).toContain(progress);
+  expect(
+    screen.getByRole("progressbar").getAttribute("aria-valuenow")
+  ).toBeNull();
   expect(text()).not.toContain("New work waits");
   expect(buttons()).toEqual([]);
 });
@@ -174,11 +177,11 @@ it("replaces the update phase while offline and restores it on reconnect", () =>
   expect(text()).toContain("Resuming 3 agents");
   view.update(update, "offline");
   expect(text()).toContain("Updating to 1.8.0");
-  expect(text()).toContain("Waiting for the runner to reconnect…");
+  expect(text()).toContain("Reconnecting");
   expect(text()).not.toContain("Resuming 3 agents");
   view.update(update, "online");
   expect(text()).toContain("Resuming 3 agents");
-  expect(text()).not.toContain("Waiting for the runner to reconnect…");
+  expect(text()).not.toContain("Reconnecting");
 });
 
 it("shows only the reconnect line, not the agent count, while draining offline", () => {
@@ -188,7 +191,7 @@ it("shows only the reconnect line, not the agent count, while draining offline",
   const view = show(update);
   expect(text()).toContain("Waiting on 2 agents");
   view.update(update, "offline");
-  expect(text()).toContain("Waiting for the runner to reconnect…");
+  expect(text()).toContain("Reconnecting");
   expect(text()).not.toContain("Waiting on");
   expect(text()).not.toContain("2 agents");
   // Cancel is still offered while the drain is offline.
@@ -240,7 +243,7 @@ it("closes the question when the wait ends by itself", async () => {
 });
 
 it.each([
-  ["interrupting", undefined, "Interrupting agents…"],
+  ["interrupting", undefined, "Interrupting agents"],
   ["interrupting", 1, "Interrupting 1 agent"],
   ["interrupting", 3, "Interrupting 3 agents"],
   ["resuming", 3, "Resuming 3 agents"],
@@ -480,7 +483,7 @@ it("sends one request while the first is pending", async () => {
   const button = screen.getByRole<HTMLButtonElement>("button");
   fireEvent.click(button);
   await vi.waitFor(() => expect(text()).toContain("Starting update to 1.8.0…"));
-  expect(button.disabled).toBe(true);
+  expect(screen.queryByTestId("runner-update-rnr/one")).toBeNull();
   expect(
     screen.getByRole("progressbar", { name: "Runner update" })
   ).toBeTruthy();
