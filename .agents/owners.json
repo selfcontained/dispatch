@@ -20,7 +20,7 @@
       "personas": ["agent-runtime-owner", "code-review"]
     },
     {
-      "paths": ["README.md"],
+      "paths": ["README.md", "LICENSE"],
       "personas": ["code-review"]
     },
     {

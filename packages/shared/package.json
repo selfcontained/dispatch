@@ -1,6 +1,7 @@
 {
   "name": "@dispatch/shared",
   "version": "2.0.2",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "exports": {
