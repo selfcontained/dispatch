@@ -207,7 +207,7 @@ export function MacAppUpdatesCard(): JSX.Element {
           ...(available ? [`Update to ${available}`] : []),
         ]}
         corner={
-          view.key === "available" ? (
+          view.key === "available" || view.key === "failed" ? (
             <IconButton
               label="Check for updates"
               onClick={startCheck}
@@ -316,7 +316,7 @@ function cardState({
     return {
       key: "restoring",
       title: "Restoring Dispatch",
-      line: "Restoring service and checking readiness",
+      line: "Restoring service",
       tone: "info",
       bar: {},
       button: null,
@@ -437,5 +437,6 @@ function progressLine(state: MacAppUpdateState): string {
     state.progress?.step ??
     (state.phase === "downloading" ? "download" : "prepare");
   if (step === "rollback") return STEP_LABELS[step];
-  return `Step ${MAC_APP_UPDATE_STEPS.indexOf(step) + 1} of ${MAC_APP_UPDATE_STEPS.length} · ${STEP_LABELS[step]}`;
+  const percent = state.progress?.percent;
+  return `Step ${MAC_APP_UPDATE_STEPS.indexOf(step) + 1} of ${MAC_APP_UPDATE_STEPS.length} · ${STEP_LABELS[step]}${percent != null ? ` · ${Math.round(percent)}%` : ""}`;
 }

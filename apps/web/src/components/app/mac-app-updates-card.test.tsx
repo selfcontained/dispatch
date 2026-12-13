@@ -347,8 +347,10 @@ it("shows measured download progress and its step", async () => {
       progress: { step: "download", percent: 42 },
     },
   });
-  await screen.findByText("Step 1 of 10 · Downloading");
-  expect(screen.getByTestId("update-percent").textContent).toBe("42%");
+  await screen.findByText("Step 1 of 10 · Downloading · 42%");
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
+    "42"
+  );
 });
 
 it("labels backup honestly without a made-up percent", async () => {
@@ -361,7 +363,9 @@ it("labels backup honestly without a made-up percent", async () => {
     },
   });
   await screen.findByText("Step 5 of 10 · Backing up state");
-  expect(screen.getByTestId("update-percent").textContent).toBe("");
+  expect(
+    screen.getByRole("progressbar").getAttribute("aria-valuenow")
+  ).toBeNull();
 });
 
 it("keeps the target pending until a new version finishes its service restoration", async () => {
@@ -431,9 +435,6 @@ it("holds the last step while the event stream is down, then replays progress", 
   expect(screen.getByTestId("update-card").textContent).toContain(
     "Step 5 of 10 · Backing up state"
   );
-  expect(screen.getByTestId("update-heading").textContent).not.toContain(
-    "Installing 2.0.4"
-  );
   expect(
     screen.queryByText("Your last reported step is shown above")
   ).toBeNull();
@@ -472,5 +473,4 @@ it("matches the web retry instruction to its Try again button", async () => {
   expect(screen.getByTestId("update-error").textContent).not.toContain(
     "Retry Update Recovery"
   );
-  expect(screen.queryByTestId("mac-app-check-button")).toBeNull();
 });

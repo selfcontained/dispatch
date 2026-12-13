@@ -24,7 +24,6 @@ import {
 import { ApiError } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
 import { Group, Row, RowList, type Tone } from "./parts";
-import { RUNNER_UPDATE_STEPS, runnerUpdateStep } from "./summary";
 import {
   describeResult,
   maintenanceSteps,
@@ -75,25 +74,20 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
 
   const count = attempt?.agents ?? 0;
   const agents = `${count} ${count === 1 ? "agent" : "agents"}`;
-  const attemptPhaseLabel = attempt
+  const attemptPhaseText = attempt
     ? !online
-      ? "Reconnecting"
+      ? "Waiting for the runner to reconnect…"
       : attempt.phase === "draining"
         ? `Waiting on ${agents}`
         : attempt.phase === "interrupting"
           ? attempt.agents
             ? `Interrupting ${agents}`
-            : "Interrupting agents"
+            : "Interrupting agents…"
           : attempt.phase === "resuming"
             ? `Resuming ${agents}`
             : PHASES[attempt.phase]
     : null;
 
-  const step = attempt ? runnerUpdateStep(attempt.phase) : null;
-  const attemptPhaseText =
-    attemptPhaseLabel && step != null
-      ? `${step + 1}/${RUNNER_UPDATE_STEPS} ${attemptPhaseLabel}`
-      : attemptPhaseLabel;
   const serverFeedback: ActionFeedbackState = attempt
     ? {
         phase: "progress",
@@ -126,8 +120,6 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
       pendingLabel: available?.version
         ? `Starting update to ${available.version}…`
         : "Starting update…",
-      step: 0,
-      totalSteps: RUNNER_UPDATE_STEPS,
       // The request settles after the runner list is refetched, and the
       // same failure twice changes nothing a hold could wait for.
       holdPendingUntilServer: false,
@@ -160,9 +152,7 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
         }
       },
       {
-        pendingLabel: "Interrupting agents",
-        step: 0,
-        totalSteps: RUNNER_UPDATE_STEPS,
+        pendingLabel: "Interrupting agents…",
       }
     );
     if (failedError) {
@@ -293,7 +283,6 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
           }
           meta={
             <ActionLine
-              lines={2}
               state={shown}
               rest={rest}
               restKey={rest}
@@ -349,19 +338,17 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
             />
           }
           trailing={
-            working ? null : (
-              <ActionButton
-                label={label}
-                labels={["Update", "Update now", "Try again"]}
-                variant={
-                  label === "Try again" && !attempt ? "primary" : "secondary"
-                }
-                pending={working}
-                disabled={!online || (draining && start.isPending)}
-                onClick={onClick}
-                data-testid={`runner-update-${runner.id}`}
-              />
-            )
+            <ActionButton
+              label={label}
+              labels={["Update", "Update now", "Try again"]}
+              variant={
+                label === "Try again" && !attempt ? "primary" : "secondary"
+              }
+              pending={working}
+              disabled={!online || (draining && start.isPending)}
+              onClick={onClick}
+              data-testid={`runner-update-${runner.id}`}
+            />
           }
           bar={<ActionBar state={shown} label="Runner update" />}
         />

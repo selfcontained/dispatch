@@ -99,7 +99,10 @@ function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
     const percent = progressPercent(job.progress);
     return {
       key: "downloading",
-      title: `Downloading ${tag}`,
+      title:
+        percent === null
+          ? `Downloading ${tag}`
+          : `Downloading ${tag} · ${Math.round(percent)}%`,
       line:
         percent === null
           ? (job.progress?.label ?? "Preparing")
@@ -289,7 +292,7 @@ export function UpdatesCheckPanel({
           ) : null
         }
         corner={
-          state.key === "available" ? (
+          ["available", "failed", "start-failed"].includes(state.key) ? (
             <IconButton
               label="Check for updates"
               disabled={updateStarting}

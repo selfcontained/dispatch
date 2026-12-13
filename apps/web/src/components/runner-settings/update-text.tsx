@@ -16,12 +16,12 @@ export const PHASES: Record<
   Exclude<RunnerUpdatePhaseView, "draining" | "interrupting" | "resuming">,
   string
 > = {
-  preparing: "Preparing",
-  staging: "Downloading",
-  settling: "Waiting for idle",
-  switching: "Switching build",
-  confirming: "Checking build",
-  cancelling: "Cancelling",
+  preparing: "Preparing…",
+  staging: "Downloading and verifying…",
+  settling: "Waiting for work to settle…",
+  switching: "Switching to the new build…",
+  confirming: "Confirming the new build…",
+  cancelling: "Cancelling the update…",
 };
 
 /** Reasons Dispatch gives, whatever state the runner ended in. */
