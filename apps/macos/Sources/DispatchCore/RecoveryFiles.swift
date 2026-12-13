@@ -3,7 +3,7 @@ import Darwin
 
 extension NativeRecoveryStore {
     /// Enumeration errors must never turn an incomplete tree into a valid snapshot.
-    static func recoveryEntries(_ tree: URL, excludingMedia: Bool, excludingInactiveIPC: Bool = false) throws -> [URL] {
+    static func recoveryEntries(_ tree: URL, excludingCarriedState: Bool, excludingInactiveIPC: Bool = false) throws -> [URL] {
         let fm = FileManager.default
         var entries = [URL]()
         var ipcUse: RecoveryIPCUse?
@@ -12,8 +12,9 @@ extension NativeRecoveryStore {
             do { names = try fm.contentsOfDirectory(atPath: directory.path) }
             catch { throw ConfigurationError("Cannot inspect recovery path: \(directory.path).") }
             for name in names {
-                if excludingMedia, directory == tree, name == media { continue }
                 let url = directory.appendingPathComponent(name)
+                let relative = String(url.path.dropFirst(tree.path.count + 1))
+                if excludingCarriedState, carriedStatePaths.contains(relative) { continue }
                 if excludingInactiveIPC, try inactiveRecoveryIPC(url, use: &ipcUse) { continue }
                 entries.append(url)
                 let type: FileAttributeType?

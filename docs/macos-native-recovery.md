@@ -63,10 +63,24 @@ boundary. The original running/stopped intent is retained. After clean shutdown,
 backup takes the full signed app and instance state, including the managed PG17
 cluster and credentials. Native UserDefaults are retained as a private preferences
 snapshot and reapplied once on rollback, before disabling automatic installation. Special state files and state symlinks are rejected.
-Agent media (`<state>/files`) is outside the snapshot: updates never change it, so
-it is not digested or copied, and restore moves the live directory into the restored
-state with one exclusive same-volume rename before the switch. More than one media
-directory fails closed and retains every copy.
+Agent media (`<state>/files`), managed checkouts (`<state>/agents/repositories`),
+and re-downloadable artifacts (`<state>/cache`) are outside the snapshot, digest,
+and disk-space estimate. Restore carries each live tree by an exclusive same-volume
+rename before switching state, preserving uncommitted work and files created after
+backup. Duplicate trees fail closed and retain every copy. Per-agent state beneath
+`agents/` remains backed up; symlinks in that durable state are still rejected.
+No other directory exclusions are added: configuration, credentials, sessions,
+and the managed database remain protected.
+
+This is a forward fix. The installed old menu binary takes the state backup before
+Sparkle replaces the app. A fixed release alone cannot unblock a v2.0 beta or
+v2.0.0–v2.0.3 host whose old backup rejects checkout symlinks. Those versions have
+no supported setting, environment variable, or marker to bypass the backup. Their
+existing top-level `files` exclusion could support a separately designed,
+coordinated maintenance rescue, but relocating checkouts also requires preserving
+paths and restoring them before normal work resumes. Delivery and approval of that
+automatic rescue are separate from this change; users must not delete checkouts
+or `node_modules` to work around the failure.
 
 Restore verification copies the stopped PG17 cluster, uses the retained app's
 PostgreSQL tools, checks clean shutdown with `pg_controldata`, and starts the copy

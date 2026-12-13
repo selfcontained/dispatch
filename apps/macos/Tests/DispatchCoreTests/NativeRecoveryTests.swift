@@ -237,6 +237,116 @@ final class NativeRecoveryTests: XCTestCase {
         XCTAssertThrowsError(try store.backup(&journal, verifyCluster: { _, _ in }))
         XCTAssertEqual(journal.phase, .preparing)
     }
+    private func addCheckoutAndCache(_ store: NativeRecoveryStore) throws -> [URL] {
+        let fm = FileManager.default
+        let checkout = store.root.appendingPathComponent("agents/repositories/agt_x/project")
+        let modules = checkout.appendingPathComponent("node_modules")
+        try fm.createDirectory(at: modules.appendingPathComponent(".bin"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: modules.appendingPathComponent("tool"), withIntermediateDirectories: true)
+        try Data("tool".utf8).write(to: modules.appendingPathComponent("tool/cli.js"))
+        try fm.createSymbolicLink(atPath: modules.appendingPathComponent(".bin/tool").path, withDestinationPath: "../tool/cli.js")
+        try Data("uncommitted work".utf8).write(to: checkout.appendingPathComponent("work.txt"))
+        let cache = store.root.appendingPathComponent("cache")
+        try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+        try Data("download".utf8).write(to: cache.appendingPathComponent("artifact"))
+        let agent = store.root.appendingPathComponent("agents/agt_x")
+        try fm.createDirectory(at: agent, withIntermediateDirectories: true)
+        try Data("durable agent".utf8).write(to: agent.appendingPathComponent("state.json"))
+        return [store.root.appendingPathComponent("agents/repositories"), cache]
+    }
+    func testCheckoutAndCacheSnapshotAndRestorePreserveLiveDirectoriesByRename() throws {
+        let fm = FileManager.default
+        let (base, store, initial) = try fixture(); defer { try? fm.removeItem(at: base) }
+        let carried = try addCheckoutAndCache(store)
+        let inodes = try carried.map { try XCTUnwrap(fm.attributesOfItem(atPath: $0.path)[.systemFileNumber] as? NSNumber) }
+        var journal = initial
+        try store.backup(&journal, verifyCluster: { _, _ in })
+        let snapshot = store.transaction(journal).appendingPathComponent("state")
+        for name in ["agents/repositories", "cache"] {
+            XCTAssertFalse(fm.fileExists(atPath: snapshot.appendingPathComponent(name).path))
+        }
+        XCTAssertEqual(try String(contentsOf: snapshot.appendingPathComponent("agents/agt_x/state.json")), "durable agent")
+        try Data("later uncommitted work".utf8).write(to: carried[0].appendingPathComponent("agt_x/project/work.txt"))
+        try Data("later download".utf8).write(to: carried[1].appendingPathComponent("artifact"))
+        XCTAssertEqual(try NativeRecoveryStore.digest(store.root), journal.stateDigest)
+        try Data("changed agent".utf8).write(to: store.root.appendingPathComponent("agents/agt_x/state.json"))
+        journal.phase = .probation
+        try store.restore(&journal, verifyCluster: { _, _ in })
+        XCTAssertEqual(try NativeRecoveryStore.digest(store.root), journal.stateDigest)
+        XCTAssertEqual(try String(contentsOf: store.root.appendingPathComponent("agents/agt_x/state.json")), "durable agent")
+        XCTAssertEqual(try String(contentsOf: carried[0].appendingPathComponent("agt_x/project/work.txt")), "later uncommitted work")
+        XCTAssertEqual(try String(contentsOf: carried[1].appendingPathComponent("artifact")), "later download")
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: carried[0].appendingPathComponent("agt_x/project/node_modules/.bin/tool").path), "../tool/cli.js")
+        XCTAssertEqual(try carried.map { try XCTUnwrap(fm.attributesOfItem(atPath: $0.path)[.systemFileNumber] as? NSNumber) }, inodes)
+        for name in ["agents/repositories", "cache"] {
+            XCTAssertFalse(fm.fileExists(atPath: store.directory.appendingPathComponent("failed-state-" + journal.id).appendingPathComponent(name).path))
+        }
+    }
+    func testCheckoutExclusionDoesNotHideDurableAgentLinks() throws {
+        let fm = FileManager.default
+        let (base, store, initial) = try fixture(); defer { try? fm.removeItem(at: base) }
+        _ = try addCheckoutAndCache(store)
+        let link = store.root.appendingPathComponent("agents/agt_x/link")
+        try fm.createSymbolicLink(at: link, withDestinationURL: base)
+        var journal = initial
+        XCTAssertThrowsError(try store.backup(&journal, verifyCluster: { _, _ in XCTFail("Must reject before validation") })) {
+            XCTAssertTrue($0.localizedDescription.contains("agents/agt_x/link"))
+        }
+    }
+    func testCheckoutCarryResumesAtEveryRenameBoundary() throws {
+        let fm = FileManager.default
+        // Reproduce crashes without process scheduling or sleeps, including between carries.
+        for movedCount in 0...3 {
+            for liveMoved in [false, true] {
+                let (base, store, initial) = try fixture(); defer { try? fm.removeItem(at: base) }
+                _ = try addCheckoutAndCache(store); _ = try addMedia(store, outside: base)
+                var journal = initial; try store.backup(&journal, verifyCluster: { _, _ in })
+                journal.phase = .restoring; journal.restoreStarted = true; journal.restoredApp = true
+                let stage = store.root.deletingLastPathComponent().appendingPathComponent(".state-restore")
+                let failed = store.directory.appendingPathComponent("failed-state-" + journal.id)
+                try store.copy(store.transaction(journal).appendingPathComponent("state"), stage)
+                for name in ["files", "cache", "agents/repositories"].prefix(movedCount) {
+                    try fm.moveItem(at: store.root.appendingPathComponent(name), to: stage.appendingPathComponent(name))
+                }
+                if liveMoved { try fm.moveItem(at: store.root, to: failed) }
+                try store.restore(&journal, verifyCluster: { _, _ in XCTFail("Already verified") })
+                XCTAssertEqual(try String(contentsOf: store.root.appendingPathComponent("agents/repositories/agt_x/project/work.txt")), "uncommitted work")
+                XCTAssertEqual(try String(contentsOf: store.root.appendingPathComponent("cache/artifact")), "download")
+                XCTAssertEqual(try String(contentsOf: store.root.appendingPathComponent("files/agt_x/shot.png")), "media")
+                XCTAssertFalse(fm.fileExists(atPath: stage.path))
+            }
+        }
+    }
+    func testCheckoutCreatedAfterBackupWithNoAgentStateCanBeCarried() throws {
+        let fm = FileManager.default
+        let (base, store, initial) = try fixture(); defer { try? fm.removeItem(at: base) }
+        var journal = initial; try store.backup(&journal, verifyCluster: { _, _ in })
+        let checkout = store.root.appendingPathComponent("agents/repositories/new")
+        try fm.createDirectory(at: checkout, withIntermediateDirectories: true)
+        try Data("new work".utf8).write(to: checkout.appendingPathComponent("work"))
+        XCTAssertEqual(try NativeRecoveryStore.digest(store.root), journal.stateDigest)
+        journal.phase = .probation
+        try store.restore(&journal, verifyCluster: { _, _ in })
+        XCTAssertEqual(try NativeRecoveryStore.digest(store.root), journal.stateDigest)
+        try store.restore(&journal, verifyCluster: { _, _ in XCTFail("Already verified") })
+        XCTAssertEqual(try String(contentsOf: checkout.appendingPathComponent("work")), "new work")
+    }
+    func testCheckoutCarryRejectsDuplicateTreesAndLinkedParents() throws {
+        let fm = FileManager.default
+        let (base, store, _) = try fixture(); defer { try? fm.removeItem(at: base) }
+        _ = try addCheckoutAndCache(store)
+        let stage = base.appendingPathComponent("stage")
+        try store.copyState(store.root, stage)
+        let duplicate = stage.appendingPathComponent("agents/repositories")
+        try fm.createDirectory(at: duplicate, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try store.carryState(into: stage, from: [store.root]))
+        XCTAssertTrue(fm.fileExists(atPath: duplicate.path))
+        XCTAssertTrue(fm.fileExists(atPath: store.root.appendingPathComponent("agents/repositories/agt_x/project/work.txt").path))
+        try fm.removeItem(at: stage.appendingPathComponent("agents"))
+        try fm.createSymbolicLink(at: stage.appendingPathComponent("agents"), withDestinationURL: base)
+        XCTAssertThrowsError(try store.carryState(into: stage, from: [store.root]))
+        XCTAssertFalse(fm.fileExists(atPath: base.appendingPathComponent("repositories").path))
+    }
     private func addMedia(_ store: NativeRecoveryStore, outside: URL) throws -> URL {
         let fm = FileManager.default
         let media = store.root.appendingPathComponent("files")
