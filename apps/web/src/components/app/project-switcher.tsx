@@ -27,6 +27,7 @@ import {
   ComboboxContent,
   ComboboxItem,
   ComboboxTrigger,
+  searchRank,
 } from "@/components/ui/combobox";
 import {
   Dialog,
@@ -147,12 +148,26 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
     [agents]
   );
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  // Each project row also owns a checkbox. Let React order the entire row
+  // so clearing search restores the original order, including All projects.
+  const matches = search.trim()
+    ? projects
+        .map((project) => ({ project, rank: searchRank(project.name, search) }))
+        .filter(({ rank }) => rank > 0)
+        .sort((a, b) => b.rank - a.rank)
+        .map(({ project }) => project)
+    : projects;
   const [manage, setManage] = useState(false);
   const [edit, setEdit] = useState<Project | "new" | null>(null);
   const select = (ids: ReadonlySet<string>) => {
     // A retained, in-scope URL is incidental to this scope choice. Do not
     // overwrite the target scope's last explicit agent selection with it.
-    const navigationOptions = { state: { dispatchProjectSwitch: true } };
+    const navigationOptions = {
+      state: { dispatchProjectSwitch: true },
+      // A second quick checkbox tap must read the first tap's selection.
+      flushSync: true,
+    };
     const query = new URLSearchParams(location.search);
     query.set("project", projectScopeKey(ids) ?? "");
     // A project choice is an explicit scope change, not a task deep link.
@@ -192,7 +207,12 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
   };
   return (
     <>
-      <Combobox open={open} onOpenChange={setOpen}>
+      <Combobox
+        open={open}
+        onOpenChange={setOpen}
+        search={search}
+        onSearchChange={setSearch}
+      >
         <ComboboxTrigger asChild>
           <Button
             ref={trigger}
@@ -224,6 +244,7 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
         </ComboboxTrigger>
         <ComboboxContent
           label="Find a project"
+          shouldFilter={false}
           placeholder="Find a project…"
           emptyMessage="No projects match."
           value={
@@ -240,6 +261,7 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
                 size="sm"
                 className="w-full justify-start gap-2 text-body-sm font-normal text-foreground"
                 onClick={() => {
+                  setSearch("");
                   setOpen(false);
                   setManage(true);
                 }}
@@ -250,10 +272,9 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
             </div>
           }
         >
-          {allowAll && (
+          {allowAll && searchRank("All projects", search) > 0 && (
             <ComboboxItem
               value={ALL_ROW}
-              keywords={["All projects"]}
               aria-label={summaryLabel("All projects", summaries.get(ALL))}
               selected={!selected.size}
               onSelect={() => select(new Set())}
@@ -268,15 +289,10 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
               <AgentSummary summary={summaries.get(ALL)} />
             </ComboboxItem>
           )}
-          {/* Keep each checkbox beside its option and hide it when cmdk filters the option out. */}
-          {projects.map((p) => (
-            <div
-              key={p.id}
-              className="flex items-center [&:not(:has([cmdk-item]))]:hidden"
-            >
+          {matches.map((p) => (
+            <div key={p.id} className="flex items-center">
               <ComboboxItem
                 value={p.id}
-                keywords={[p.name]}
                 aria-label={summaryLabel(p.name, summaries.get(p.id))}
                 selected={allowAll ? selected.has(p.id) : project?.id === p.id}
                 onSelect={() => select(new Set([p.id]))}

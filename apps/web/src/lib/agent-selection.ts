@@ -18,6 +18,6 @@ export function isAgentInScope(
       ids.has(agentScopeProjectId(agent, agents) ?? "") ||
       // An older link or bookmark may carry a child's own row project; keep
       // the live session open rather than treating it as gone.
-      agent.projectId === scopeKey)
+      ids.has(agent.projectId ?? ""))
   );
 }

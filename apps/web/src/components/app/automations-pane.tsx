@@ -22,6 +22,7 @@ import {
   SegmentedControlItem,
 } from "@/components/ui/segmented-control";
 import { useTemplates, type Template } from "@/hooks/use-templates";
+import { agentProjectQuery } from "@/lib/project-scope";
 import { agentRoute } from "@/lib/agent-routes";
 import { shortPath } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -248,6 +249,19 @@ export function TemplateListItem({
 // Main automations pane (exported)
 // ---------------------------------------------------------------------------
 
+function useOpenJobAgent() {
+  const navigate = useProjectNavigate();
+  const { scopeKey } = useProjectScope();
+  return useCallback(
+    async (agent: Agent) => {
+      navigate(
+        `${agentRoute(agent.id)}?${agentProjectQuery(scopeKey, agent.projectId)}`
+      );
+    },
+    [navigate, scopeKey]
+  );
+}
+
 export function AutomationsSidebarContent({
   agents,
   enabledAgentTypes,
@@ -276,14 +290,7 @@ export function AutomationsSidebarContent({
     [navigate]
   );
 
-  const openAgent = useCallback(
-    async (agent: Agent) => {
-      navigate(
-        `${agentRoute(agent.id)}?project=${encodeURIComponent(agent.projectId ?? "")}`
-      );
-    },
-    [navigate]
-  );
+  const openAgent = useOpenJobAgent();
 
   const sidebar = (
     <AutomationsSidebar
@@ -317,18 +324,10 @@ export function AutomationsDetailContent({
   agents: Agent[];
   enabledAgentTypes: AgentType[];
 }): JSX.Element {
-  const navigate = useProjectNavigate();
   const location = useLocation();
   const activeTab = resolveTab(location.pathname);
 
-  const openAgent = useCallback(
-    async (agent: Agent) => {
-      navigate(
-        `${agentRoute(agent.id)}?project=${encodeURIComponent(agent.projectId ?? "")}`
-      );
-    },
-    [navigate]
-  );
+  const openAgent = useOpenJobAgent();
 
   if (activeTab === "templates") {
     return <TemplateDetailPane enabledAgentTypes={enabledAgentTypes} />;

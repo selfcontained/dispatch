@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useAgentRecord, useAgentScopeProjectId } from "@/hooks/use-agent-tree";
 import { useProjectScope } from "@/hooks/use-projects";
 import { agentHistoryRoute, agentRoute } from "@/lib/agent-routes";
+import { agentProjectQuery } from "@/lib/project-scope";
 import { cn } from "@/lib/utils";
 
 /** A passive identity opens the exact session, independent of its tree or name. */
@@ -33,8 +34,8 @@ export function AgentSessionLink({
         ? agent.projectId
         : projectId !== undefined
           ? projectId
-          : scope.projectId;
-  const query = new URLSearchParams({ project: project ?? "" });
+          : scope.scopeKey;
+  const query = agentProjectQuery(scope.scopeKey, project);
   const route = agent?.archived
     ? agentHistoryRoute(agentId)
     : agentRoute(agentId);

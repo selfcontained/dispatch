@@ -219,6 +219,27 @@ describe("project picker", () => {
     }
   });
 
+  it("restores All and the original order after checking a search result", () => {
+    mount("/agents?project=pa");
+    open();
+    const input = screen.getByRole("combobox", { name: "Find a project" });
+    const order = () =>
+      screen
+        .getAllByRole("option")
+        .map((row) => row.getAttribute("data-value"));
+    fireEvent.change(input, { target: { value: "Beta" } });
+    expect(order()).toEqual(["pb"]);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include Beta" }));
+    fireEvent.change(input, { target: { value: "" } });
+    expect(order()).toEqual(["__all__", "pa", "pb"]);
+    expect(
+      screen
+        .getByRole("checkbox", { name: "Include Beta" })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+  });
+
   it("searches by name, never by id", async () => {
     mount("/automations");
     open();

@@ -41,7 +41,7 @@ function mount(
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   });
   clients.push(client);
-  client.setQueryData(["projects"], [{ id: "pa" }, { id: "pb" }]);
+  client.setQueryData(["projects"], [{ id: "pa" }, { id: "pb" }, { id: "pc" }]);
   client.setQueryData(["agents"], agents);
   const setMobileLeftOpen = vi.fn();
   const view = renderHook(
@@ -67,20 +67,22 @@ function mount(
         selectedAgentId: validatedSelectedAgentId,
       });
       const section = useSectionNavigate({ isMobile: true, setMobileLeftOpen });
-      const { closeAgentAndClearSelection: close } = useAgentActions({
-        routeAgentId,
-        setExpandedAgentId: vi.fn(),
-        setCreateOpen: vi.fn(),
-        setRequestedCreateType: vi.fn(),
-        setLastUsedAgentType: vi.fn(),
-        refreshFiles: vi.fn(),
-      });
+      const { closeAgentAndClearSelection: close, handleAgentCreated } =
+        useAgentActions({
+          routeAgentId,
+          setExpandedAgentId: vi.fn(),
+          setCreateOpen: vi.fn(),
+          setRequestedCreateType: vi.fn(),
+          setLastUsedAgentType: vi.fn(),
+          refreshFiles: vi.fn(),
+        });
       return {
         location,
         tab: routing.onTabChange,
         rawNavigate,
         section,
         close,
+        handleAgentCreated,
         selected: validatedSelectedAgentId,
       };
     },
@@ -96,6 +98,24 @@ function mount(
   );
   return { ...view, store, client, setMobileLeftOpen };
 }
+
+it.each([
+  ["pa,pb", "pa", "pa,pb"],
+  ["pa,pb", "pc", "pc"],
+  ["pa,pb", null, ""],
+  ["", "pa", "pa"],
+])(
+  "navigates after creation from %s to a new agent in %s",
+  async (key, projectId, expected) => {
+    const { result } = mount(`/agents?project=${key}`);
+    const agent = { ...agents[0]!, id: "new", projectId };
+    await act(() => result.current.handleAgentCreated(agent, "codex"));
+    expect(result.current.location.pathname).toBe("/agents/new");
+    expect(
+      new URLSearchParams(result.current.location.search).get("project")
+    ).toBe(expected);
+  }
+);
 
 it("restores only from section navigation, to plain chat, with mobile sheet closed", async () => {
   const { result, store, setMobileLeftOpen } = mount(
