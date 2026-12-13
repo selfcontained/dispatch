@@ -171,19 +171,21 @@ export function UpdateCard({
             </div>
           )}
           {extra}
-          <CollapsibleTrigger
-            className={cn(
-              "group ml-auto flex shrink-0 items-center gap-1 rounded-sm text-body-sm text-muted-foreground hover:text-foreground focus-ring",
-              !hasLog && "invisible"
-            )}
-            disabled={!hasLog}
-          >
-            <ChevronRight
-              className="size-3.5 transition-transform group-data-[state=open]:rotate-90"
-              aria-hidden="true"
-            />
-            Details
-          </CollapsibleTrigger>
+          {log !== undefined && (
+            <CollapsibleTrigger
+              className={cn(
+                "group ml-auto flex shrink-0 items-center gap-1 rounded-sm text-body-sm text-muted-foreground hover:text-foreground focus-ring",
+                !hasLog && "invisible"
+              )}
+              disabled={!hasLog}
+            >
+              <ChevronRight
+                className="size-3.5 transition-transform group-data-[state=open]:rotate-90"
+                aria-hidden="true"
+              />
+              Details
+            </CollapsibleTrigger>
+          )}
         </div>
         <CollapsibleContent className="pt-3">
           <LogStream viewportRef={pin} className="h-40 flex-none p-3">
