@@ -281,6 +281,7 @@ function cardState({
       key: "recovery",
       title: "Update didn’t finish",
       line: "Choose Retry Update Recovery in the Mac menu bar",
+      error: state.error,
       tone: "danger",
       button: null,
     };
