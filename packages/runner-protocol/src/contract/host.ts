@@ -167,6 +167,7 @@ export const hostMessage = union(
     ...id,
     journalId: string,
     state: literal("accepted", "claimed", "unclaimed", "rotated"),
+    outcome: optional(literal("interrupted")),
   }),
   object({
     type: literal("quiesce_result"),

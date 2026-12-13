@@ -219,9 +219,12 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
 
   // These receipts belong to this journal. A claimed operation may have
   // reached the provider even if the adapter never acknowledged pickup.
-  const receipts = new Map<string, "claimed" | "accepted">();
+  const receipts = new Map<string, "claimed" | "accepted" | "interrupted">();
   const receiptFile = hostFile(stateDir, "receipts");
-  function recordReceipt(id: string, state: "claimed" | "accepted") {
+  function recordReceipt(
+    id: string,
+    state: "claimed" | "accepted" | "interrupted"
+  ) {
     appendFileSync(
       receiptFile,
       JSON.stringify({ journalId: journal.id, id, state }) + "\n",
@@ -240,6 +243,50 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 
+  // Recover before listening or starting the adapter: neither may open a new
+  // turn until the previous process's durable history has been reconciled.
+  const marker = hostFile(stateDir, "turnActive");
+  if (existsSync(marker)) {
+    const history = journal.after(0).reverse();
+    const lastTurn = history.find((entry) => entry.event.type === "turn");
+    const lastStart = history.find(
+      (entry) => entry.event.type === "turn" && entry.event.state === "started"
+    );
+    let promptId: string | undefined;
+    try {
+      const saved = JSON.parse(readFileSync(marker, "utf8"));
+      if (saved.journalId === journal.id) promptId = saved.promptId;
+    } catch {
+      // Older hosts wrote an empty marker. Their most recent receipt belongs
+      // to the open prompt (engine-originated turns have no prompt receipt).
+      if (
+        lastStart?.event.type === "turn" &&
+        lastStart.event.state === "started" &&
+        lastStart.event.origin === "prompt"
+      )
+        promptId = [...receipts.keys()].at(-1);
+    }
+    if (lastTurn?.event.type === "turn" && lastTurn.event.state === "started") {
+      journal.append({
+        type: "turn",
+        agentId,
+        state: "settled",
+        stopReason: "cancelled",
+        error: "Host interrupted while the turn was open.",
+      });
+      if (promptId) recordReceipt(promptId, "interrupted");
+    } else if (
+      lastTurn?.event.type === "turn" &&
+      lastTurn.event.state === "settled" &&
+      lastTurn.event.error === "Host interrupted while the turn was open." &&
+      promptId
+    ) {
+      // A second crash between the journal append and receipt/marker cleanup.
+      recordReceipt(promptId, "interrupted");
+    }
+    rmSync(marker, { force: true });
+  }
+
   // The engine child's environment: the host's own (a login shell's), the
   // launch's additions, and the embedding's bin directories ahead on PATH.
   const { searchPath } = options;
@@ -251,6 +298,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
   );
 
   let lease: { socket: net.Socket; id: string } | null = null;
+  let activePromptId: string | undefined;
   let submittedPrompts = 0;
   let mutatingRequests = 0;
   const driver = new AcpDriver({
@@ -327,7 +375,21 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
     if (event.type === "turn" || event.type === "exit") {
       const marker = hostFile(stateDir, "turnActive");
       try {
-        if (openTurn) writeFileSync(marker, "", { flag: "wx", mode: 0o600 });
+        if (openTurn)
+          writeFileSync(
+            marker,
+            JSON.stringify({
+              journalId: journal.id,
+              seq: openTurn.seq,
+              promptId:
+                event.type === "turn" &&
+                event.state === "started" &&
+                event.origin === "prompt"
+                  ? activePromptId
+                  : undefined,
+            }),
+            { mode: 0o600 }
+          );
         else rmSync(marker, { force: true });
       } catch {
         // Telemetry must never interrupt event delivery.
@@ -492,21 +554,33 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
       case "ping":
         send(socket, { type: "pong" });
         return;
-      case "prompt_receipt":
+      case "prompt_receipt": {
+        const state = receipts.get(message.id);
         send(socket, {
           type: "prompt_receipt_result",
           id: message.id,
           journalId: journal.id,
           state:
             message.journalId === journal.id
-              ? (receipts.get(message.id) ?? "unclaimed")
+              ? state === "interrupted"
+                ? "claimed"
+                : (state ?? "unclaimed")
               : "rotated",
+          // Keep old decoders safe: an interrupted submission must not replay.
+          ...(message.journalId === journal.id && state === "interrupted"
+            ? { outcome: "interrupted" as const }
+            : {}),
         });
         return;
+      }
       case "prompt": {
         if (message.journalId) {
           const previous = receipts.get(message.id);
-          if (message.journalId !== journal.id || previous === "claimed") {
+          if (
+            message.journalId !== journal.id ||
+            previous === "claimed" ||
+            previous === "interrupted"
+          ) {
             send(socket, {
               type: "error",
               id: message.id,
@@ -549,6 +623,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
         // itself wait for an engine-originated turn before opening ours.
         const submit = async () => {
           if (shuttingDown) return;
+          activePromptId = message.journalId ? message.id : undefined;
           await driver.prompt(
             agentId,
             message.text,
@@ -566,6 +641,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
             logger.warn({ err: String(err) }, "host: turn failed");
           })
           .finally(() => {
+            activePromptId = undefined;
             submittedPrompts--;
           });
         return;

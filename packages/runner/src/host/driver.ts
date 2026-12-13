@@ -1380,7 +1380,7 @@ export class AcpDriver {
           type: "steered",
           agentId,
           text,
-          ...(source ? { source } : {}),
+          ...(source !== undefined ? { source } : {}),
           ...(receiptId ? { receiptId, at: new Date().toISOString() } : {}),
         });
         if (receiptId) {
@@ -1468,7 +1468,7 @@ export class AcpDriver {
       type: "steered",
       agentId,
       text,
-      ...(source ? { source } : {}),
+      ...(source !== undefined ? { source } : {}),
     });
     return "injected";
   }
@@ -1540,7 +1540,7 @@ export class AcpDriver {
       state: "started",
       origin: "prompt",
       text,
-      ...(source ? { source } : {}),
+      ...(source !== undefined ? { source } : {}),
       ...(model ? { model } : {}),
       sessionId: entry.sessionId,
     });
