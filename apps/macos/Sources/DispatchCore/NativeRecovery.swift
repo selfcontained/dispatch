@@ -134,6 +134,9 @@ public final class NativeRecoveryStore {
         return j
     }
     public func save(_ journal: NativeRecoveryJournal) throws {
+        // Clear feedback before exposing a terminal journal: the menu may begin
+        // service restoration as soon as it observes this write.
+        if journal.terminal || journal.phase == .recoveryRequired { AppUpdateProgress.clear(root: root) }
         if fm.fileExists(atPath: transaction(journal).path) {
             try Self.durableJSON(journal, to: transaction(journal).appendingPathComponent("manifest.json"))
         }

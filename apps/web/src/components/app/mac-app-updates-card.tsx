@@ -75,7 +75,10 @@ export function MacAppUpdatesCard(): JSX.Element {
   const action = useMacAppUpdateAction();
   const [confirming, setConfirming] = useState(false);
   const [install, setInstall] = useInstall();
-  const state = data?.state ?? null;
+  const state =
+    !data?.connected && data?.state?.phase === "downloading"
+      ? null
+      : (data?.state ?? null);
 
   const feedback = useActionFeedback({
     holdPendingUntilServer: true,
@@ -85,13 +88,16 @@ export function MacAppUpdatesCard(): JSX.Element {
   });
 
   // The app leaving, or installing, is the install taking hold.
-  const tookHold =
-    state?.phase === "installing" || (data !== undefined && !data.connected);
+  const tookHold = state?.phase === "installing";
   // Any state without an error means the app has left the last failure behind.
   const movedOn = Boolean(state && !state.error && state.phase !== "error");
   useEffect(() => {
     if (!install || install.done) return;
-    if (state && state.version !== install.from) {
+    if (
+      state?.phase === "idle" &&
+      !state.error &&
+      state.version !== install.from
+    ) {
       setInstall({ ...install, retrying: false, done: true });
       return;
     }
@@ -262,17 +268,26 @@ function cardState({
   const retry = { label: "Try again", onClick: startCheck };
   // The install under way, and whether one has just landed.
   const updated = Boolean(
-    install && state && (install.done || state.version !== install.from)
+    install &&
+    state &&
+    (install.done ||
+      (state.phase === "idle" &&
+        !state.error &&
+        state.version !== install.from))
   );
   const pending = install && !install.done && !updated ? install : null;
   const target = pending?.target ?? state?.availableVersion ?? "the update";
   if (!state)
     return {
-      key: "restarting",
-      title: "Restarting Dispatch…",
-      line: "Waiting for the Mac app",
+      key: install?.installing ? "restarting" : "disconnected",
+      title: install?.installing
+        ? "Restarting Dispatch…"
+        : "Update status unavailable",
+      line: install?.installing
+        ? "Waiting for the Mac app"
+        : "Open Dispatch on your Mac to continue",
       tone: "info",
-      bar: {},
+      bar: install?.installing ? {} : null,
       button: null,
     };
   const name = `Dispatch ${state.version}`;
@@ -283,6 +298,15 @@ function cardState({
       line: "Choose Retry Update Recovery in the Mac menu bar",
       error: state.error,
       tone: "danger",
+      button: null,
+    };
+  if (state.phase === "installing" && state.progress?.step === "rollback")
+    return {
+      key: "restoring",
+      title: "Restoring Dispatch",
+      line: "Restoring service and checking readiness",
+      tone: "info",
+      bar: {},
       button: null,
     };
   if (state.phase === "downloading")
@@ -387,10 +411,12 @@ const STEP_LABELS = {
   start: "Starting server",
   health: "Checking server and runner",
   "restore-service": "Restoring service",
+  rollback: "Restoring Dispatch",
 } as const;
 function progressLine(state: MacAppUpdateState): string {
   const step =
     state.progress?.step ??
     (state.phase === "downloading" ? "download" : "prepare");
+  if (step === "rollback") return STEP_LABELS[step];
   return `Step ${MAC_APP_UPDATE_STEPS.indexOf(step) + 1} of ${MAC_APP_UPDATE_STEPS.length} · ${STEP_LABELS[step]}`;
 }

@@ -77,7 +77,10 @@ final class SparkleFeedDeclarationTests: XCTestCase {
         if let base { try? FileManager.default.removeItem(at: base) }
         for id in bundleIDs { UserDefaults.standard.removePersistentDomain(forName: id) }
     }
-    private func feed(_ itemChildren: String, sign: Bool) throws -> URL {
+    private func feed(_ itemChildren: String, sign: Bool, artifact: URL? = nil) throws -> URL {
+        let artifactURL = artifact.map { "http://127.0.0.1:\(port)/\($0.lastPathComponent)" } ?? "https://example.invalid/Dispatch-2.zip"
+        let artifactData = try artifact.map { try Data(contentsOf: $0) }
+        let artifactSignature = try artifactData.map { try key.signature(for: $0).base64EncodedString() } ?? Data(repeating: 1, count: 64).base64EncodedString()
         let xml = """
         <?xml version="1.0" encoding="utf-8"?>
         <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dispatch="\(RecoveryTargetDeclaration.namespace)">
@@ -88,7 +91,7 @@ final class SparkleFeedDeclarationTests: XCTestCase {
               <sparkle:version>2</sparkle:version>
               <sparkle:shortVersionString>2.0</sparkle:shortVersionString>
               \(itemChildren)
-              <enclosure url="https://example.invalid/Dispatch-2.zip" length="1" type="application/octet-stream" sparkle:edSignature="\(Data(repeating: 1, count: 64).base64EncodedString())"/>
+              <enclosure url="\(artifactURL)" length="\(artifactData?.count ?? 1)" type="application/octet-stream" sparkle:edSignature="\(artifactSignature)"/>
             </item>
           </channel>
         </rss>
@@ -144,6 +147,55 @@ final class SparkleFeedDeclarationTests: XCTestCase {
     }
     private let declared = "<dispatch:recoveryProtocol>1</dispatch:recoveryProtocol>"
 
+    @MainActor private final class CancelAfterProgressDriver: UpdateUserDriver {
+        var cancelDownload: (() -> Void)?
+        override func showDownloadInitiated(cancellation: @escaping () -> Void) {
+            cancelDownload = cancellation
+            super.showDownloadInitiated(cancellation: cancellation)
+        }
+    }
+    @MainActor func testWebConfirmedBackgroundCycleReceivesRealBytesWithoutShowingDownloadWindows() throws {
+        _ = NSApplication.shared
+        let artifact = base.appendingPathComponent("progress-fixture.zip")
+        // Deliberately not an installable archive: cancellation occurs on the first
+        // byte sample, before extraction or any bundle replacement can happen.
+        try Data(repeating: 42, count: 128 * 1024).write(to: artifact)
+        let url = try feed(declared, sign: true, artifact: artifact)
+        let bundle = try host(feed: url, requireSignedFeed: true)
+        let finished = expectation(description: "cancelled fixture cycle")
+        let gate = Gate(host: bundle, finished: finished)
+        let driver = CancelAfterProgressDriver(hostBundle: bundle, delegate: nil)
+        defer { driver.onProgress = nil }
+        driver.remoteConfirmed = { $0.displayVersionString == "2.0" }
+        var samples = [AppUpdateProgress]()
+        driver.onProgress = { value in
+            samples.append(value)
+            if value.step == .download, let percent = value.percent, percent > 0 {
+                driver.cancelDownload?(); driver.cancelDownload = nil
+            }
+        }
+        let updater = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: driver, delegate: gate)
+        try updater.start()
+        updater.automaticallyDownloadsUpdates = true
+        let suite = bundle.bundleIdentifier! + ".progress"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let previous = updater.automaticallyChecksForUpdates && updater.automaticallyDownloadsUpdates
+        AppUpdater.configureProgressCycle(updater, defaults: defaults)
+        AppUpdater.configureProgressCycle(updater, defaults: defaults)
+        XCTAssertFalse(updater.automaticallyDownloadsUpdates, "Sparkle must select its scheduled user-driver path")
+        XCTAssertEqual(defaults.bool(forKey: "DispatchRemoteInstallRestoresAutomatic"), previous, "Retrying must retain the original preference")
+        let visible = NSApp.windows.filter(\.isVisible).count
+        updater.checkForUpdatesInBackground()
+        wait(for: [finished], timeout: 30)
+        XCTAssertTrue(samples.contains { $0.step == .download && ($0.percent ?? 0) > 0 }, "The real background Sparkle driver must deliver received/expected bytes")
+        XCTAssertEqual(NSApp.windows.filter(\.isVisible).count, visible)
+        // Extraction mapping is covered without asking Sparkle to extract a real update.
+        driver.showDownloadDidStartExtractingUpdate(); driver.showExtractionReceivedProgress(0.65)
+        XCTAssertEqual(samples.last, AppUpdateProgress(.extract, percent: 65))
+        XCTAssertEqual(NSApp.windows.filter(\.isVisible).count, visible)
+        withExtendedLifetime((driver, updater)) {}
+    }
     func testSignedNamespacedDeclarationReachesTheVetoAndPasses() throws {
         let gate = try run(declared)
         XCTAssertEqual(gate.reached, ["1"], "Sparkle keys the element by its qualified name")

@@ -20,13 +20,32 @@ final class AppUpdateProgressTests: XCTestCase {
         }
     }
     func testPersistedStateSurvivesOwnerReplacement() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: NativeRecoveryStore(root: root).directory)
+        }
         let state = AppUpdateState(version: "2.0.3", phase: .installing, availableVersion: "2.0.4", checkedAt: nil, error: nil, automatic: true, progress: AppUpdateProgress(.backup))
         AppUpdateProgress.save(state, root: root)
+        XCTAssertEqual(AppUpdateProgress.path(root: root).deletingLastPathComponent(), NativeRecoveryStore(root: root).directory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("app-update-state.json").path))
         XCTAssertEqual(AppUpdateProgress.read(root: root), state)
         AppUpdateProgress.report(.health, root: root)
         XCTAssertEqual(AppUpdateProgress.read(root: root)?.progress?.step, .health)
+        for phase: NativeRecoveryJournal.Phase in [.committed, .rolledBack, .aborted, .recoveryRequired] {
+            AppUpdateProgress.save(state, root: root)
+            var journal = NativeRecoveryJournal(instanceID: "test", appPath: root.appendingPathComponent("Dispatch.app").path, oldBuild: "1", targetBuild: "2", targetIdentity: "test-artifact", wasRunning: true)
+            journal.phase = phase
+            try NativeRecoveryStore(root: root).save(journal)
+            XCTAssertNil(AppUpdateProgress.read(root: root))
+        }
+        for phase: AppUpdateState.Phase in [.idle, .error, .recovery] {
+            AppUpdateProgress.save(state, root: root)
+            var terminal = state; terminal.phase = phase
+            AppUpdateProgress.save(terminal, root: root)
+            XCTAssertNil(AppUpdateProgress.read(root: root))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: AppUpdateProgress.path(root: root).path))
+        }
     }
 }

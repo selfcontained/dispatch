@@ -78,6 +78,7 @@ final class UpdateProgressWindow: NSWindowController, NSWindowDelegate {
     func showProgress(_ progress: AppUpdateProgress) {
         let steps: [AppUpdateProgress.Step] = [.download, .extract, .prepare, .stop, .backup, .verify, .replace, .start, .health, .restoreService]
         let labels = ["Downloading", "Extracting", "Preparing server", "Stopping server", "Backing up state", "Verifying backup", "Replacing app", "Starting server", "Checking server and runner", "Restoring service"]
+        if progress.step == .rollback { detail.stringValue = "Restoring Dispatch"; return }
         guard let index = steps.firstIndex(of: progress.step) else { return }
         detail.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
         detail.maximumNumberOfLines = 1
@@ -85,6 +86,9 @@ final class UpdateProgressWindow: NSWindowController, NSWindowDelegate {
         detail.stringValue = "Step \(index + 1) of \(steps.count) · \(labels[index])" + (progress.percent.map { " · \(Int($0.rounded()))%" } ?? "")
     }
     func update(_ phase: Phase) {
+        detail.maximumNumberOfLines = 0
+        detail.lineBreakMode = .byWordWrapping
+        detail.font = .systemFont(ofSize: 13)
         self.phase = phase
         var details = ""
         var primaryTitle: String?

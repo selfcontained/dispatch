@@ -349,6 +349,12 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         updater.automaticallyDownloadsUpdates = value
         onChange?()
     }
+    static func configureProgressCycle(_ updater: SPUUpdater, defaults: UserDefaults = .standard) {
+        if defaults.object(forKey: restoreAutomaticKey) == nil {
+            defaults.set(updater.automaticallyChecksForUpdates && updater.automaticallyDownloadsUpdates, forKey: restoreAutomaticKey)
+        }
+        updater.automaticallyDownloadsUpdates = false
+    }
     private func restoreAutomatic() {
         guard let previous = UserDefaults.standard.object(forKey: Self.restoreAutomaticKey) as? Bool else { return }
         UserDefaults.standard.removeObject(forKey: Self.restoreAutomaticKey)
@@ -387,17 +393,14 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             checking = true
             updater.checkForUpdateInformation()
         case "install":
-            try? FileManager.default.removeItem(at: AppUpdateProgress.path(root: root))
+            AppUpdateProgress.clear(root: root)
             progressGate = UpdateProgressGate()
             installing = true
             remoteInstallTarget = availableVersion
             remoteConsentTarget = availableVersion
-            // Sparkle downloads and installs silently only with automatic updates on.
-            if !automatic {
-                UserDefaults.standard.set(false, forKey: Self.restoreAutomaticKey)
-                updater.automaticallyChecksForUpdates = true
-                updater.automaticallyDownloadsUpdates = true
-            }
+            // The automatic driver bypasses SPUUserDriver's progress callbacks.
+            // Use the scheduled driver; exact-version web consent answers its offer.
+            Self.configureProgressCycle(updater)
             remoteInstallRequest = true
             updater.checkForUpdatesInBackground()
         default: return
@@ -424,6 +427,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         } catch { fail(error) }
     }
     private func fail(_ error: Error) {
+        AppUpdateProgress.clear(root: root)
         remoteError = error.localizedDescription
         needsRecovery = needsRecovery || recovery != nil || handoff.active
         onChange?()
@@ -616,8 +620,10 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         }
         attemptPolicy.end(); remoteInstallRequest = false
         log("retrying deferred update attempt=\(deferral.attempts)")
-        // Same silent path as a remote install; the setting is restored after the cycle.
-        if !automatic {
+        // Reuse the web-confirmed scheduled path without overwriting its original
+        // preference if a retry begins before the previous cycle settles.
+        if remoteConsentTarget != nil { Self.configureProgressCycle(updater) }
+        else if !automatic {
             UserDefaults.standard.set(false, forKey: Self.restoreAutomaticKey)
             updater.automaticallyChecksForUpdates = true
             updater.automaticallyDownloadsUpdates = true
@@ -769,7 +775,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         let native = try nativeStore.read()
         let pinned = try native.flatMap { !$0.terminal || nativeStore.handoff(for: $0)?.handled == true ? nil : try nativeStore.beginHandoff($0, opened: true) }
         let command = pinned.map { ServiceRequest(id: $0.requestID, start: recovery.wasRunning) } ?? ServiceRequest(start: recovery.wasRunning)
-        reportProgress(AppUpdateProgress(.restoreService))
+        reportProgress(AppUpdateProgress(native?.phase == .committed ? .restoreService : .rollback))
         try command.save(root: root)
         try service.register()
         if service.status == .requiresApproval {
@@ -803,7 +809,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
                     self.recovery = nil
                     if let native, native.terminal { try nativeStore.markHandoffHandled(native) }
                     needsRecovery = false
-                    try? FileManager.default.removeItem(at: AppUpdateProgress.path(root: root))
+                    AppUpdateProgress.clear(root: root)
                     log("restored request=\(command.id) running=\(recovery.wasRunning) target=\(recovery.targetBuild) confirmed=\(confirmed)")
                     if confirmed {
                         if let native, native.phase == .rolledBack {
@@ -904,11 +910,18 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             self.check()
         }
     }
+    func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
+        // Automatic cycles expose this boundary, but not public byte samples.
+        reportProgress(AppUpdateProgress(.download))
+    }
     /// Synchronous, immediately before Sparkle launches its installer. This hook cannot
     /// veto, so it only validates that a matching staged journal exists (resumed
     /// downloads skip `shouldProceedWithUpdate`); otherwise it latches a refusal and the
     /// installer is withdrawn at the install hook rather than allowed to install.
     func updater(_ updater: SPUUpdater, willExtractUpdate item: SUAppcastItem) {
+        // Automatic scheduled downloads have no public byte/extraction samples.
+        // Their delegate boundary is still real; report it without a percentage.
+        reportProgress(AppUpdateProgress(.extract))
         let identity = Self.artifactIdentity(item)
         let protected = ownedStagedJournal().map { $0.targetIdentity == identity && $0.targetBuild == item.versionString } ?? false
         resumableDownload = false
@@ -939,7 +952,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         let wasRemote = checking || installing
         checking = false; installing = false; remoteInstallTarget = nil
         if !handoff.active {
-            try? FileManager.default.removeItem(at: AppUpdateProgress.path(root: root))
+            AppUpdateProgress.clear(root: root)
             progressGate = UpdateProgressGate()
         }
         // Sparkle has handed off (or given up on) any install by now.

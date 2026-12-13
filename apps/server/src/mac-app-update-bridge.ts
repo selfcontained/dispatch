@@ -1,4 +1,4 @@
-import { readFileSync, watch } from "node:fs";
+import { readFileSync, watch, type FSWatcher } from "node:fs";
 import path from "node:path";
 import { StateBodySchema } from "./routes/mac-app.js";
 import { randomUUID } from "node:crypto";
@@ -10,6 +10,16 @@ import type {
 
 import type { PublishUiEvent } from "./server/ui-events.js";
 
+/** Mirrors NativeRecoveryStore's sibling directory, outside backed-up live state. */
+export function macAppUpdateProgressPath(root: string): string {
+  const resolved = path.resolve(root);
+  return path.join(
+    path.dirname(resolved),
+    `${path.basename(resolved)}-recovery`,
+    "app-update-state.json"
+  );
+}
+
 type ControlStream = Pick<NodeJS.WritableStream, "write" | "end">;
 
 /**
@@ -20,6 +30,7 @@ type ControlStream = Pick<NodeJS.WritableStream, "write" | "end">;
 export class MacAppUpdateBridge {
   private control: ControlStream | null = null;
   private state: MacAppUpdateState | null = null;
+  private liveTerminal = false;
 
   constructor(
     private readonly publish: PublishUiEvent,
@@ -28,13 +39,37 @@ export class MacAppUpdateBridge {
     this.reload();
   }
 
-  /** Atomic native writes replace the inode, so watch the containing directory. */
+  /** Recovery may not exist on a first launch. Watch its parent for creation,
+   * then its directory for atomic file replacements; no filesystem polling. */
   watch(): () => void {
     if (!this.statePath) return () => {};
-    const watcher = watch(path.dirname(this.statePath), (_, filename) => {
-      if (filename === path.basename(this.statePath!)) this.reload();
+    const directory = path.dirname(this.statePath);
+    let progressWatcher: FSWatcher | null = null;
+    const attach = () => {
+      if (progressWatcher) return;
+      try {
+        progressWatcher = watch(directory, (_, filename) => {
+          if (filename === path.basename(this.statePath!)) this.reload();
+        });
+        progressWatcher.on("error", () => {
+          progressWatcher?.close();
+          progressWatcher = null;
+        });
+        this.reload();
+      } catch {
+        /* The native app creates its recovery directory when needed. */
+      }
+    };
+    const parentWatcher = watch(path.dirname(directory), (_, filename) => {
+      if (filename === path.basename(directory)) attach();
     });
-    return () => watcher.close();
+    // Progress is best effort and must never take down a healthy server.
+    parentWatcher.on("error", () => parentWatcher.close());
+    attach();
+    return () => {
+      parentWatcher.close();
+      progressWatcher?.close();
+    };
   }
 
   private readState(): MacAppUpdateState | null {
@@ -53,7 +88,12 @@ export class MacAppUpdateBridge {
     const state = this.readState();
     if (!state) return;
     // An idle disk snapshot is not evidence that the menu is connected.
-    if (!this.control && state.phase === "idle") return;
+    if (
+      !this.control &&
+      (state.phase === "idle" || state.phase === "downloading")
+    )
+      return;
+    if (this.control && this.liveTerminal) return;
     if (JSON.stringify(state) === JSON.stringify(this.state)) return;
     this.state = state;
     this.changed();
@@ -72,11 +112,7 @@ export class MacAppUpdateBridge {
     return () => {
       if (this.control !== stream) return;
       this.control = null;
-      if (
-        this.state?.phase !== "installing" &&
-        this.state?.phase !== "downloading"
-      )
-        this.state = null;
+      if (this.state?.phase !== "installing") this.state = null;
       this.changed();
     };
   }
@@ -85,7 +121,9 @@ export class MacAppUpdateBridge {
    * request cannot regress a newer recovery-helper step. */
   report(state: MacAppUpdateState): boolean {
     if (!this.control) return false;
-    state = this.readState() ?? state;
+    this.liveTerminal =
+      state.phase !== "installing" && state.phase !== "downloading";
+    if (!this.liveTerminal) state = this.readState() ?? state;
     if (JSON.stringify(this.state) === JSON.stringify(state)) return true;
     this.state = state;
     this.changed();

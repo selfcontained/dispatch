@@ -336,9 +336,9 @@ it("keeps the recovery instruction beside the recovery error", async () => {
   );
 });
 
-it("retains measured progress and the step when the menu disconnects", async () => {
+it("shows measured download progress and its step", async () => {
   serve({
-    connected: false,
+    connected: true,
     state: {
       ...IDLE,
       phase: "downloading",
@@ -360,4 +360,53 @@ it("labels backup honestly without a made-up percent", async () => {
   });
   await screen.findByText("Step 5 of 10 · Backing up state");
   expect(screen.getByTestId("update-percent").textContent).toBe("");
+});
+
+it("keeps the target pending until a new version finishes its service restoration", async () => {
+  sessionStorage.setItem(
+    "dispatch:updates:mac-app-install",
+    JSON.stringify({ from: "2.0.3", target: "2.0.4", installing: true })
+  );
+  serve({
+    connected: false,
+    state: {
+      ...IDLE,
+      version: "2.0.4",
+      availableVersion: null,
+      phase: "installing",
+      progress: { step: "restore-service", percent: null },
+    },
+  });
+  await screen.findByText("Installing 2.0.4");
+  expect(
+    JSON.parse(sessionStorage.getItem("dispatch:updates:mac-app-install")!).done
+  ).not.toBe(true);
+});
+
+it("uses an unnumbered restoration label during rollback", async () => {
+  serve({
+    connected: false,
+    state: {
+      ...IDLE,
+      phase: "installing",
+      progress: { step: "rollback", percent: null },
+    },
+  });
+  await screen.findByText("Restoring Dispatch");
+  expect(screen.queryByText(/Step \d+ of/)).toBeNull();
+});
+
+it("offers guidance rather than implying a lost download is a restart", async () => {
+  sessionStorage.setItem(
+    "dispatch:updates:mac-app-install",
+    JSON.stringify({
+      from: "2.0.3",
+      target: "2.0.4",
+      started: true,
+      installing: false,
+    })
+  );
+  serve({ connected: false, state: null });
+  await screen.findByText("Open Dispatch on your Mac to continue");
+  expect(screen.queryByText("Restarting Dispatch…")).toBeNull();
 });

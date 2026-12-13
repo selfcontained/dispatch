@@ -50,6 +50,19 @@ final class UpdateProgressWindowTests: XCTestCase {
         dismiss.performClick(nil)
         XCTAssertFalse(try XCTUnwrap(controller.window).isVisible)
     }
+    @MainActor func testStoppedMessageWrapsAfterMeasuredProgress() throws {
+        _ = NSApplication.shared
+        let controller = UpdateProgressWindow()
+        defer { controller.close() }
+        controller.showProgress(AppUpdateProgress(.prepare))
+        controller.update(.stopped("Agents are still working. Dispatch will retry automatically when agents are idle."))
+        let view = try XCTUnwrap(controller.window?.contentView)
+        let detail = try XCTUnwrap(descendants(view).compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Agents are still working.") })
+        XCTAssertEqual(detail.maximumNumberOfLines, 0)
+        XCTAssertEqual(detail.lineBreakMode, .byWordWrapping)
+        controller.showProgress(AppUpdateProgress(.rollback))
+        XCTAssertTrue(descendants(view).compactMap { $0 as? NSTextField }.contains { $0.stringValue == "Restoring Dispatch" })
+    }
     @MainActor func testErrorsLeadWithUserGuidanceAndKeepDetailsBehindDisclosure() throws {
         _ = NSApplication.shared
         let controller = UpdateProgressWindow()

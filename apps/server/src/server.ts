@@ -179,7 +179,10 @@ import {
 } from "./routes/runners.js";
 import { registerReleaseRoutes } from "./routes/release.js";
 import { registerMacAppRoutes } from "./routes/mac-app.js";
-import { MacAppUpdateBridge } from "./mac-app-update-bridge.js";
+import {
+  MacAppUpdateBridge,
+  macAppUpdateProgressPath,
+} from "./mac-app-update-bridge.js";
 import { isMacAppManaged } from "./update-owner.js";
 import { createAutoCheckRuntime } from "./release-auto-check.js";
 import { registerStaticRoutes } from "./routes/static.js";
@@ -1740,7 +1743,7 @@ async function registerRoutes() {
   ) {
     const macBridge = new MacAppUpdateBridge(
       (event) => uiEventBroker.publish(event),
-      statePath("app-update-state.json")
+      macAppUpdateProgressPath(statePath())
     );
     const closeMacWatch = macBridge.watch();
     app.addHook("onClose", async () => closeMacWatch());

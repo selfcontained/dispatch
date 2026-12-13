@@ -7,10 +7,12 @@ import DispatchCore
 @main struct RecoveryMain {
     static let enrollmentGrace: TimeInterval = 15
     static func main() async {
+        var progressRoot: URL?
         do {
             let args = CommandLine.arguments
             guard args.count == 3, ["watch", "inspect", "retry"].contains(args[1]), args[2].hasPrefix("/") else { throw ConfigurationError("Usage: DispatchRecovery watch|inspect|retry /absolute/instance-directory") }
             let root = URL(fileURLWithPath: args[2]).standardizedFileURL
+            progressRoot = root
             let store = NativeRecoveryStore(root: root); try store.initialize()
             if args[1] == "inspect" {
                 if let j = try store.read() { print("Transaction \(j.id): \(j.phase.rawValue), \(j.oldBuild) → \(j.targetBuild). \(j.error ?? "")") }
@@ -133,6 +135,7 @@ import DispatchCore
                 j.phase = .recoveryRequired; j.error = "\(error.localizedDescription) Server log: \(store.root.appendingPathComponent("server.log").path). Early worker launch output: \(store.workerLog(j).path)."; try store.save(j)
             }
         } catch {
+            if let progressRoot { AppUpdateProgress.clear(root: progressRoot) }
             fputs("Dispatch recovery: \(error.localizedDescription)\n", stderr)
             // Fail closed; a damaged journal is never treated as no transaction.
             exit(1)
@@ -153,7 +156,7 @@ import DispatchCore
         let log = try RecoveryWorkerLog(url: store.workerLog(journal))
         defer { log.close() }
         worker.standardOutput = log.pipe; worker.standardError = log.pipe
-        AppUpdateProgress.report(.start, root: store.root)
+        AppUpdateProgress.report(build == journal.targetBuild ? .start : .rollback, root: store.root)
         try worker.run()
         do {
             _ = try? RecoveryCommand.run(URL(fileURLWithPath: "/usr/bin/open"), [app.path])
@@ -161,7 +164,7 @@ import DispatchCore
             let expected = journal
             var extended = journal.deadline
             defer { journal.deadline = extended }
-            AppUpdateProgress.report(.health, root: store.root)
+            if build == journal.targetBuild { AppUpdateProgress.report(.health, root: store.root) }
             try await RecoveryProtocol.awaitReadiness(
                 deadline: journal.deadline,
                 workerRunning: { worker.isRunning },

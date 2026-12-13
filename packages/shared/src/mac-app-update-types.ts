@@ -29,8 +29,11 @@ export const MAC_APP_UPDATE_STEPS = [
   "health",
   "restore-service",
 ] as const;
+export const MAC_APP_UPDATE_RECOVERY_STEP = "rollback" as const;
 export type MacAppUpdateProgress = {
-  step: (typeof MAC_APP_UPDATE_STEPS)[number];
+  step:
+    | (typeof MAC_APP_UPDATE_STEPS)[number]
+    | typeof MAC_APP_UPDATE_RECOVERY_STEP;
   percent: number | null;
 };
 export type MacAppUpdateState = {

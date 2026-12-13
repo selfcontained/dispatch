@@ -4,6 +4,7 @@ import {
   MAC_APP_UPDATE_ACTIONS,
   MAC_APP_UPDATE_PHASES,
   MAC_APP_UPDATE_STEPS,
+  MAC_APP_UPDATE_RECOVERY_STEP,
 } from "@dispatch/shared";
 
 import { tokensEqual } from "../auth.js";
@@ -20,7 +21,7 @@ declare module "fastify" {
 export const StateBodySchema = z.object({
   progress: z
     .object({
-      step: z.enum(MAC_APP_UPDATE_STEPS),
+      step: z.enum([...MAC_APP_UPDATE_STEPS, MAC_APP_UPDATE_RECOVERY_STEP]),
       percent: z.number().min(0).max(100).nullable(),
     })
     .nullable()
