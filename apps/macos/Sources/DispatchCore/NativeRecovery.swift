@@ -174,14 +174,22 @@ public final class NativeRecoveryStore {
     public static func verifySignedApp(_ app: URL) throws {
         try RecoveryCommand.run(URL(fileURLWithPath: "/usr/bin/codesign"), ["--verify", "--deep", "--strict", app.path])
     }
-    /// Agent media in state: updates never change it, so snapshots omit it and restore carries it over by rename.
+    /// These live trees are never rolled back. Omit them from snapshots and carry by rename.
     public static let media = "files"
+    static let carriedStatePaths = [media, "cache", "agents/repositories"]
     /// App symlinks must remain within its signed tree; state symlinks are unsupported.
     /// Hash contents, relative names, permissions, and link targets. Reject special files.
     public static func digest(_ tree: URL, app: Bool = false) throws -> String {
         let fm = FileManager.default
-        let paths = try recoveryEntries(tree, excludingMedia: !app, excludingInactiveIPC: !app).map {
+        var paths = try recoveryEntries(tree, excludingCarriedState: !app, excludingInactiveIPC: !app).map {
             String($0.path.dropFirst(tree.path.count + 1))
+        }
+        // An agents container with no durable children is only a checkout parent.
+        // Carrying a checkout created after backup may need to recreate that shell.
+        if !app, !paths.contains(where: { $0.hasPrefix("agents/") }),
+           let index = paths.firstIndex(of: "agents"),
+           try fm.attributesOfItem(atPath: tree.appendingPathComponent("agents").path)[.type] as? FileAttributeType == .typeDirectory {
+            paths.remove(at: index)
         }
         var hash = SHA256()
         for name in paths.sorted() {
@@ -209,16 +217,19 @@ public final class NativeRecoveryStore {
         guard !fm.fileExists(atPath: destination.path) else { throw ConfigurationError("Recovery destination already exists; retained for inspection.") }
         try RecoveryCommand.run(URL(fileURLWithPath: "/usr/bin/ditto"), ["--noqtn", source.path, destination.path], timeout: 1800)
     }
-    /// Copy durable state only. Media is carried by rename; unowned sockets/FIFOs
+    /// Copy durable state only. Checkouts, cache and media are carried by rename; unowned sockets/FIFOs
     /// are recreated by their hosts after restore and are never copied or unlinked here.
     func copyState(_ source: URL, _ destination: URL) throws {
         guard !fm.fileExists(atPath: destination.path) else { throw ConfigurationError("Recovery destination already exists; retained for inspection.") }
-        // Inspect before copying; recurse only along paths containing omitted IPC.
+        // Inspect before copying; split paths containing omitted trees or IPC.
         // Ordinary subtrees still use one ditto, preserving metadata and copy speed.
         var ipcUse: RecoveryIPCUse?
         var omitted = Set<String>()
-        var splitDirectories = Set<String>()
-        for url in try Self.recoveryEntries(source, excludingMedia: true) {
+        var splitDirectories = Set(Self.carriedStatePaths.compactMap { name -> String? in
+            let parent = source.appendingPathComponent(name).deletingLastPathComponent()
+            return parent == source ? nil : parent.path
+        })
+        for url in try Self.recoveryEntries(source, excludingCarriedState: true) {
             if try Self.inactiveRecoveryIPC(url, use: &ipcUse) {
                 omitted.insert(url.path)
                 var parent = url.deletingLastPathComponent()
@@ -228,10 +239,12 @@ public final class NativeRecoveryStore {
                 }
             }
         }
-        func copyDirectory(_ from: URL, _ to: URL, top: Bool) throws {
+        func copyDirectory(_ from: URL, _ to: URL) throws {
             try fm.createDirectory(at: to, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-            for name in try fm.contentsOfDirectory(atPath: from.path) where !top || name != Self.media {
+            for name in try fm.contentsOfDirectory(atPath: from.path) {
                 let child = from.appendingPathComponent(name)
+                let relative = String(child.path.dropFirst(source.path.count + 1))
+                if Self.carriedStatePaths.contains(relative) { continue }
                 if omitted.contains(child.path) {
                     var info = stat()
                     guard lstat(child.path, &info) == 0, [S_IFSOCK, S_IFIFO].contains(info.st_mode & S_IFMT) else {
@@ -240,14 +253,16 @@ public final class NativeRecoveryStore {
                     continue
                 }
                 let target = to.appendingPathComponent(name)
-                if splitDirectories.contains(child.path) { try copyDirectory(child, target, top: false) }
-                else { try copy(child, target) }
+                if splitDirectories.contains(child.path),
+                   try fm.attributesOfItem(atPath: child.path)[.type] as? FileAttributeType == .typeDirectory {
+                    try copyDirectory(child, target)
+                } else { try copy(child, target) }
             }
             guard copyfile(from.path, to.path, nil, copyfile_flags_t(COPYFILE_METADATA | COPYFILE_NOFOLLOW)) == 0 else {
                 throw ConfigurationError("Cannot copy recovery directory metadata: \(from.path).")
             }
         }
-        try copyDirectory(source, destination, top: true)
+        try copyDirectory(source, destination)
     }
     public func backup(_ j: inout NativeRecoveryJournal, verifyCluster: (URL, URL) throws -> Void = NativeRecoveryStore.verifyCluster) throws {
         guard j.phase == .preparing else { throw ConfigurationError("Recovery is not in preparation.") }
@@ -280,9 +295,9 @@ public final class NativeRecoveryStore {
         j.appDigest = appHash; j.stateDigest = stateHash; j.phase = .backedUp
         try save(j)
     }
-    public static func flushTree(_ tree: URL) throws {
+    public static func flushTree(_ tree: URL, state: Bool = false) throws {
         var directories = [tree]
-        for url in try recoveryEntries(tree, excludingMedia: true) {
+        for url in try recoveryEntries(tree, excludingCarriedState: state) {
             let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey])
             if info.isSymbolicLink == true { continue }
             if info.isDirectory == true { directories.append(url) }
@@ -299,7 +314,7 @@ public final class NativeRecoveryStore {
     }
     private func allocatedSize(_ path: URL, state: Bool = false) throws -> Int64 {
         var total: Int64 = 0
-        for url in try Self.recoveryEntries(path, excludingMedia: state) {
+        for url in try Self.recoveryEntries(path, excludingCarriedState: state) {
             total += Int64(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         }
         return total
@@ -313,7 +328,7 @@ public final class NativeRecoveryStore {
     }
     /// Journaled two-rename switches: failed copies are created once, never overwritten.
     /// A crash after either rename is recovered from existence plus the staged digest.
-    /// State media moves into the verified stage before the first rename (`carryMedia`).
+    /// Live excluded trees move into the verified stage before the first state rename.
     public func restore(_ j: inout NativeRecoveryJournal, verifyCluster: (URL, URL) throws -> Void = NativeRecoveryStore.verifyCluster) throws {
         guard !j.terminal, [.activating, .probation, .restoring].contains(j.phase) else { throw ConfigurationError("Automatic restoration is only allowed before commit.") }
         let leases = try requireStopped(); defer { withExtendedLifetime(leases) {} }
@@ -345,21 +360,36 @@ public final class NativeRecoveryStore {
             if app { try copy(source, stage) } else { try copyState(source, stage) }
         }
         guard try Self.digest(stage, app: app) == expected else { throw ConfigurationError("Restore staging verification failed.") }
-        try Self.flushTree(stage)
-        if !app { try carryMedia(into: stage, from: [live, failed]) }
+        try Self.flushTree(stage, state: !app)
+        if !app { try carryState(into: stage, from: [live, failed]) }
         if !fm.fileExists(atPath: failed.path) { try fm.moveItem(at: live, to: failed); try Self.syncDirectory(live.deletingLastPathComponent()); try Self.syncDirectory(failed.deletingLastPathComponent()) }
         try fm.moveItem(at: stage, to: live); try Self.syncDirectory(live.deletingLastPathComponent())
     }
-    /// Same-volume exclusive rename, never a copy or overwrite. Re-entry finds media already
-    /// staged (no holder) or still in live, or in failed after an older interrupted switch.
-    func carryMedia(into stage: URL, from holders: [URL]) throws {
-        var info = stat()
-        let target = stage.appendingPathComponent(Self.media)
-        let found = holders.map { $0.appendingPathComponent(Self.media) }.filter { lstat($0.path, &info) == 0 }
-        guard let source = found.first else { return }
-        guard found.count == 1, lstat(target.path, &info) != 0 else { throw ConfigurationError("Restore found more than one media directory; all copies were retained for operator recovery.") }
-        guard renamex_np(source.path, target.path, UInt32(RENAME_EXCL)) == 0 else { throw ConfigurationError("Cannot move media into the restored state; all copies were retained.") }
-        try Self.syncDirectory(source.deletingLastPathComponent()); try Self.syncDirectory(stage)
+    /// Same-volume exclusive renames, never copies or overwrites. Re-entry finds each
+    /// tree already staged, still live, or in failed after an interrupted state switch.
+    func carryState(into stage: URL, from holders: [URL]) throws {
+        for name in Self.carriedStatePaths {
+            var info = stat()
+            let target = stage.appendingPathComponent(name)
+            // Never traverse a link in the durable parent (e.g. agents).
+            for holder in [stage] + holders {
+                let parent = holder.appendingPathComponent(name).deletingLastPathComponent()
+                if parent == holder { continue }
+                if lstat(parent.path, &info) == 0, info.st_mode & S_IFMT != S_IFDIR {
+                    throw ConfigurationError("Cannot carry recovery state through a non-directory: \(parent.path).")
+                }
+            }
+            let found = holders.map { $0.appendingPathComponent(name) }.filter { lstat($0.path, &info) == 0 }
+            guard let source = found.first else { continue }
+            guard found.count == 1, lstat(target.path, &info) != 0 else { throw ConfigurationError("Restore found more than one \(name) directory; all copies were retained for operator recovery.") }
+            let parent = target.deletingLastPathComponent()
+            if !fm.fileExists(atPath: parent.path) {
+                try fm.createDirectory(at: parent, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                try Self.syncDirectory(stage)
+            }
+            guard renamex_np(source.path, target.path, UInt32(RENAME_EXCL)) == 0 else { throw ConfigurationError("Cannot move \(name) into the restored state; all copies were retained.") }
+            try Self.syncDirectory(source.deletingLastPathComponent()); try Self.syncDirectory(parent)
+        }
     }
     /// Replace configuration only in the disposable validation clone. Atomic replacement
     /// also handles readable, read-only configuration files without editing the snapshot.
