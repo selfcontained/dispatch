@@ -1,11 +1,48 @@
 #if SPARKLE_UPDATES
 import AppKit
+import DispatchCore
 import Sparkle
 
 /// Keep Sparkle's release notes/download UI, replacing its install prompt with
 /// visible feedback before handing control back to Sparkle or the recovery hook.
 @MainActor
-final class UpdateUserDriver: SPUStandardUserDriver {
+class UpdateUserDriver: SPUStandardUserDriver {
+    var onProgress: ((AppUpdateProgress) -> Void)?
+    private var expectedBytes: UInt64 = 0
+    private var receivedBytes: UInt64 = 0
+    override func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        expectedBytes = 0; receivedBytes = 0
+        onProgress?(.download(received: 0, expected: 0))
+        if !remoteCycle { super.showDownloadInitiated(cancellation: cancellation) }
+    }
+    override func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) {
+        expectedBytes = expectedContentLength
+        onProgress?(.download(received: receivedBytes, expected: expectedBytes))
+        if !remoteCycle { super.showDownloadDidReceiveExpectedContentLength(expectedContentLength) }
+    }
+    override func showDownloadDidReceiveData(ofLength length: UInt64) {
+        receivedBytes = receivedBytes.addingReportingOverflow(length).partialValue
+        onProgress?(.download(received: receivedBytes, expected: expectedBytes))
+        if !remoteCycle { super.showDownloadDidReceiveData(ofLength: length) }
+    }
+    override func showDownloadDidStartExtractingUpdate() {
+        onProgress?(AppUpdateProgress(.extract))
+        if !remoteCycle { super.showDownloadDidStartExtractingUpdate() }
+    }
+    override func showExtractionReceivedProgress(_ value: Double) {
+        onProgress?(AppUpdateProgress(.extract, percent: value * 100))
+        if !remoteCycle { super.showExtractionReceivedProgress(value) }
+    }
+    override func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {
+        if !remoteCycle { super.showUpdateReleaseNotes(with: downloadData) }
+    }
+    override func showUpdateReleaseNotesFailedToDownloadWithError(_ error: Error) {
+        if !remoteCycle { super.showUpdateReleaseNotesFailedToDownloadWithError(error) }
+    }
+    override func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
+        if remoteCycle { acknowledgement() }
+        else { super.showUpdateInstalledAndRelaunched(relaunched, acknowledgement: acknowledgement) }
+    }
     private(set) var progress: UpdateProgressWindow?
     private(set) var handoffInProgress = false
     private var preparingHandoff = false
@@ -16,6 +53,8 @@ final class UpdateUserDriver: SPUStandardUserDriver {
     /// True for an install the web app confirmed for exactly this item. Sparkle routes
     /// a major upgrade through these prompts even when automatic; the person already
     /// chose it in the web app and may not be at this Mac, so answer Install for them.
+    var remoteRequested: (() -> Bool)?
+    var remoteVersionChanged: ((SUAppcastItem) -> Void)?
     var remoteConfirmed: ((SUAppcastItem) -> Bool)?
     /// Set by showUpdateFound for a remotely confirmed item; internal for tests.
     var remoteCycle = false
@@ -48,6 +87,12 @@ final class UpdateUserDriver: SPUStandardUserDriver {
         busyDeferral = nil
         // Release notes, Skip, and Remind Me Later remain available while busy.
         remoteCycle = remoteConfirmed?(appcastItem) == true
+        if remoteRequested?() == true && !remoteCycle {
+            remoteCycle = true // Suppress native error/release-note UI for this web request.
+            remoteVersionChanged?(appcastItem)
+            reply(.dismiss)
+            return
+        }
         let answer = state.stage == .installing ? installationReply(reply, check: !remoteCycle) : reply
         if remoteCycle { answer(.install); return }
         super.showUpdateFound(with: appcastItem, state: state, reply: answer)
@@ -216,6 +261,7 @@ final class UpdateUserDriver: SPUStandardUserDriver {
         }
     }
     override func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        if remoteCycle && !handoffInProgress { acknowledgement(); return }
         if (error as NSError).domain == AppUpdater.snapshotPreparingDomain || AppUpdater.isSleepVeto(error) || AppUpdater.isCrossingDecline(error) || AppUpdater.isPreparationStopped(error) || busyDeferral != nil { acknowledgement(); return }
         if handleHandoffError(error.localizedDescription) { acknowledgement() }
         else { super.showUpdaterError(error, acknowledgement: acknowledgement) }

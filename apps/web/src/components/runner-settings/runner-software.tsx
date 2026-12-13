@@ -24,7 +24,6 @@ import {
 import { ApiError } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
 import { Group, Row, RowList, type Tone } from "./parts";
-import { RUNNER_UPDATE_STEPS, runnerUpdateStep } from "./summary";
 import {
   describeResult,
   maintenanceSteps,
@@ -93,8 +92,6 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
     ? {
         phase: "progress",
         label: `${attempt.version ? `Updating to ${attempt.version}` : "Updating"} · ${attemptPhaseText}`,
-        step: runnerUpdateStep(attempt.phase),
-        totalSteps: RUNNER_UPDATE_STEPS,
       }
     : result?.state === "updated" && !available
       ? {
@@ -123,8 +120,6 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
       pendingLabel: available?.version
         ? `Starting update to ${available.version}…`
         : "Starting update…",
-      step: 0,
-      totalSteps: RUNNER_UPDATE_STEPS,
       // The request settles after the runner list is refetched, and the
       // same failure twice changes nothing a hold could wait for.
       holdPendingUntilServer: false,
@@ -158,8 +153,6 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
       },
       {
         pendingLabel: "Interrupting agents…",
-        step: 0,
-        totalSteps: RUNNER_UPDATE_STEPS,
       }
     );
     if (failedError) {

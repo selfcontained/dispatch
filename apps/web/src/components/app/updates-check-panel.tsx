@@ -23,6 +23,7 @@ import { UpdateCard, type UpdateCardState } from "./update-card";
 import { V2UpdateConfirmDialog } from "./v2-update-confirm-dialog";
 
 type UpdatesCheckPanelProps = {
+  waitingForRestart?: boolean;
   currentTag: string | null;
   /** The release just installed from here, if that is what is running. */
   updatedTag: string | null;
@@ -51,6 +52,27 @@ const DOWNLOAD_STEPS = [
 /** Where a running update job stands, as one card state. */
 function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
   const tag = job.tag ?? "the update";
+  const updating = {
+    label: job.tag ? `Update to ${tag}` : "Updating…",
+    disabled: true,
+    testId: "update-button",
+  };
+  const progress = job.progress;
+  const shortLabels: Record<string, string> = {
+    "validating-artifact":
+      progress?.totalSteps === 2 ? "Preparing recovery" : "Checking package",
+    "extracting-artifact": "Installing",
+    "verifying-runtime": "Checking runtime",
+    "recording-release": "Recording version",
+    "restarting-service": "Checking readiness",
+  };
+  const label = progress
+    ? (shortLabels[progress.step] ?? progress.label)
+    : null;
+  const stepLabel = (label: string) =>
+    progress?.stepNumber && progress.totalSteps
+      ? `Step ${progress.stepNumber} of ${progress.totalSteps} · ${label}`
+      : label;
   if (job.phase === "failed")
     return {
       key: "failed",
@@ -66,16 +88,16 @@ function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
       title: `Updated to ${tag}`,
       line: "Reloading…",
       tone: "success",
-      button: null,
+      button: updating,
     };
   if (job.phase === "restarting")
     return {
       key: "restarting",
       title: "Restarting Dispatch…",
-      line: "This page reloads when it’s back",
+      line: stepLabel(label ?? "Checking readiness"),
       tone: "info",
       bar: {},
-      button: null,
+      button: updating,
     };
   const step = job.progress?.step ?? "starting-update";
   if (DOWNLOAD_STEPS.includes(step)) {
@@ -92,16 +114,16 @@ function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
           : (formatProgressLabel(job)?.split(" · ")[1] ?? "Preparing"),
       tone: "info",
       bar: { percent },
-      button: null,
+      button: updating,
     };
   }
   return {
     key: "installing",
     title: `Installing ${tag}`,
-    line: job.progress?.label ?? "Installing",
+    line: stepLabel(label ?? "Preparing install"),
     tone: "info",
     bar: {},
-    button: null,
+    button: updating,
   };
 }
 
@@ -110,6 +132,7 @@ function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
  * restart, in one place at one height.
  */
 export function UpdatesCheckPanel({
+  waitingForRestart = false,
   currentTag,
   updatedTag,
   releaseUrl,
@@ -148,7 +171,7 @@ export function UpdatesCheckPanel({
     bar: {},
     button: {
       label: `Update to ${tag}`,
-      pending: true,
+      disabled: true,
       testId: "update-button",
     },
   });
@@ -229,6 +252,19 @@ export function UpdatesCheckPanel({
     };
   }
 
+  if (
+    waitingForRestart &&
+    state.bar &&
+    updateJob &&
+    updateJob.phase !== "failed" &&
+    updateJob.phase !== "done"
+  ) {
+    state = {
+      ...state,
+      key: "waiting-restart",
+      title: "Waiting for Dispatch to restart",
+    };
+  }
   const notes =
     state.key === "available"
       ? displayInfo?.latestRelease?.url

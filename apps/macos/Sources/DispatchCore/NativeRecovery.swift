@@ -134,6 +134,9 @@ public final class NativeRecoveryStore {
         return j
     }
     public func save(_ journal: NativeRecoveryJournal) throws {
+        // Clear feedback before exposing a terminal journal: the menu may begin
+        // service restoration as soon as it observes this write.
+        if journal.terminal || journal.phase == .recoveryRequired { AppUpdateProgress.clear(root: root) }
         if fm.fileExists(atPath: transaction(journal).path) {
             try Self.durableJSON(journal, to: transaction(journal).appendingPathComponent("manifest.json"))
         }
@@ -288,6 +291,7 @@ public final class NativeRecoveryStore {
             try copy(app, previous)
         }
         try copyState(root, tx.appendingPathComponent("state"))
+        AppUpdateProgress.report(.verify, root: root)
         guard try Self.digest(previous, app: true) == appHash else { throw ConfigurationError("App recovery backup did not verify.") }
         guard try Self.digest(tx.appendingPathComponent("state")) == stateHash else { throw ConfigurationError("State recovery backup did not verify.") }
         try verifyCluster(tx.appendingPathComponent("state"), tx.appendingPathComponent("previous.app"))

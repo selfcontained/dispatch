@@ -32,6 +32,8 @@ export function isTerminalReleasePhase(phase: ReleasePhase): boolean {
 
 export type ReleaseProgress = {
   step: string;
+  stepNumber?: number;
+  totalSteps?: number;
   label: string;
   detail?: string | null;
   bytesReceived?: number | null;

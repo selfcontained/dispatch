@@ -395,7 +395,7 @@ export function ActionBar({
   }
   const percent = value === null ? null : Math.max(0, Math.min(100, value));
   return (
-    <AnimatePresence initial={false}>
+    <AnimatePresence>
       {busy && (
         <motion.span
           role="progressbar"

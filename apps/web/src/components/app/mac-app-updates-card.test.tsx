@@ -1,3 +1,4 @@
+import { UI_STREAM_CONNECTION_QUERY_KEY } from "@/hooks/use-ui-stream-connection";
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -33,7 +34,8 @@ afterEach(() => {
 function serve(
   snapshot: MacAppUpdateSnapshot,
   postStatus = 202,
-  cachedInfo: unknown = { snapshot: null }
+  cachedInfo: unknown = { snapshot: null },
+  client = new QueryClient()
 ) {
   const posted: string[] = [];
   vi.stubGlobal(
@@ -56,7 +58,7 @@ function serve(
     })
   );
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <MacAppUpdatesCard />
     </QueryClientProvider>
   );
@@ -124,14 +126,18 @@ it("shows up to date after a check finds nothing", async () => {
   expect(screen.queryByTestId("mac-app-install-button")).toBeNull();
 });
 
-it("locks the controls while installing", async () => {
+it("keeps the update button visible and disabled while installing", async () => {
   serve({
     connected: true,
     state: { ...IDLE, phase: "installing", availableVersion: "1.0.2" },
   });
   await screen.findByText("Installing 1.0.2");
   expect(screen.queryByTestId("mac-app-check-button")).toBeNull();
-  expect(screen.queryByTestId("mac-app-install-button")).toBeNull();
+  const button = screen.getByTestId(
+    "mac-app-install-button"
+  ) as HTMLButtonElement;
+  expect(button.textContent).toBe("Update to 1.0.2");
+  expect(button.disabled).toBe(true);
 });
 
 it("shows a failed request's error", async () => {
@@ -333,5 +339,142 @@ it("keeps the recovery instruction beside the recovery error", async () => {
   expect(alert.textContent).toContain("Choose Retry Update Recovery");
   expect(screen.getByTestId("update-error").textContent).toBe(
     "Snapshot rejected a link"
+  );
+});
+
+it("shows measured download progress and its step", async () => {
+  serve({
+    connected: true,
+    state: {
+      ...IDLE,
+      phase: "downloading",
+      progress: { step: "download", percent: 42 },
+    },
+  });
+  await screen.findByText("Step 1 of 10 · Downloading · 42%");
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
+    "42"
+  );
+});
+
+it("labels backup honestly without a made-up percent", async () => {
+  serve({
+    connected: true,
+    state: {
+      ...IDLE,
+      phase: "installing",
+      progress: { step: "backup", percent: null },
+    },
+  });
+  await screen.findByText("Step 5 of 10 · Backing up state");
+  expect(
+    screen.getByRole("progressbar").getAttribute("aria-valuenow")
+  ).toBeNull();
+});
+
+it("keeps the target pending until a new version finishes its service restoration", async () => {
+  sessionStorage.setItem(
+    "dispatch:updates:mac-app-install",
+    JSON.stringify({ from: "2.0.3", target: "2.0.4", installing: true })
+  );
+  serve({
+    connected: false,
+    state: {
+      ...IDLE,
+      version: "2.0.4",
+      availableVersion: null,
+      phase: "installing",
+      progress: { step: "restore-service", percent: null },
+    },
+  });
+  await screen.findByText("Installing 2.0.4");
+  expect(
+    JSON.parse(sessionStorage.getItem("dispatch:updates:mac-app-install")!).done
+  ).not.toBe(true);
+});
+
+it("uses an unnumbered restoration label during rollback", async () => {
+  serve({
+    connected: false,
+    state: {
+      ...IDLE,
+      phase: "installing",
+      progress: { step: "rollback", percent: null },
+    },
+  });
+  await screen.findByText("Restoring Dispatch");
+  expect(screen.queryByText(/Step \d+ of/)).toBeNull();
+});
+
+it("offers guidance rather than implying a lost download is a restart", async () => {
+  sessionStorage.setItem(
+    "dispatch:updates:mac-app-install",
+    JSON.stringify({
+      from: "2.0.3",
+      target: "2.0.4",
+      started: true,
+      installing: false,
+    })
+  );
+  serve({ connected: false, state: null });
+  await screen.findByText("Open Dispatch on your Mac to continue");
+  expect(screen.queryByText("Restarting Dispatch…")).toBeNull();
+});
+
+it("holds the last step while the event stream is down, then replays progress", async () => {
+  const client = new QueryClient();
+  client.setQueryData(UI_STREAM_CONNECTION_QUERY_KEY, "connected");
+  const state: MacAppUpdateState = {
+    ...IDLE,
+    availableVersion: "2.0.4",
+    phase: "installing",
+    progress: { step: "backup", percent: null },
+  };
+  serve({ connected: true, state }, 202, { snapshot: null }, client);
+  await screen.findByText("Installing 2.0.4");
+  act(() => {
+    client.setQueryData(UI_STREAM_CONNECTION_QUERY_KEY, "disconnected");
+  });
+  await screen.findByText("Waiting for Dispatch to restart");
+  expect(screen.getByTestId("update-card").textContent).toContain(
+    "Step 5 of 10 · Backing up state"
+  );
+  expect(
+    screen.queryByText("Your last reported step is shown above")
+  ).toBeNull();
+  act(() => {
+    client.setQueryData(UI_STREAM_CONNECTION_QUERY_KEY, "connected");
+    client.setQueryData(MAC_APP_UPDATE_QUERY_KEY, {
+      connected: false,
+      state: { ...state, progress: { step: "health", percent: null } },
+    });
+  });
+  await waitFor(() =>
+    expect(
+      screen.getByTestId("update-card").getAttribute("data-update-state")
+    ).toBe("installing")
+  );
+  expect(screen.getByTestId("update-card").textContent).toContain(
+    "Step 9 of 10 · Checking readiness"
+  );
+});
+
+it("matches the web retry instruction to its Try again button", async () => {
+  serve({
+    connected: true,
+    state: {
+      ...IDLE,
+      phase: "error",
+      availableVersion: "2.0.4",
+      error:
+        "Backup verification failed. Your data is preserved; choose Retry Update Recovery.",
+    },
+  });
+  await screen.findByRole("button", { name: "Try again" });
+  expect(screen.getByTestId("update-error").textContent).toContain(
+    "choose Try again."
+  );
+  expect(screen.getByTestId("update-error").textContent).not.toContain(
+    "Retry Update Recovery"
   );
 });

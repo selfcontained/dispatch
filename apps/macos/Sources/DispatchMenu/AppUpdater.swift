@@ -77,6 +77,16 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     /// Set while a remote install has turned on automatic updates; holds the setting to
     /// restore. Persisted so a crash or relaunch mid-install cannot leave it switched on.
     private static let restoreAutomaticKey = "DispatchRemoteInstallRestoresAutomatic"
+    private var progressGate = UpdateProgressGate()
+    private func reportProgress(_ value: AppUpdateProgress) {
+        guard progressGate.accepts(value, now: RecoveryClock.awake()) else { return }
+        var state = remoteState
+        state.progress = value
+        state.phase = value.step == .download ? .downloading : .installing
+        AppUpdateProgress.save(state, root: root)
+        userDriver.progress?.showProgress(value)
+        onChange?()
+    }
     var onChange: (() -> Void)?
     var onError: ((String) -> Void)?
     var wasRunning: () -> Bool = { ServiceRuntime.read()?.isActive == true && ServiceRuntime.read()?.phase != "stopping" }
@@ -93,6 +103,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     init(service: SMAppService, root: URL = AppPaths.root, build: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0") {
         self.service = service; self.root = root; self.build = build
         super.init()
+        userDriver.onProgress = { [weak self] in self?.reportProgress($0) }
         remoteError = preparationError
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification] {
@@ -124,6 +135,15 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         // its accepted human reply directly. Silent automatic installs never use it.
         userDriver.explicitInstall = { [weak self] in
             self?.beginExplicitRetry(); self?.attemptPolicy.userInstall()
+        }
+        userDriver.remoteRequested = { [weak self] in self?.remoteConsentTarget != nil }
+        userDriver.remoteVersionChanged = { [weak self] item in
+            guard let self else { return }
+            self.availableVersion = item.displayVersionString
+            self.remoteError = "Dispatch \(item.displayVersionString) is now available. Choose Try again to confirm this version."
+            self.installing = false; self.remoteInstallTarget = nil; self.remoteConsentTarget = nil
+            self.clearDeferral(); AppUpdateProgress.clear(root: self.root)
+            self.onChange?()
         }
         userDriver.remoteConfirmed = { [weak self] item in
             guard let self, let target = self.remoteConsentTarget else { return false }
@@ -338,6 +358,12 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         updater.automaticallyDownloadsUpdates = value
         onChange?()
     }
+    static func configureProgressCycle(_ updater: SPUUpdater, defaults: UserDefaults = .standard) {
+        if defaults.object(forKey: restoreAutomaticKey) == nil {
+            defaults.set(updater.automaticallyChecksForUpdates && updater.automaticallyDownloadsUpdates, forKey: restoreAutomaticKey)
+        }
+        updater.automaticallyDownloadsUpdates = false
+    }
     private func restoreAutomatic() {
         guard let previous = UserDefaults.standard.object(forKey: Self.restoreAutomaticKey) as? Bool else { return }
         UserDefaults.standard.removeObject(forKey: Self.restoreAutomaticKey)
@@ -345,14 +371,18 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     }
 
     var remoteState: AppUpdateState {
-        let phase: AppUpdateState.Phase = needsRecovery ? .recovery
+        let progress = AppUpdateProgress.read(root: root)?.progress
+        let recoveringInstall = recovery != nil && remoteError == nil && progress != nil
+        let phase: AppUpdateState.Phase = recoveringInstall ? .installing : needsRecovery ? .recovery
             : controlsLocked ? .installing
-            : installing ? .downloading
+            : installing ? (progress?.step == .extract ? .installing : .downloading)
+            : progress != nil && updater.sessionInProgress ? (progress?.step == .download ? .downloading : .installing)
             : checking ? .checking
             : remoteError != nil ? .error : .idle
         return AppUpdateState(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0",
                               phase: phase, availableVersion: availableVersion, checkedAt: checkedAt,
-                              error: phase == .error || phase == .recovery ? remoteError : nil, automatic: automatic)
+                              error: phase == .error || phase == .recovery ? remoteError : nil, automatic: automatic,
+                              progress: phase == .downloading || phase == .installing || recovery != nil ? AppUpdateProgress.read(root: root)?.progress : nil)
     }
     /// Runs a check or install without showing Sparkle's windows, since the person
     /// asking may not be at this Mac.
@@ -372,15 +402,14 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             checking = true
             updater.checkForUpdateInformation()
         case "install":
+            AppUpdateProgress.clear(root: root)
+            progressGate = UpdateProgressGate()
             installing = true
             remoteInstallTarget = availableVersion
             remoteConsentTarget = availableVersion
-            // Sparkle downloads and installs silently only with automatic updates on.
-            if !automatic {
-                UserDefaults.standard.set(false, forKey: Self.restoreAutomaticKey)
-                updater.automaticallyChecksForUpdates = true
-                updater.automaticallyDownloadsUpdates = true
-            }
+            // The automatic driver bypasses SPUUserDriver's progress callbacks.
+            // Use the scheduled driver; exact-version web consent answers its offer.
+            Self.configureProgressCycle(updater)
             remoteInstallRequest = true
             updater.checkForUpdatesInBackground()
         default: return
@@ -407,6 +436,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         } catch { fail(error) }
     }
     private func fail(_ error: Error) {
+        AppUpdateProgress.clear(root: root)
         remoteError = error.localizedDescription
         needsRecovery = needsRecovery || recovery != nil || handoff.active
         onChange?()
@@ -599,8 +629,10 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         }
         attemptPolicy.end(); remoteInstallRequest = false
         log("retrying deferred update attempt=\(deferral.attempts)")
-        // Same silent path as a remote install; the setting is restored after the cycle.
-        if !automatic {
+        // Reuse the web-confirmed scheduled path without overwriting its original
+        // preference if a retry begins before the previous cycle settles.
+        if remoteConsentTarget != nil { Self.configureProgressCycle(updater) }
+        else if !automatic {
             UserDefaults.standard.set(false, forKey: Self.restoreAutomaticKey)
             updater.automaticallyChecksForUpdates = true
             updater.automaticallyDownloadsUpdates = true
@@ -636,6 +668,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         var preparationWorker: Process?
         var fenced = false
         do {
+            reportProgress(AppUpdateProgress(.prepare))
             journal.phase = .preparing; journal.wasRunning = intent.wasRunning
             journal.deadline = Date(timeIntervalSinceNow: 1800); try store.save(journal)
             let deadline = RecoveryClock.awake() + 15
@@ -673,10 +706,13 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
                 try data.write(to: path, options: .atomic)
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
             }
+            reportProgress(AppUpdateProgress(.stop))
             if let preparationWorker { try await stopPreparationWorker(preparationWorker) }
             try await stopService()
+            reportProgress(AppUpdateProgress(.backup))
             let prepared = journal
             journal = try await Task.detached { var value = prepared; try store.backup(&value); return value }.value
+            reportProgress(AppUpdateProgress(.replace))
             journal.phase = .activating; journal.deadline = Date(timeIntervalSinceNow: 300)
             try store.save(journal)
             stagedLease = nil
@@ -748,6 +784,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         let native = try nativeStore.read()
         let pinned = try native.flatMap { !$0.terminal || nativeStore.handoff(for: $0)?.handled == true ? nil : try nativeStore.beginHandoff($0, opened: true) }
         let command = pinned.map { ServiceRequest(id: $0.requestID, start: recovery.wasRunning) } ?? ServiceRequest(start: recovery.wasRunning)
+        reportProgress(AppUpdateProgress(native?.phase == .committed ? .restoreService : .rollback))
         try command.save(root: root)
         try service.register()
         if service.status == .requiresApproval {
@@ -781,6 +818,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
                     self.recovery = nil
                     if let native, native.terminal { try nativeStore.markHandoffHandled(native) }
                     needsRecovery = false
+                    AppUpdateProgress.clear(root: root)
                     log("restored request=\(command.id) running=\(recovery.wasRunning) target=\(recovery.targetBuild) confirmed=\(confirmed)")
                     if confirmed {
                         if let native, native.phase == .rolledBack {
@@ -881,11 +919,18 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             self.check()
         }
     }
+    func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
+        // Automatic cycles expose this boundary, but not public byte samples.
+        reportProgress(AppUpdateProgress(.download))
+    }
     /// Synchronous, immediately before Sparkle launches its installer. This hook cannot
     /// veto, so it only validates that a matching staged journal exists (resumed
     /// downloads skip `shouldProceedWithUpdate`); otherwise it latches a refusal and the
     /// installer is withdrawn at the install hook rather than allowed to install.
     func updater(_ updater: SPUUpdater, willExtractUpdate item: SUAppcastItem) {
+        // Automatic scheduled downloads have no public byte/extraction samples.
+        // Their delegate boundary is still real; report it without a percentage.
+        reportProgress(AppUpdateProgress(.extract))
         let identity = Self.artifactIdentity(item)
         let protected = ownedStagedJournal().map { $0.targetIdentity == identity && $0.targetBuild == item.versionString } ?? false
         resumableDownload = false
@@ -915,6 +960,10 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         if Self.isSleepVeto(error) { restoreAutomatic(); checkAfterWake(); return }
         let wasRemote = checking || installing
         checking = false; installing = false; remoteInstallTarget = nil
+        if !handoff.active {
+            AppUpdateProgress.clear(root: root)
+            progressGate = UpdateProgressGate()
+        }
         // Sparkle has handed off (or given up on) any install by now.
         restoreAutomatic()
         if let failure = preparationError { remoteError = failure }

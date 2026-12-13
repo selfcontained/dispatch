@@ -1,6 +1,7 @@
+import { useUiStreamConnection } from "@/hooks/use-ui-stream-connection";
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import type { MacAppUpdateState } from "@dispatch/shared";
+import { MAC_APP_UPDATE_STEPS, type MacAppUpdateState } from "@dispatch/shared";
 
 import { SettingsGroup } from "@/components/app/settings-layout";
 import { useActionFeedback } from "@/components/ui/action-feedback";
@@ -71,11 +72,15 @@ function useInstall() {
  */
 export function MacAppUpdatesCard(): JSX.Element {
   const { data, isPending } = useMacAppUpdate();
+  const connection = useUiStreamConnection();
   const { data: cached } = useCachedReleaseInfo();
   const action = useMacAppUpdateAction();
   const [confirming, setConfirming] = useState(false);
   const [install, setInstall] = useInstall();
-  const state = data?.connected ? data.state : null;
+  const state =
+    !data?.connected && data?.state?.phase === "downloading"
+      ? null
+      : (data?.state ?? null);
 
   const feedback = useActionFeedback({
     holdPendingUntilServer: true,
@@ -85,13 +90,16 @@ export function MacAppUpdatesCard(): JSX.Element {
   });
 
   // The app leaving, or installing, is the install taking hold.
-  const tookHold =
-    state?.phase === "installing" || (data !== undefined && !data.connected);
+  const tookHold = state?.phase === "installing";
   // Any state without an error means the app has left the last failure behind.
   const movedOn = Boolean(state && !state.error && state.phase !== "error");
   useEffect(() => {
     if (!install || install.done) return;
-    if (state && state.version !== install.from) {
+    if (
+      state?.phase === "idle" &&
+      !state.error &&
+      state.version !== install.from
+    ) {
       setInstall({ ...install, retrying: false, done: true });
       return;
     }
@@ -160,7 +168,7 @@ export function MacAppUpdatesCard(): JSX.Element {
       });
   };
 
-  const view = cardState({
+  const current = cardState({
     state,
     install,
     checking: feedback.state.phase === "pending",
@@ -169,6 +177,16 @@ export function MacAppUpdatesCard(): JSX.Element {
     startCheck,
     confirm: () => setConfirming(true),
   });
+  const waiting =
+    connection === "disconnected" &&
+    (state?.phase === "installing" || state?.phase === "downloading");
+  const view = waiting
+    ? {
+        ...current,
+        key: "waiting-restart",
+        title: "Waiting for Dispatch to restart",
+      }
+    : current;
   const available = state?.availableVersion;
   const crossing = isMajorCrossing(state?.version, available);
   // The server's last check may describe the same release; use its date and
@@ -262,18 +280,32 @@ function cardState({
   const retry = { label: "Try again", onClick: startCheck };
   // The install under way, and whether one has just landed.
   const updated = Boolean(
-    install && state && (install.done || state.version !== install.from)
+    install &&
+    state &&
+    (install.done ||
+      (state.phase === "idle" &&
+        !state.error &&
+        state.version !== install.from))
   );
   const pending = install && !install.done && !updated ? install : null;
   const target = pending?.target ?? state?.availableVersion ?? "the update";
+  const updating = {
+    label: target === "the update" ? "Updating…" : `Update to ${target}`,
+    disabled: true,
+    testId: "mac-app-install-button",
+  };
   if (!state)
     return {
-      key: "restarting",
-      title: "Restarting Dispatch…",
-      line: "Waiting for the Mac app",
+      key: install?.installing ? "restarting" : "disconnected",
+      title: install?.installing
+        ? "Restarting Dispatch…"
+        : "Update status unavailable",
+      line: install?.installing
+        ? "Waiting for the Mac app"
+        : "Open Dispatch on your Mac to continue",
       tone: "info",
-      bar: {},
-      button: null,
+      bar: install?.installing ? {} : null,
+      button: updating,
     };
   const name = `Dispatch ${state.version}`;
   if (state.phase === "recovery")
@@ -285,23 +317,32 @@ function cardState({
       tone: "danger",
       button: null,
     };
+  if (state.phase === "installing" && state.progress?.step === "rollback")
+    return {
+      key: "restoring",
+      title: "Restoring Dispatch",
+      line: "Restoring service",
+      tone: "info",
+      bar: {},
+      button: updating,
+    };
   if (state.phase === "downloading")
     return {
       key: "downloading",
       title: `Downloading ${target}`,
-      line: "On your Mac",
+      line: progressLine(state),
       tone: "info",
-      bar: {},
-      button: null,
+      bar: { percent: state.progress?.percent },
+      button: updating,
     };
   if (state.phase === "installing")
     return {
       key: "installing",
       title: `Installing ${target}`,
-      line: "Dispatch restarts when it’s done",
+      line: progressLine(state),
       tone: "info",
-      bar: {},
-      button: null,
+      bar: { percent: state.progress?.percent },
+      button: updating,
     };
   if (checking || state.phase === "checking")
     return {
@@ -328,17 +369,24 @@ function cardState({
   const error = pending?.retrying
     ? null
     : (state.error ?? (state.phase === "error" ? "Try again" : stuck));
-  if (error)
+  if (error) {
+    // The web retries through its own action. Keep diagnostics intact while
+    // matching the actionable recovery instruction to the button on this card.
+    const retryError = state.error?.replace(
+      /Retry Update Recovery(?: in the Mac menu bar)?/g,
+      "Try again"
+    );
     return {
       key: "failed",
       title: "Update didn’t finish",
-      line: error,
-      error: state.error,
+      line: state.error ? retryError! : error,
+      error: retryError,
       tone: "danger",
       button: state.availableVersion
         ? { label: "Try again", onClick: confirm }
         : retry,
     };
+  }
   if (updated && !state.availableVersion)
     return {
       key: "updated",
@@ -359,7 +407,7 @@ function cardState({
       button: {
         label: `Update to ${state.availableVersion}`,
         onClick: confirm,
-        pending: Boolean(pending),
+        disabled: Boolean(pending),
         testId: "mac-app-install-button",
       },
     };
@@ -374,4 +422,26 @@ function cardState({
     tone: state.checkedAt ? "success" : "neutral",
     button: check,
   };
+}
+
+const STEP_LABELS = {
+  download: "Downloading",
+  extract: "Extracting",
+  prepare: "Preparing server",
+  stop: "Stopping server",
+  backup: "Backing up state",
+  verify: "Verifying backup",
+  replace: "Replacing app",
+  start: "Starting server",
+  health: "Checking readiness",
+  "restore-service": "Restoring service",
+  rollback: "Restoring Dispatch",
+} as const;
+function progressLine(state: MacAppUpdateState): string {
+  const step =
+    state.progress?.step ??
+    (state.phase === "downloading" ? "download" : "prepare");
+  if (step === "rollback") return STEP_LABELS[step];
+  const percent = state.progress?.percent;
+  return `Step ${MAC_APP_UPDATE_STEPS.indexOf(step) + 1} of ${MAC_APP_UPDATE_STEPS.length} · ${STEP_LABELS[step]}${percent != null ? ` · ${Math.round(percent)}%` : ""}`;
 }

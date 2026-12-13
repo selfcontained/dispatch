@@ -195,10 +195,13 @@ export type {
 export {
   MAC_APP_UPDATE_ACTIONS,
   MAC_APP_UPDATE_PHASES,
+  MAC_APP_UPDATE_STEPS,
+  MAC_APP_UPDATE_RECOVERY_STEP,
 } from "./mac-app-update-types.js";
 export type {
   MacAppUpdateAction,
   MacAppUpdatePhase,
+  MacAppUpdateProgress,
   MacAppUpdateSnapshot,
   MacAppUpdateState,
 } from "./mac-app-update-types.js";
