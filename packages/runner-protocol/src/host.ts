@@ -237,6 +237,8 @@ export type HostMessage =
       id: string;
       journalId: string;
       state: PromptReceiptState;
+      /** A crashed host closed the turn; state stays claimed for older clients. */
+      outcome?: "interrupted";
     }
   | { type: "quiesce_result"; id: string; state: "idle" | "busy" }
   | { type: "quiesce_shutdown_result"; id: string; accepted: boolean }

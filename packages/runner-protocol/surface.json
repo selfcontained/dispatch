@@ -2524,6 +2524,11 @@
                 "journalId": "string",
                 "state": {
                   "literal": ["accepted", "claimed", "unclaimed", "rotated"]
+                },
+                "outcome": {
+                  "optional": {
+                    "literal": ["interrupted"]
+                  }
                 }
               }
             },
