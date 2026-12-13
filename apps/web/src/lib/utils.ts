@@ -35,7 +35,7 @@ const twMerge = extendTailwindMerge({
         },
       ],
       "max-w": [{ "max-w": ["page", "reading"] }],
-      size: [{ size: ["icon-sm", "icon-md", "icon-lg"] }],
+      size: [{ size: ["icon-sm", "icon-md", "icon-lg", "icon-xl"] }],
       "font-size": [
         {
           text: [

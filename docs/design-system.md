@@ -93,7 +93,7 @@ One `Card` with two variants. `raised` (the default) = a thing with a title and 
 
 ### C10 — Icons
 
-`icon-sm` 12 (badges, meta), `icon-md` 14 (buttons, rows — default), `icon-lg` 16 (navigation, headers). `size-*` syntax only. A control sets its icon's size: xs, sm, md and icon-sm use `icon-md`, icon-md uses `icon-lg`, icon-xs and inline use `icon-sm`.
+`icon-sm` 12 (badges, meta), `icon-md` 14 (buttons, rows — default), `icon-lg` 16 (headers), `icon-xl` 20 (sidebar navigation). `size-*` syntax only. A control sets its icon's size: xs, sm, md and icon-sm use `icon-md`, icon-md uses `icon-lg`, icon-xs and inline use `icon-sm`, and icon-nav uses `icon-xl` on desktop (24px on mobile).
 
 ### C11 — Loading and empty states
 
