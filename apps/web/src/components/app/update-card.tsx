@@ -133,7 +133,7 @@ export function UpdateCard({
             />
           )}
         </div>
-        <div className="mt-3 flex h-8 min-w-0 items-center gap-3">
+        <div className="mt-3 flex h-8 min-w-0 items-center gap-3 pointer-coarse:h-11">
           <ActionButton
             label={state.button?.label ?? null}
             labels={buttonLabels}
