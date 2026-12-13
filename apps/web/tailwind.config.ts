@@ -81,11 +81,12 @@ export default {
         display: ["1.5rem", { lineHeight: "2rem", fontWeight: "600" }],
       },
       // One icon size per control size: sm in badges and meta, md in buttons
-      // and rows, lg in navigation and headers.
+      // and rows, lg in headers, xl in the sidebar navigation.
       size: {
         "icon-sm": "0.75rem",
         "icon-md": "0.875rem",
         "icon-lg": "1rem",
+        "icon-xl": "1.25rem",
       },
       // Named alpha steps for any token colour: bg-danger/tint,
       // border-danger/line. A tinted intent surface is tint fill, line
