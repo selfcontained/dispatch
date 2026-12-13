@@ -18,7 +18,8 @@ final class AppControlTests: XCTestCase {
     func testStateSendsEveryFieldWithExplicitNulls() throws {
         let state = AppUpdateState(version: "1.0.1", phase: .idle, availableVersion: nil, checkedAt: nil, error: nil, automatic: false)
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: state.encoded()) as? [String: Any])
-        XCTAssertEqual(Set(body.keys), ["version", "phase", "availableVersion", "checkedAt", "error", "automatic"])
+        XCTAssertEqual(Set(body.keys), ["version", "phase", "availableVersion", "checkedAt", "error", "automatic", "progress"])
+        XCTAssertTrue(body["progress"] is NSNull)
         XCTAssertTrue(body["availableVersion"] is NSNull)
         XCTAssertTrue(body["checkedAt"] is NSNull)
         XCTAssertEqual(body["phase"] as? String, "idle")

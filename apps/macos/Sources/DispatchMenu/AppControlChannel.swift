@@ -29,7 +29,10 @@ final class AppControlChannel {
 
     /// Sends the current state if connected. Failures are dropped: the next
     /// connection reports again.
-    func report() { if connection != nil { reporter.request() } }
+    func report() {
+        if let state = state() { AppUpdateProgress.save(state, root: root) }
+        if connection != nil { reporter.request() }
+    }
 
     private func sendState() async {
         guard let connection, let state = state(), let body = try? state.encoded() else { return }

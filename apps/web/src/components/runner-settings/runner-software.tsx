@@ -75,7 +75,7 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
 
   const count = attempt?.agents ?? 0;
   const agents = `${count} ${count === 1 ? "agent" : "agents"}`;
-  const attemptPhaseText = attempt
+  const attemptPhaseLabel = attempt
     ? !online
       ? "Waiting for the runner to reconnect…"
       : attempt.phase === "draining"
@@ -89,6 +89,11 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
             : PHASES[attempt.phase]
     : null;
 
+  const step = attempt ? runnerUpdateStep(attempt.phase) : null;
+  const attemptPhaseText =
+    attemptPhaseLabel && step != null
+      ? `Step ${step + 1} of ${RUNNER_UPDATE_STEPS} · ${attemptPhaseLabel}`
+      : attemptPhaseLabel;
   const serverFeedback: ActionFeedbackState = attempt
     ? {
         phase: "progress",

@@ -51,6 +51,11 @@ const DOWNLOAD_STEPS = [
 /** Where a running update job stands, as one card state. */
 function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
   const tag = job.tag ?? "the update";
+  const progress = job.progress;
+  const stepLabel = (label: string) =>
+    progress?.stepNumber && progress.totalSteps
+      ? `Step ${progress.stepNumber} of ${progress.totalSteps} · ${label}`
+      : label;
   if (job.phase === "failed")
     return {
       key: "failed",
@@ -72,7 +77,7 @@ function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
     return {
       key: "restarting",
       title: "Restarting Dispatch…",
-      line: "This page reloads when it’s back",
+      line: stepLabel(progress?.label ?? "Restarting and checking health"),
       tone: "info",
       bar: {},
       button: null,
@@ -82,10 +87,7 @@ function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
     const percent = progressPercent(job.progress);
     return {
       key: "downloading",
-      title:
-        percent === null
-          ? `Downloading ${tag}`
-          : `Downloading ${tag} · ${Math.round(percent)}%`,
+      title: `Downloading ${tag}`,
       line:
         percent === null
           ? (job.progress?.label ?? "Preparing")
@@ -98,7 +100,7 @@ function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
   return {
     key: "installing",
     title: `Installing ${tag}`,
-    line: job.progress?.label ?? "Installing",
+    line: stepLabel(progress?.label ?? "Preparing install"),
     tone: "info",
     bar: {},
     button: null,

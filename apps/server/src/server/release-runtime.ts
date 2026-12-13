@@ -356,12 +356,16 @@ export function createReleaseRuntime(deps: CreateReleaseRuntimeDeps) {
     appendReleaseLog(job, "==> validating artifact contents");
     setReleaseProgress(job, {
       step: "validating-artifact",
+      stepNumber: 1,
+      totalSteps: 5,
       label: "Validating release package",
       detail: "Inspecting the downloaded artifact before extraction.",
     });
     appendReleaseLog(job, "==> staging verified runtime executable");
     setReleaseProgress(job, {
       step: "extracting-artifact",
+      stepNumber: 2,
+      totalSteps: 5,
       label: "Installing release executable",
       detail: "Extracting and verifying the pre-built executable.",
     });
@@ -399,6 +403,8 @@ export function createReleaseRuntime(deps: CreateReleaseRuntimeDeps) {
     const cached = await downloadArtifact(job, tag);
     setReleaseProgress(job, {
       step: "validating-artifact",
+      stepNumber: 1,
+      totalSteps: 2,
       label: "Preparing protected update",
       detail:
         "The independent helper verifies the artifact and backup before activation.",
@@ -412,6 +418,8 @@ export function createReleaseRuntime(deps: CreateReleaseRuntimeDeps) {
         onRestarting: () => {
           setReleaseProgress(job, {
             step: "restarting-service",
+            stepNumber: 2,
+            totalSteps: 2,
             label: "Restarting and verifying Dispatch",
             detail:
               "The recovery helper verifies the backup and Local runner readiness before committing.",
@@ -454,6 +462,8 @@ export function createReleaseRuntime(deps: CreateReleaseRuntimeDeps) {
 
     setReleaseProgress(job, {
       step: "verifying-runtime",
+      stepNumber: 3,
+      totalSteps: 5,
       label: "Verifying runtime",
       detail: "Checking the installed release binary before restart.",
     });
@@ -466,6 +476,8 @@ export function createReleaseRuntime(deps: CreateReleaseRuntimeDeps) {
     });
     setReleaseProgress(job, {
       step: "recording-release",
+      stepNumber: 4,
+      totalSteps: 5,
       label: "Recording deployed version",
       detail: `Saving ${tag} as the active release.`,
     });
@@ -477,6 +489,8 @@ export function createReleaseRuntime(deps: CreateReleaseRuntimeDeps) {
     appendReleaseLog(job, "==> restarting service");
     setReleaseProgress(job, {
       step: "restarting-service",
+      stepNumber: 5,
+      totalSteps: 5,
       label: "Restarting Dispatch",
       detail: "Waiting for the service to come back on the new version.",
     });

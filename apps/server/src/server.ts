@@ -1738,8 +1738,14 @@ async function registerRoutes() {
     macAppControlToken &&
     macAppControlToken.length >= 32
   ) {
+    const macBridge = new MacAppUpdateBridge(
+      (event) => uiEventBroker.publish(event),
+      statePath("app-update-state.json")
+    );
+    const closeMacWatch = macBridge.watch();
+    app.addHook("onClose", async () => closeMacWatch());
     await registerMacAppRoutes(app, {
-      bridge: new MacAppUpdateBridge((event) => uiEventBroker.publish(event)),
+      bridge: macBridge,
       controlToken: macAppControlToken,
     });
   }

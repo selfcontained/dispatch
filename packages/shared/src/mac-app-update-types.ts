@@ -17,7 +17,24 @@ export type MacAppUpdatePhase = (typeof MAC_APP_UPDATE_PHASES)[number];
 export const MAC_APP_UPDATE_ACTIONS = ["check", "install"] as const;
 export type MacAppUpdateAction = (typeof MAC_APP_UPDATE_ACTIONS)[number];
 
+export const MAC_APP_UPDATE_STEPS = [
+  "download",
+  "extract",
+  "prepare",
+  "stop",
+  "backup",
+  "verify",
+  "replace",
+  "start",
+  "health",
+  "restore-service",
+] as const;
+export type MacAppUpdateProgress = {
+  step: (typeof MAC_APP_UPDATE_STEPS)[number];
+  percent: number | null;
+};
 export type MacAppUpdateState = {
+  progress?: MacAppUpdateProgress | null;
   /** Installed app version (CFBundleShortVersionString). */
   version: string;
   phase: MacAppUpdatePhase;

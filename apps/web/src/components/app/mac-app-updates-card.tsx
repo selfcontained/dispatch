@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import type { MacAppUpdateState } from "@dispatch/shared";
+import { MAC_APP_UPDATE_STEPS, type MacAppUpdateState } from "@dispatch/shared";
 
 import { SettingsGroup } from "@/components/app/settings-layout";
 import { useActionFeedback } from "@/components/ui/action-feedback";
@@ -75,7 +75,7 @@ export function MacAppUpdatesCard(): JSX.Element {
   const action = useMacAppUpdateAction();
   const [confirming, setConfirming] = useState(false);
   const [install, setInstall] = useInstall();
-  const state = data?.connected ? data.state : null;
+  const state = data?.state ?? null;
 
   const feedback = useActionFeedback({
     holdPendingUntilServer: true,
@@ -289,18 +289,18 @@ function cardState({
     return {
       key: "downloading",
       title: `Downloading ${target}`,
-      line: "On your Mac",
+      line: progressLine(state),
       tone: "info",
-      bar: {},
+      bar: { percent: state.progress?.percent },
       button: null,
     };
   if (state.phase === "installing")
     return {
       key: "installing",
       title: `Installing ${target}`,
-      line: "Dispatch restarts when it’s done",
+      line: progressLine(state),
       tone: "info",
-      bar: {},
+      bar: { percent: state.progress?.percent },
       button: null,
     };
   if (checking || state.phase === "checking")
@@ -374,4 +374,23 @@ function cardState({
     tone: state.checkedAt ? "success" : "neutral",
     button: check,
   };
+}
+
+const STEP_LABELS = {
+  download: "Downloading",
+  extract: "Extracting",
+  prepare: "Preparing server",
+  stop: "Stopping server",
+  backup: "Backing up state",
+  verify: "Verifying backup",
+  replace: "Replacing app",
+  start: "Starting server",
+  health: "Checking server and runner",
+  "restore-service": "Restoring service",
+} as const;
+function progressLine(state: MacAppUpdateState): string {
+  const step =
+    state.progress?.step ??
+    (state.phase === "downloading" ? "download" : "prepare");
+  return `Step ${MAC_APP_UPDATE_STEPS.indexOf(step) + 1} of ${MAC_APP_UPDATE_STEPS.length} · ${STEP_LABELS[step]}`;
 }

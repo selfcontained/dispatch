@@ -288,6 +288,7 @@ public final class NativeRecoveryStore {
             try copy(app, previous)
         }
         try copyState(root, tx.appendingPathComponent("state"))
+        AppUpdateProgress.report(.verify, root: root)
         guard try Self.digest(previous, app: true) == appHash else { throw ConfigurationError("App recovery backup did not verify.") }
         guard try Self.digest(tx.appendingPathComponent("state")) == stateHash else { throw ConfigurationError("State recovery backup did not verify.") }
         try verifyCluster(tx.appendingPathComponent("state"), tx.appendingPathComponent("previous.app"))

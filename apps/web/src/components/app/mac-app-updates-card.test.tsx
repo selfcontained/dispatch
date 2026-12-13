@@ -335,3 +335,29 @@ it("keeps the recovery instruction beside the recovery error", async () => {
     "Snapshot rejected a link"
   );
 });
+
+it("retains measured progress and the step when the menu disconnects", async () => {
+  serve({
+    connected: false,
+    state: {
+      ...IDLE,
+      phase: "downloading",
+      progress: { step: "download", percent: 42 },
+    },
+  });
+  await screen.findByText("Step 1 of 10 · Downloading");
+  expect(screen.getByTestId("update-percent").textContent).toBe("42%");
+});
+
+it("labels backup honestly without a made-up percent", async () => {
+  serve({
+    connected: true,
+    state: {
+      ...IDLE,
+      phase: "installing",
+      progress: { step: "backup", percent: null },
+    },
+  });
+  await screen.findByText("Step 5 of 10 · Backing up state");
+  expect(screen.getByTestId("update-percent").textContent).toBe("");
+});

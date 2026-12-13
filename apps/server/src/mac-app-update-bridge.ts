@@ -1,3 +1,6 @@
+import { readFileSync, watch } from "node:fs";
+import path from "node:path";
+import { StateBodySchema } from "./routes/mac-app.js";
 import { randomUUID } from "node:crypto";
 import type {
   MacAppUpdateAction,
@@ -18,7 +21,43 @@ export class MacAppUpdateBridge {
   private control: ControlStream | null = null;
   private state: MacAppUpdateState | null = null;
 
-  constructor(private readonly publish: PublishUiEvent) {}
+  constructor(
+    private readonly publish: PublishUiEvent,
+    private readonly statePath?: string
+  ) {
+    this.reload();
+  }
+
+  /** Atomic native writes replace the inode, so watch the containing directory. */
+  watch(): () => void {
+    if (!this.statePath) return () => {};
+    const watcher = watch(path.dirname(this.statePath), (_, filename) => {
+      if (filename === path.basename(this.statePath!)) this.reload();
+    });
+    return () => watcher.close();
+  }
+
+  private readState(): MacAppUpdateState | null {
+    if (!this.statePath) return null;
+    try {
+      const parsed = StateBodySchema.safeParse(
+        JSON.parse(readFileSync(this.statePath, "utf8"))
+      );
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private reload(): void {
+    const state = this.readState();
+    if (!state) return;
+    // An idle disk snapshot is not evidence that the menu is connected.
+    if (!this.control && state.phase === "idle") return;
+    if (JSON.stringify(state) === JSON.stringify(this.state)) return;
+    this.state = state;
+    this.changed();
+  }
 
   snapshot(): MacAppUpdateSnapshot {
     return { connected: this.control !== null, state: this.state };
@@ -33,14 +72,21 @@ export class MacAppUpdateBridge {
     return () => {
       if (this.control !== stream) return;
       this.control = null;
-      this.state = null;
+      if (
+        this.state?.phase !== "installing" &&
+        this.state?.phase !== "downloading"
+      )
+        this.state = null;
       this.changed();
     };
   }
 
-  /** State only counts while a control connection is open; false otherwise. */
+  /** Native writes precede its POST; prefer the latest disk record so a delayed
+   * request cannot regress a newer recovery-helper step. */
   report(state: MacAppUpdateState): boolean {
     if (!this.control) return false;
+    state = this.readState() ?? state;
+    if (JSON.stringify(this.state) === JSON.stringify(state)) return true;
     this.state = state;
     this.changed();
     return true;

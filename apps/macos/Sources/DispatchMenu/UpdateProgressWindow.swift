@@ -1,4 +1,5 @@
 import AppKit
+import DispatchCore
 
 /// Feedback for the protected handoff, which can delay Sparkle's quit request.
 /// Copy says what the user needs to know; updater internals stay behind Show Details.
@@ -73,6 +74,16 @@ final class UpdateProgressWindow: NSWindowController, NSWindowDelegate {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// Replaces text inside the existing window; measured samples never resize it.
+    func showProgress(_ progress: AppUpdateProgress) {
+        let steps: [AppUpdateProgress.Step] = [.download, .extract, .prepare, .stop, .backup, .verify, .replace, .start, .health, .restoreService]
+        let labels = ["Downloading", "Extracting", "Preparing server", "Stopping server", "Backing up state", "Verifying backup", "Replacing app", "Starting server", "Checking server and runner", "Restoring service"]
+        guard let index = steps.firstIndex(of: progress.step) else { return }
+        detail.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        detail.maximumNumberOfLines = 1
+        detail.lineBreakMode = .byTruncatingTail
+        detail.stringValue = "Step \(index + 1) of \(steps.count) · \(labels[index])" + (progress.percent.map { " · \(Int($0.rounded()))%" } ?? "")
+    }
     func update(_ phase: Phase) {
         self.phase = phase
         var details = ""

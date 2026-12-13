@@ -28,9 +28,11 @@ public struct AppUpdateState: Codable, Equatable {
     public var availableVersion: String?
     public var checkedAt: Date?
     public var error: String?
+    public var progress: AppUpdateProgress?
     public var automatic: Bool
-    public init(version: String, phase: Phase, availableVersion: String?, checkedAt: Date?, error: String?, automatic: Bool) {
+    public init(version: String, phase: Phase, availableVersion: String?, checkedAt: Date?, error: String?, automatic: Bool, progress: AppUpdateProgress? = nil) {
         self.version = version; self.phase = phase; self.availableVersion = availableVersion
+        self.progress = progress
         self.checkedAt = checkedAt; self.error = error; self.automatic = automatic
     }
     /// Optionals are sent as explicit nulls; the server requires every field.
@@ -40,6 +42,7 @@ public struct AppUpdateState: Codable, Equatable {
             "availableVersion": availableVersion ?? NSNull(),
             "checkedAt": checkedAt.map { $0.ISO8601Format() } ?? NSNull(),
             "error": error ?? NSNull(),
+            "progress": progress.map { ["step": $0.step.rawValue, "percent": $0.percent as Any? ?? NSNull()] } ?? NSNull(),
         ]
         return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     }

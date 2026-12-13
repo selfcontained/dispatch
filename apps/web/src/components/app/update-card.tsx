@@ -112,11 +112,24 @@ export function UpdateCard({
                 {showLine && (
                   <div
                     className={cn(
-                      "h-5 truncate text-body-sm",
+                      "flex h-5 min-w-0 gap-2 text-body-sm tabular-nums",
                       TONE[state.tone ?? "neutral"]
                     )}
                   >
-                    {state.line}
+                    <span
+                      className="min-w-0 flex-1 truncate"
+                      title={state.line}
+                    >
+                      {state.line}
+                    </span>
+                    <span
+                      className="w-10 shrink-0 text-right tabular-nums"
+                      data-testid="update-percent"
+                    >
+                      {state.bar?.percent != null
+                        ? `${Math.round(state.bar.percent)}%`
+                        : ""}
+                    </span>
                   </div>
                 )}
               </motion.div>

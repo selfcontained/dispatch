@@ -332,10 +332,38 @@ describe("artifact activation", () => {
       checkHostSurvival: vi.fn(),
       writeReleaseCandidate: writeCandidate,
     });
+    const progressEvents: string[] = [];
+    runtime.releaseUpdateStreamClients.add({
+      clientId: "sequence-test",
+      stream: {
+        write: (event: string) => {
+          progressEvents.push(event);
+        },
+      } as never,
+    });
     const job = updateJob(tag);
     runtime.setActiveUpdateJob(job);
     await runtime.runUpdateJob(job);
 
+    const steps = progressEvents.flatMap((event) => {
+      const payload = JSON.parse(event.replace(/^data: /, "").trim());
+      return payload.type === "progress" && payload.progress?.stepNumber
+        ? [
+            [
+              payload.progress.step,
+              payload.progress.stepNumber,
+              payload.progress.totalSteps,
+            ],
+          ]
+        : [];
+    });
+    expect(steps).toEqual([
+      ["validating-artifact", 1, 5],
+      ["extracting-artifact", 2, 5],
+      ["verifying-runtime", 3, 5],
+      ["recording-release", 4, 5],
+      ["restarting-service", 5, 5],
+    ]);
     expect(job.phase).toBe("restarting");
     expect(job.error).toBeNull();
     expect(restartService).toHaveBeenCalledOnce();

@@ -3,6 +3,7 @@ import * as z from "zod/v4";
 import {
   MAC_APP_UPDATE_ACTIONS,
   MAC_APP_UPDATE_PHASES,
+  MAC_APP_UPDATE_STEPS,
 } from "@dispatch/shared";
 
 import { tokensEqual } from "../auth.js";
@@ -16,7 +17,14 @@ declare module "fastify" {
   }
 }
 
-const StateBodySchema = z.object({
+export const StateBodySchema = z.object({
+  progress: z
+    .object({
+      step: z.enum(MAC_APP_UPDATE_STEPS),
+      percent: z.number().min(0).max(100).nullable(),
+    })
+    .nullable()
+    .optional(),
   version: z.string().min(1).max(64),
   phase: z.enum(MAC_APP_UPDATE_PHASES),
   availableVersion: z.string().min(1).max(64).nullable(),

@@ -153,6 +153,7 @@ import DispatchCore
         let log = try RecoveryWorkerLog(url: store.workerLog(journal))
         defer { log.close() }
         worker.standardOutput = log.pipe; worker.standardError = log.pipe
+        AppUpdateProgress.report(.start, root: store.root)
         try worker.run()
         do {
             _ = try? RecoveryCommand.run(URL(fileURLWithPath: "/usr/bin/open"), [app.path])
@@ -160,6 +161,7 @@ import DispatchCore
             let expected = journal
             var extended = journal.deadline
             defer { journal.deadline = extended }
+            AppUpdateProgress.report(.health, root: store.root)
             try await RecoveryProtocol.awaitReadiness(
                 deadline: journal.deadline,
                 workerRunning: { worker.isRunning },

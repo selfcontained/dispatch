@@ -1,11 +1,38 @@
 #if SPARKLE_UPDATES
 import AppKit
+import DispatchCore
 import Sparkle
 
 /// Keep Sparkle's release notes/download UI, replacing its install prompt with
 /// visible feedback before handing control back to Sparkle or the recovery hook.
 @MainActor
 final class UpdateUserDriver: SPUStandardUserDriver {
+    var onProgress: ((AppUpdateProgress) -> Void)?
+    private var expectedBytes: UInt64 = 0
+    private var receivedBytes: UInt64 = 0
+    override func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        expectedBytes = 0; receivedBytes = 0
+        onProgress?(.download(received: 0, expected: 0))
+        super.showDownloadInitiated(cancellation: cancellation)
+    }
+    override func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) {
+        expectedBytes = expectedContentLength
+        onProgress?(.download(received: receivedBytes, expected: expectedBytes))
+        super.showDownloadDidReceiveExpectedContentLength(expectedContentLength)
+    }
+    override func showDownloadDidReceiveData(ofLength length: UInt64) {
+        receivedBytes = receivedBytes.addingReportingOverflow(length).partialValue
+        onProgress?(.download(received: receivedBytes, expected: expectedBytes))
+        super.showDownloadDidReceiveData(ofLength: length)
+    }
+    override func showDownloadDidStartExtractingUpdate() {
+        onProgress?(AppUpdateProgress(.extract))
+        super.showDownloadDidStartExtractingUpdate()
+    }
+    override func showExtractionReceivedProgress(_ value: Double) {
+        onProgress?(AppUpdateProgress(.extract, percent: value * 100))
+        super.showExtractionReceivedProgress(value)
+    }
     private(set) var progress: UpdateProgressWindow?
     private(set) var handoffInProgress = false
     private var preparingHandoff = false
