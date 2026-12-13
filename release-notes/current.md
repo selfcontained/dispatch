@@ -1,6 +1,6 @@
 ## What's Changed
-* Add MIT license and package license metadata by @selfcontained in https://github.com/selfcontained/dispatch/pull/1686
-* Fix agent-host turn recovery after SIGKILL by @selfcontained in https://github.com/selfcontained/dispatch/pull/1687
+* Show the full update error, wrapped and copyable by @selfcontained in https://github.com/selfcontained/dispatch/pull/1688
+* fix(macos): exclude agent checkouts and cache from recovery snapshots by @selfcontained in https://github.com/selfcontained/dispatch/pull/1689
 
 
-**Full Changelog**: https://github.com/selfcontained/dispatch/compare/v2.0.2...v2.0.3
+**Full Changelog**: https://github.com/selfcontained/dispatch/compare/v2.0.3...v2.0.4
