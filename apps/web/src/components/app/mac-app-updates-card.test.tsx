@@ -126,14 +126,18 @@ it("shows up to date after a check finds nothing", async () => {
   expect(screen.queryByTestId("mac-app-install-button")).toBeNull();
 });
 
-it("locks the controls while installing", async () => {
+it("keeps the update button visible and disabled while installing", async () => {
   serve({
     connected: true,
     state: { ...IDLE, phase: "installing", availableVersion: "1.0.2" },
   });
   await screen.findByText("Installing 1.0.2");
   expect(screen.queryByTestId("mac-app-check-button")).toBeNull();
-  expect(screen.queryByTestId("mac-app-install-button")).toBeNull();
+  const button = screen.getByTestId(
+    "mac-app-install-button"
+  ) as HTMLButtonElement;
+  expect(button.textContent).toBe("Update to 1.0.2");
+  expect(button.disabled).toBe(true);
 });
 
 it("shows a failed request's error", async () => {

@@ -349,11 +349,15 @@ describe("installing an available update", () => {
 
 describe("an update in flight", () => {
   // A second update must not be launchable on top of the first.
-  it("runs in the card, with nothing else to press", () => {
+  it("keeps the update button visible but blocks a second update", () => {
     stubHook({ displayInfo: makeInfo(), updateJob: UPDATE_JOB });
     renderSection();
 
-    expect(screen.queryByTestId("update-button")).toBeNull();
+    const button = screen.getByTestId("update-button") as HTMLButtonElement;
+    expect(button.textContent).toBe("Update to v1.1.0");
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(handlers.handleUpdate).not.toHaveBeenCalled();
     expect(
       screen.queryByRole("button", { name: "Check for updates" })
     ).toBeNull();

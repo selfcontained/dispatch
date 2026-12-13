@@ -289,6 +289,11 @@ function cardState({
   );
   const pending = install && !install.done && !updated ? install : null;
   const target = pending?.target ?? state?.availableVersion ?? "the update";
+  const updating = {
+    label: target === "the update" ? "Updating…" : `Update to ${target}`,
+    disabled: true,
+    testId: "mac-app-install-button",
+  };
   if (!state)
     return {
       key: install?.installing ? "restarting" : "disconnected",
@@ -300,7 +305,7 @@ function cardState({
         : "Open Dispatch on your Mac to continue",
       tone: "info",
       bar: install?.installing ? {} : null,
-      button: null,
+      button: updating,
     };
   const name = `Dispatch ${state.version}`;
   if (state.phase === "recovery")
@@ -319,7 +324,7 @@ function cardState({
       line: "Restoring service",
       tone: "info",
       bar: {},
-      button: null,
+      button: updating,
     };
   if (state.phase === "downloading")
     return {
@@ -328,7 +333,7 @@ function cardState({
       line: progressLine(state),
       tone: "info",
       bar: { percent: state.progress?.percent },
-      button: null,
+      button: updating,
     };
   if (state.phase === "installing")
     return {
@@ -337,7 +342,7 @@ function cardState({
       line: progressLine(state),
       tone: "info",
       bar: { percent: state.progress?.percent },
-      button: null,
+      button: updating,
     };
   if (checking || state.phase === "checking")
     return {
@@ -402,7 +407,7 @@ function cardState({
       button: {
         label: `Update to ${state.availableVersion}`,
         onClick: confirm,
-        pending: Boolean(pending),
+        disabled: Boolean(pending),
         testId: "mac-app-install-button",
       },
     };

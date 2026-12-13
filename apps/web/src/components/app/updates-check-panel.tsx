@@ -52,6 +52,11 @@ const DOWNLOAD_STEPS = [
 /** Where a running update job stands, as one card state. */
 function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
   const tag = job.tag ?? "the update";
+  const updating = {
+    label: job.tag ? `Update to ${tag}` : "Updating…",
+    disabled: true,
+    testId: "update-button",
+  };
   const progress = job.progress;
   const shortLabels: Record<string, string> = {
     "validating-artifact":
@@ -83,7 +88,7 @@ function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
       title: `Updated to ${tag}`,
       line: "Reloading…",
       tone: "success",
-      button: null,
+      button: updating,
     };
   if (job.phase === "restarting")
     return {
@@ -92,7 +97,7 @@ function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
       line: stepLabel(label ?? "Checking readiness"),
       tone: "info",
       bar: {},
-      button: null,
+      button: updating,
     };
   const step = job.progress?.step ?? "starting-update";
   if (DOWNLOAD_STEPS.includes(step)) {
@@ -109,7 +114,7 @@ function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
           : (formatProgressLabel(job)?.split(" · ")[1] ?? "Preparing"),
       tone: "info",
       bar: { percent },
-      button: null,
+      button: updating,
     };
   }
   return {
@@ -118,7 +123,7 @@ function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
     line: stepLabel(label ?? "Preparing install"),
     tone: "info",
     bar: {},
-    button: null,
+    button: updating,
   };
 }
 
@@ -166,7 +171,7 @@ export function UpdatesCheckPanel({
     bar: {},
     button: {
       label: `Update to ${tag}`,
-      pending: true,
+      disabled: true,
       testId: "update-button",
     },
   });
