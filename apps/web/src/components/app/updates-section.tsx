@@ -1,3 +1,4 @@
+import { useUiStreamConnection } from "@/hooks/use-ui-stream-connection";
 import { MacAppUpdatesCard } from "@/components/app/mac-app-updates-card";
 import { UpdatesCheckPanel } from "@/components/app/updates-check-panel";
 import { UpdatesPreferences } from "@/components/app/updates-preferences";
@@ -14,6 +15,7 @@ type UpdatesSectionProps = {
 };
 
 export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
+  const connection = useUiStreamConnection();
   const {
     status,
     infoProgress,
@@ -89,6 +91,7 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
           {preferencesError ? <Alert {...preferencesError} /> : null}
 
           <UpdatesCheckPanel
+            waitingForRestart={connection === "disconnected"}
             currentTag={status?.tag ?? versionInfo.releaseTag}
             updatedTag={updatedTag}
             releaseUrl={versionInfo.releaseUrl}

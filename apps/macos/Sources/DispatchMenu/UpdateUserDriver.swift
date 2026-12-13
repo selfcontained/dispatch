@@ -53,6 +53,8 @@ class UpdateUserDriver: SPUStandardUserDriver {
     /// True for an install the web app confirmed for exactly this item. Sparkle routes
     /// a major upgrade through these prompts even when automatic; the person already
     /// chose it in the web app and may not be at this Mac, so answer Install for them.
+    var remoteRequested: (() -> Bool)?
+    var remoteVersionChanged: ((SUAppcastItem) -> Void)?
     var remoteConfirmed: ((SUAppcastItem) -> Bool)?
     /// Set by showUpdateFound for a remotely confirmed item; internal for tests.
     var remoteCycle = false
@@ -85,6 +87,12 @@ class UpdateUserDriver: SPUStandardUserDriver {
         busyDeferral = nil
         // Release notes, Skip, and Remind Me Later remain available while busy.
         remoteCycle = remoteConfirmed?(appcastItem) == true
+        if remoteRequested?() == true && !remoteCycle {
+            remoteCycle = true // Suppress native error/release-note UI for this web request.
+            remoteVersionChanged?(appcastItem)
+            reply(.dismiss)
+            return
+        }
         let answer = state.stage == .installing ? installationReply(reply, check: !remoteCycle) : reply
         if remoteCycle { answer(.install); return }
         super.showUpdateFound(with: appcastItem, state: state, reply: answer)

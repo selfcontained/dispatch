@@ -1,3 +1,4 @@
+import { useUiStreamConnection } from "@/hooks/use-ui-stream-connection";
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { MAC_APP_UPDATE_STEPS, type MacAppUpdateState } from "@dispatch/shared";
@@ -71,6 +72,7 @@ function useInstall() {
  */
 export function MacAppUpdatesCard(): JSX.Element {
   const { data, isPending } = useMacAppUpdate();
+  const connection = useUiStreamConnection();
   const { data: cached } = useCachedReleaseInfo();
   const action = useMacAppUpdateAction();
   const [confirming, setConfirming] = useState(false);
@@ -166,7 +168,7 @@ export function MacAppUpdatesCard(): JSX.Element {
       });
   };
 
-  const view = cardState({
+  const current = cardState({
     state,
     install,
     checking: feedback.state.phase === "pending",
@@ -175,6 +177,16 @@ export function MacAppUpdatesCard(): JSX.Element {
     startCheck,
     confirm: () => setConfirming(true),
   });
+  const waiting =
+    connection === "disconnected" &&
+    (state?.phase === "installing" || state?.phase === "downloading");
+  const view = waiting
+    ? {
+        ...current,
+        key: "waiting-restart",
+        title: "Waiting for Dispatch to restart",
+      }
+    : current;
   const available = state?.availableVersion;
   const crossing = isMajorCrossing(state?.version, available);
   // The server's last check may describe the same release; use its date and
@@ -195,7 +207,7 @@ export function MacAppUpdatesCard(): JSX.Element {
           ...(available ? [`Update to ${available}`] : []),
         ]}
         corner={
-          view.key === "available" || view.key === "failed" ? (
+          view.key === "available" ? (
             <IconButton
               label="Check for updates"
               onClick={startCheck}
@@ -352,17 +364,24 @@ function cardState({
   const error = pending?.retrying
     ? null
     : (state.error ?? (state.phase === "error" ? "Try again" : stuck));
-  if (error)
+  if (error) {
+    // The web retries through its own action. Keep diagnostics intact while
+    // matching the actionable recovery instruction to the button on this card.
+    const retryError = state.error?.replace(
+      /Retry Update Recovery(?: in the Mac menu bar)?/g,
+      "Try again"
+    );
     return {
       key: "failed",
       title: "Update didn’t finish",
-      line: error,
-      error: state.error,
+      line: state.error ? retryError! : error,
+      error: retryError,
       tone: "danger",
       button: state.availableVersion
         ? { label: "Try again", onClick: confirm }
         : retry,
     };
+  }
   if (updated && !state.availableVersion)
     return {
       key: "updated",

@@ -1,3 +1,4 @@
+import { UI_STREAM_CONNECTION_QUERY_KEY } from "./use-ui-stream-connection";
 import { refreshRunnerQueries } from "@/lib/runner-cache";
 import { liveIdentityFields } from "./use-agent-tree";
 import { isUserInputBlock, isFailedParentInput } from "@dispatch/shared";
@@ -1011,6 +1012,10 @@ export function useSSE(authState: AuthState): void {
         if (!source) return;
         source.close();
         source = null;
+        queryClient.setQueryData(
+          UI_STREAM_CONNECTION_QUERY_KEY,
+          "disconnected"
+        );
         recordSSEReconnect();
         if (!document.hidden) scheduleReconnect();
       }, STREAM_SILENCE_TIMEOUT_MS);
@@ -1059,16 +1064,24 @@ export function useSSE(authState: AuthState): void {
       // by an internal retry would clear the backoff — the exact event the
       // gate exists to discount.
       opened.onopen = () => {
+        if (source !== opened) return;
+        queryClient.setQueryData(UI_STREAM_CONNECTION_QUERY_KEY, "connected");
         refreshRunnerQueries(queryClient);
         connectionAliveSince = Date.now();
       };
       opened.onmessage = (event) => {
         if (source !== opened) return;
+        queryClient.setQueryData(UI_STREAM_CONNECTION_QUERY_KEY, "connected");
         armWatchdog();
         noteStreamActivity();
         handleSSEMessage(event);
       };
       opened.onerror = () => {
+        if (source !== opened) return;
+        queryClient.setQueryData(
+          UI_STREAM_CONNECTION_QUERY_KEY,
+          "disconnected"
+        );
         queryClient.setQueriesData(
           { queryKey: ["routing-pending"] },
           { pending: [] }

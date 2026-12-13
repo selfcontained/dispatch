@@ -1,3 +1,4 @@
+import { UI_STREAM_CONNECTION_QUERY_KEY } from "./use-ui-stream-connection";
 // @vitest-environment jsdom
 import { createElement, type ReactNode } from "react";
 import type { AgentReviewSummary, StreamFeedResponse } from "@dispatch/shared";
@@ -736,6 +737,23 @@ describe("useSSE reconnect", () => {
     });
     return { ...utils, queryClient };
   }
+
+  it("reports transport loss and recovery independently of cached update data", () => {
+    const { queryClient } = renderSSE();
+    const source = FakeEventSource.instances[0]!;
+    act(() => source.open());
+    expect(queryClient.getQueryData(UI_STREAM_CONNECTION_QUERY_KEY)).toBe(
+      "connected"
+    );
+    act(() => source.fail(false));
+    expect(queryClient.getQueryData(UI_STREAM_CONNECTION_QUERY_KEY)).toBe(
+      "disconnected"
+    );
+    act(() => source.emit({ type: "heartbeat" }));
+    expect(queryClient.getQueryData(UI_STREAM_CONNECTION_QUERY_KEY)).toBe(
+      "connected"
+    );
+  });
 
   /** Flip tab visibility the way a browser does — state change then event. */
   function setHidden(value: boolean) {

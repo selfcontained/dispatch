@@ -373,16 +373,18 @@ export function ActionLine({
 }
 
 /**
- * A 2px bar on the bottom edge of the nearest positioned ancestor. Absolutely
- * placed, so showing it moves nothing. Determinate when the server reports a
+ * A 2px bar on the bottom edge of the nearest positioned ancestor, or inline
+ * in a reserved action row. Determinate when the server reports a
  * percent or a step; otherwise a gentle sweep.
  */
 export function ActionBar({
   state,
   label,
+  placement = "edge",
 }: {
   state: ActionFeedbackState;
   label: string;
+  placement?: "edge" | "inline";
 }): JSX.Element {
   const reduced = useReducedMotion();
   const busy = state.phase === "pending" || state.phase === "progress";
@@ -411,7 +413,12 @@ export function ActionBar({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2, ease: ACTION_EASE }}
-          className="pointer-events-none absolute inset-x-3 bottom-0 block h-0.5 overflow-hidden rounded-full bg-muted"
+          className={cn(
+            "pointer-events-none block h-0.5 overflow-hidden rounded-full bg-muted",
+            placement === "inline"
+              ? "relative w-full"
+              : "absolute inset-x-3 bottom-0"
+          )}
         >
           {percent !== null ? (
             <span

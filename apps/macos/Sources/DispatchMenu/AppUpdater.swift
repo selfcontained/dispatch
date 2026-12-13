@@ -136,6 +136,15 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         userDriver.explicitInstall = { [weak self] in
             self?.beginExplicitRetry(); self?.attemptPolicy.userInstall()
         }
+        userDriver.remoteRequested = { [weak self] in self?.remoteConsentTarget != nil }
+        userDriver.remoteVersionChanged = { [weak self] item in
+            guard let self else { return }
+            self.availableVersion = item.displayVersionString
+            self.remoteError = "Dispatch \(item.displayVersionString) is now available. Choose Try again to confirm this version."
+            self.installing = false; self.remoteInstallTarget = nil; self.remoteConsentTarget = nil
+            self.clearDeferral(); AppUpdateProgress.clear(root: self.root)
+            self.onChange?()
+        }
         userDriver.remoteConfirmed = { [weak self] item in
             guard let self, let target = self.remoteConsentTarget else { return false }
             return target == item.displayVersionString

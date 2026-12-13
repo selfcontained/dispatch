@@ -196,6 +196,30 @@ final class SparkleFeedDeclarationTests: XCTestCase {
         XCTAssertEqual(NSApp.windows.filter(\.isVisible).count, visible)
         withExtendedLifetime((driver, updater)) {}
     }
+    @MainActor func testChangedWebTargetDismissesWithoutMacPromptOrDownload() throws {
+        _ = NSApplication.shared
+        let url = try feed(declared, sign: true)
+        let bundle = try host(feed: url, requireSignedFeed: true)
+        let finished = expectation(description: "changed target dismissed")
+        let gate = Gate(host: bundle, finished: finished)
+        let driver = UpdateUserDriver(hostBundle: bundle, delegate: nil)
+        driver.remoteRequested = { true }
+        driver.remoteConfirmed = { $0.displayVersionString == "1.5" }
+        var changed: String?
+        driver.remoteVersionChanged = { changed = $0.displayVersionString }
+        var samples = [AppUpdateProgress]()
+        driver.onProgress = { samples.append($0) }
+        let updater = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: driver, delegate: gate)
+        try updater.start()
+        updater.automaticallyDownloadsUpdates = false
+        let visible = NSApp.windows.filter(\.isVisible).count
+        updater.checkForUpdatesInBackground()
+        wait(for: [finished], timeout: 30)
+        XCTAssertEqual(changed, "2.0")
+        XCTAssertTrue(samples.isEmpty, "A changed target must not start downloading")
+        XCTAssertEqual(NSApp.windows.filter(\.isVisible).count, visible)
+        withExtendedLifetime((driver, updater)) {}
+    }
     func testSignedNamespacedDeclarationReachesTheVetoAndPasses() throws {
         let gate = try run(declared)
         XCTAssertEqual(gate.reached, ["1"], "Sparkle keys the element by its qualified name")

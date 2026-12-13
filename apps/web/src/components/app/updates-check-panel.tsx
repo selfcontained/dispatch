@@ -23,6 +23,7 @@ import { UpdateCard, type UpdateCardState } from "./update-card";
 import { V2UpdateConfirmDialog } from "./v2-update-confirm-dialog";
 
 type UpdatesCheckPanelProps = {
+  waitingForRestart?: boolean;
   currentTag: string | null;
   /** The release just installed from here, if that is what is running. */
   updatedTag: string | null;
@@ -112,6 +113,7 @@ function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
  * restart, in one place at one height.
  */
 export function UpdatesCheckPanel({
+  waitingForRestart = false,
   currentTag,
   updatedTag,
   releaseUrl,
@@ -231,6 +233,19 @@ export function UpdatesCheckPanel({
     };
   }
 
+  if (
+    waitingForRestart &&
+    state.bar &&
+    updateJob &&
+    updateJob.phase !== "failed" &&
+    updateJob.phase !== "done"
+  ) {
+    state = {
+      ...state,
+      key: "waiting-restart",
+      title: "Waiting for Dispatch to restart",
+    };
+  }
   const notes =
     state.key === "available"
       ? displayInfo?.latestRelease?.url
@@ -263,7 +278,7 @@ export function UpdatesCheckPanel({
           ) : null
         }
         corner={
-          ["available", "failed", "start-failed"].includes(state.key) ? (
+          state.key === "available" ? (
             <IconButton
               label="Check for updates"
               disabled={updateStarting}

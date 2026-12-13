@@ -1,12 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 
-import {
-  ACTION_EASE,
-  ActionBar,
-  ActionButton,
-} from "@/components/ui/action-feedback";
+import { ActionBar, ActionButton } from "@/components/ui/action-feedback";
 import type { ButtonProps } from "@/components/ui/button";
 import { Panel } from "@/components/ui/card";
 import { CommandBlock } from "@/components/ui/command-block";
@@ -66,7 +61,6 @@ export function UpdateCard({
   corner?: ReactNode;
   log?: string[];
 }): JSX.Element {
-  const reduced = useReducedMotion();
   const [open, setOpen] = useState(false);
   const hasLog = Boolean(log?.length);
   const failed = state.tone === "danger";
@@ -94,46 +88,31 @@ export function UpdateCard({
               Boolean(corner) && "mr-10"
             )}
           >
-            <AnimatePresence initial={false} mode="popLayout">
-              <motion.div
-                key={state.key}
-                initial={reduced ? { opacity: 0 } : { opacity: 0, x: 32 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={reduced ? { opacity: 0 } : { opacity: 0, x: -32 }}
-                transition={{
-                  duration: reduced ? 0.15 : 0.3,
-                  ease: ACTION_EASE,
-                }}
-                className="w-full"
-              >
-                <div className="h-6 truncate text-body-md font-medium text-foreground">
-                  {state.title}
-                </div>
-                {showLine && (
-                  <div
-                    className={cn(
-                      "flex h-5 min-w-0 gap-2 text-body-sm tabular-nums",
-                      TONE[state.tone ?? "neutral"]
-                    )}
+            <div className="w-full" data-testid="update-heading">
+              <div className="h-6 truncate text-body-md font-medium text-foreground">
+                {state.title}
+              </div>
+              {showLine && (
+                <div
+                  className={cn(
+                    "flex h-5 min-w-0 gap-2 text-body-sm tabular-nums",
+                    TONE[state.tone ?? "neutral"]
+                  )}
+                >
+                  <span className="min-w-0 flex-1 truncate" title={state.line}>
+                    {state.line}
+                  </span>
+                  <span
+                    className="w-10 shrink-0 text-right tabular-nums"
+                    data-testid="update-percent"
                   >
-                    <span
-                      className="min-w-0 flex-1 truncate"
-                      title={state.line}
-                    >
-                      {state.line}
-                    </span>
-                    <span
-                      className="w-10 shrink-0 text-right tabular-nums"
-                      data-testid="update-percent"
-                    >
-                      {state.bar?.percent != null
-                        ? `${Math.round(state.bar.percent)}%`
-                        : ""}
-                    </span>
-                  </div>
-                )}
-              </motion.div>
-            </AnimatePresence>
+                    {state.bar?.percent != null
+                      ? `${Math.round(state.bar.percent)}%`
+                      : ""}
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
           {state.error && (
             <CommandBlock
@@ -147,15 +126,50 @@ export function UpdateCard({
           )}
         </div>
         <div className="mt-3 flex h-8 min-w-0 items-center gap-3 pointer-coarse:h-11">
-          <ActionButton
-            label={state.button?.label ?? null}
-            labels={buttonLabels}
-            variant={state.button?.variant ?? "primary"}
-            pending={state.button?.pending}
-            disabled={state.button?.disabled}
-            onClick={state.button?.onClick}
-            data-testid={state.button?.testId}
-          />
+          {!state.button && state.bar ? (
+            <div className="min-w-0 flex-1" data-testid="update-bar-slot">
+              <ActionBar
+                placement="inline"
+                state={
+                  state.bar
+                    ? {
+                        phase: "progress",
+                        label: state.title,
+                        percent: state.bar.percent,
+                      }
+                    : { phase: "idle" }
+                }
+                label={state.title}
+              />
+            </div>
+          ) : (
+            <ActionButton
+              label={state.button?.label ?? null}
+              labels={buttonLabels}
+              variant={state.button?.variant ?? "primary"}
+              pending={state.button?.pending}
+              disabled={state.button?.disabled}
+              onClick={state.button?.onClick}
+              data-testid={state.button?.testId}
+            />
+          )}
+          {state.button && state.bar && (
+            <div className="min-w-0 flex-1" data-testid="update-bar-slot">
+              <ActionBar
+                placement="inline"
+                state={
+                  state.bar
+                    ? {
+                        phase: "progress",
+                        label: state.title,
+                        percent: state.bar.percent,
+                      }
+                    : { phase: "idle" }
+                }
+                label={state.title}
+              />
+            </div>
+          )}
           {extra}
           <CollapsibleTrigger
             className={cn(
@@ -181,18 +195,6 @@ export function UpdateCard({
           </LogStream>
         </CollapsibleContent>
       </Collapsible>
-      <ActionBar
-        state={
-          state.bar
-            ? {
-                phase: "progress",
-                label: state.title,
-                percent: state.bar.percent,
-              }
-            : { phase: "idle" }
-        }
-        label={state.title}
-      />
     </Panel>
   );
 }
