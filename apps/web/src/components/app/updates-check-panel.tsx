@@ -56,6 +56,7 @@ function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
       key: "failed",
       title: "Update didn’t finish",
       line: job.error ? cleanError(job.error) : "Open Details for the log",
+      error: job.error ? cleanError(job.error) : null,
       tone: "danger",
       button: { label: "Try again", onClick: onRetry },
     };
@@ -166,12 +167,13 @@ export function UpdatesCheckPanel({
     });
     // A retry the server refused is a failure again.
     if (state.key === "failed" && updateError)
-      state = { ...state, line: updateError };
+      state = { ...state, line: updateError, error: updateError };
   } else if (updateError) {
     state = {
       key: "start-failed",
       title: "Update didn’t finish",
       line: updateError,
+      error: updateError,
       tone: "danger",
       button: latest
         ? { label: "Try again", onClick: () => update(latest) }

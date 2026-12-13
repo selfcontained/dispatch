@@ -184,6 +184,7 @@ it("shows a retry starting instead of the previous failure", async () => {
     expect(screen.queryByText("Update didn’t finish")).toBeNull()
   );
   expect(screen.queryByText("Signature check failed")).toBeNull();
+  expect(screen.queryByTestId("update-error")).toBeNull();
 });
 
 /** Renders with `state`, and returns a way to have the app report anew. */
@@ -294,5 +295,43 @@ it("leaves out a release link that describes another version", async () => {
   await screen.findByTestId("major-update-details");
   await waitFor(() =>
     expect(screen.queryByRole("link", { name: "Release notes" })).toBeNull()
+  );
+});
+
+it("shows a failure's full error, copyable, beside Try again", async () => {
+  const error =
+    "Recovery does not support external state link /Users/someone/.dispatch-mac/agents/agt_123/worktree/node_modules/.bin/tsx";
+  serve({
+    connected: true,
+    state: { ...IDLE, phase: "error", availableVersion: "1.0.2", error },
+  });
+  expect((await screen.findByTestId("update-error")).textContent).toBe(error);
+  // Announced with the title, in one live region.
+  expect(screen.getByRole("alert").textContent).toContain(error);
+  expect(screen.getByTestId("update-error-copy")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+});
+
+it("shows no error box for a failure without a message", async () => {
+  serve({
+    connected: true,
+    state: { ...IDLE, phase: "error", availableVersion: "1.0.2" },
+  });
+  await screen.findByRole("button", { name: "Try again" });
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Update didn’t finish"
+  );
+  expect(screen.queryByTestId("update-error")).toBeNull();
+});
+
+it("keeps the recovery instruction beside the recovery error", async () => {
+  serve({
+    connected: true,
+    state: { ...IDLE, phase: "recovery", error: "Snapshot rejected a link" },
+  });
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Choose Retry Update Recovery");
+  expect(screen.getByTestId("update-error").textContent).toBe(
+    "Snapshot rejected a link"
   );
 });

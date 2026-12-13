@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/action-feedback";
 import type { ButtonProps } from "@/components/ui/button";
 import { Panel } from "@/components/ui/card";
+import { CommandBlock } from "@/components/ui/command-block";
 import {
   Collapsible,
   CollapsibleContent,
@@ -22,6 +23,8 @@ export type UpdateCardState = {
   key: string;
   title: string;
   line: string;
+  /** A failure's full message, shown whole, wrapped and copyable; replaces a line that repeats it. */
+  error?: string | null;
   tone?: "neutral" | "info" | "success" | "danger";
   /** Work under way, with a percent when the server reports one. */
   bar?: { percent?: number | null } | null;
@@ -67,6 +70,8 @@ export function UpdateCard({
   const [open, setOpen] = useState(false);
   const hasLog = Boolean(log?.length);
   const failed = state.tone === "danger";
+  // The error box replaces a line that only repeated it.
+  const showLine = !state.error || state.line !== state.error;
   // A ref callback, new each render, so the log follows as it grows.
   const pin = (element: HTMLDivElement | null) => {
     if (element) element.scrollTop = element.scrollHeight;
@@ -81,37 +86,54 @@ export function UpdateCard({
         {corner && (
           <div className="absolute right-2 top-2 z-sticky">{corner}</div>
         )}
-        <div
-          className={cn(
-            "relative h-11 overflow-hidden",
-            Boolean(corner) && "mr-10"
-          )}
-          role={failed ? "alert" : "status"}
-        >
-          <AnimatePresence initial={false} mode="popLayout">
-            <motion.div
-              key={state.key}
-              initial={reduced ? { opacity: 0 } : { opacity: 0, x: 32 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={reduced ? { opacity: 0 } : { opacity: 0, x: -32 }}
-              transition={{ duration: reduced ? 0.15 : 0.3, ease: ACTION_EASE }}
-              className="w-full"
-            >
-              <div className="h-6 truncate text-body-md font-medium text-foreground">
-                {state.title}
-              </div>
-              <div
-                className={cn(
-                  "h-5 truncate text-body-sm",
-                  TONE[state.tone ?? "neutral"]
-                )}
+        <div role={failed ? "alert" : "status"}>
+          <div
+            className={cn(
+              "relative overflow-hidden",
+              showLine ? "h-11" : "h-6",
+              Boolean(corner) && "mr-10"
+            )}
+          >
+            <AnimatePresence initial={false} mode="popLayout">
+              <motion.div
+                key={state.key}
+                initial={reduced ? { opacity: 0 } : { opacity: 0, x: 32 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={reduced ? { opacity: 0 } : { opacity: 0, x: -32 }}
+                transition={{
+                  duration: reduced ? 0.15 : 0.3,
+                  ease: ACTION_EASE,
+                }}
+                className="w-full"
               >
-                {state.line}
-              </div>
-            </motion.div>
-          </AnimatePresence>
+                <div className="h-6 truncate text-body-md font-medium text-foreground">
+                  {state.title}
+                </div>
+                {showLine && (
+                  <div
+                    className={cn(
+                      "h-5 truncate text-body-sm",
+                      TONE[state.tone ?? "neutral"]
+                    )}
+                  >
+                    {state.line}
+                  </div>
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </div>
+          {state.error && (
+            <CommandBlock
+              text={state.error}
+              label="Copy error"
+              // Clear of the corner control's 44px tap target on touch.
+              className={cn("mt-2", Boolean(corner) && "pointer-coarse:mt-4")}
+              textClassName="text-danger"
+              testId="update-error"
+            />
+          )}
         </div>
-        <div className="mt-3 flex h-8 min-w-0 items-center gap-3">
+        <div className="mt-3 flex h-8 min-w-0 items-center gap-3 pointer-coarse:h-11">
           <ActionButton
             label={state.button?.label ?? null}
             labels={buttonLabels}

@@ -442,6 +442,7 @@ it("shows a retry as starting, with nothing of the failure left", () => {
   expect(card.textContent).toContain("Starting update…");
   expect(card.textContent).not.toContain("Update didn’t finish");
   expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByTestId("update-error")).toBeNull();
   expect(screen.getByTestId("update-button").hasAttribute("disabled")).toBe(
     true
   );
@@ -461,4 +462,35 @@ it("asks again before retrying a failed update onto v2", () => {
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(handlers.handleUpdate).not.toHaveBeenCalled();
   expect(screen.getByTestId("v2-update-confirm")).toBeTruthy();
+});
+
+it("shows a failed job's full error, and a refused retry's in its place", () => {
+  stubHook({
+    updateJob: { ...UPDATE_JOB, phase: "failed", error: "Download failed" },
+  });
+  renderSection();
+  expect(screen.getByTestId("update-error").textContent).toBe(
+    "Download failed"
+  );
+  expect(screen.getByRole("alert").textContent).toContain("Download failed");
+  cleanup();
+
+  stubHook({
+    updateJob: { ...UPDATE_JOB, phase: "failed", error: "Download failed" },
+    updateError: "Another update is running",
+  });
+  renderSection();
+  expect(screen.getByTestId("update-error").textContent).toBe(
+    "Another update is running"
+  );
+});
+
+it("shows an update that failed to start in full", () => {
+  stubHook({ updateError: "Couldn’t reach GitHub" });
+  renderSection();
+  const card = screen.getByTestId("update-card");
+  expect(card.dataset.updateState).toBe("start-failed");
+  expect(screen.getByTestId("update-error").textContent).toBe(
+    "Couldn’t reach GitHub"
+  );
 });
