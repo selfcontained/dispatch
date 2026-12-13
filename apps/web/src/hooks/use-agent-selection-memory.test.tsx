@@ -49,7 +49,7 @@ function mount(
       const location = useLocation();
       const rawNavigate = useNavigate();
       const routeAgentId = useMatch("/agents/:agentId/*")?.params.agentId;
-      const { selectionProjectId: projectId } = useProjectScope();
+      const { selectionScopeKey: projectId } = useProjectScope();
       const { agents, agentsLoaded, validatedSelectedAgentId } = useAgents(
         true,
         routeAgentId ?? null,
@@ -125,12 +125,15 @@ it("keeps A, B, and All memories independent and explicit URL scope wins over sa
   expect(result.current.selected).toBe("a1");
   act(() => result.current.rawNavigate("/agents/b1?project=pb"));
   act(() => result.current.rawNavigate("/agents/a2?project="));
+  act(() => result.current.rawNavigate("/agents/b1?project=pb,pa"));
+  expect(store.get(lastAgentIdAtomFamily("pa,pb"))).toBe("b1");
   expect(store.get(lastAgentIdAtomFamily("pa"))).toBe("a1");
   expect(store.get(lastAgentIdAtomFamily("pb"))).toBe("b1");
   expect(store.get(lastAgentIdAtomFamily(null))).toBe("a2");
   for (const [scope, id] of [
     ["pa", "a1"],
     ["pb", "b1"],
+    ["pa,pb", "b1"],
     ["", "a2"],
   ]) {
     act(() => result.current.rawNavigate(`/tasks?project=${scope}`));

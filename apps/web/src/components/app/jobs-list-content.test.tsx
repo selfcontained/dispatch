@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/hooks/use-projects", () => ({
   useProjects: () => ({ data: [] }),
   useProjectScope: () => ({
-    projectId: null,
+    projectIds: H.projectIds,
     project: undefined,
     projects: [],
   }),
@@ -20,7 +20,10 @@ import { JobListContent } from "./jobs-list-content";
 // jobs-list-content.tsx owns the sidebar's row rendering and status/badge
 // derivation, driven entirely by jobs-context state. Mock the context hook
 // directly so each test controls exactly the branch under test.
-const H = { context: {} as Record<string, unknown> };
+const H = {
+  projectIds: new Set<string>(),
+  context: {} as Record<string, unknown>,
+};
 
 vi.mock("@/components/app/jobs-context", () => ({
   useJobsContext: () => {
@@ -99,6 +102,7 @@ function defaultContext(jobs: Job[]): Record<string, unknown> {
 }
 
 beforeEach(() => {
+  H.projectIds.clear();
   H.context = defaultContext([]);
 });
 
@@ -107,6 +111,21 @@ afterEach(() => {
 });
 
 describe("JobListContent — load states", () => {
+  it("shows jobs from all selected projects and excludes unassigned jobs", () => {
+    H.projectIds = new Set(["pa", "pb"]);
+    H.context = defaultContext([
+      makeJob({ id: "1", name: "alpha job", projectId: "pa" }),
+      makeJob({ id: "2", name: "beta job", projectId: "pb" }),
+      makeJob({ id: "3", name: "other job", projectId: "pc" }),
+      makeJob({ id: "4", name: "folder job" }),
+    ]);
+    render(<JobListContent />);
+    expect(screen.getByText("alpha job")).toBeTruthy();
+    expect(screen.getByText("beta job")).toBeTruthy();
+    expect(screen.queryByText("other job")).toBeNull();
+    expect(screen.queryByText("folder job")).toBeNull();
+  });
+
   it("shows the error message from an Error instance", () => {
     H.context.error = new Error("network down");
     render(<JobListContent />);

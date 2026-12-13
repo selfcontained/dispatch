@@ -1,3 +1,4 @@
+import { projectIdsForScope } from "./project-scope";
 import type { Agent } from "@/components/app/types";
 import { agentScopeProjectId } from "@/lib/agent-lineage";
 
@@ -7,15 +8,16 @@ import { agentScopeProjectId } from "@/lib/agent-lineage";
  */
 export function isAgentInScope(
   agent: Agent,
-  projectId: string | null,
+  scopeKey: string | null,
   agents: readonly Agent[]
 ) {
+  const ids = projectIdsForScope(scopeKey);
   return (
     agent.status !== "archiving" &&
-    (!projectId ||
-      agentScopeProjectId(agent, agents) === projectId ||
+    (!ids.size ||
+      ids.has(agentScopeProjectId(agent, agents) ?? "") ||
       // An older link or bookmark may carry a child's own row project; keep
       // the live session open rather than treating it as gone.
-      agent.projectId === projectId)
+      agent.projectId === scopeKey)
   );
 }

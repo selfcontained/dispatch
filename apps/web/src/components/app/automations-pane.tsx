@@ -105,7 +105,7 @@ function TemplateListContent({
 }): JSX.Element {
   const navigate = useProjectNavigate();
   const { templateId } = useParams<{ templateId?: string }>();
-  const { projectId } = useProjectScope();
+  const { projectIds } = useProjectScope();
   const query = useTemplates();
   const [showCreate, setShowCreate] = useState(false);
 
@@ -129,7 +129,9 @@ function TemplateListContent({
           thing="templates"
           className="m-3"
           isEmpty={(all) =>
-            !all.some((t) => !projectId || t.projectId === projectId)
+            !all.some(
+              (t) => !projectIds.size || projectIds.has(t.projectId ?? "")
+            )
           }
           empty={
             <EmptyState
@@ -140,7 +142,9 @@ function TemplateListContent({
         >
           {(all) =>
             all
-              .filter((t) => !projectId || t.projectId === projectId)
+              .filter(
+                (t) => !projectIds.size || projectIds.has(t.projectId ?? "")
+              )
               .map((template) => (
                 <TemplateListItem
                   key={template.id}

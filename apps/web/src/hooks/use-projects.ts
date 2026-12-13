@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import {
   useLocation,
@@ -9,6 +9,7 @@ import {
   type Location,
   type To,
 } from "react-router-dom";
+import { projectIdsForScope, projectScopeKey } from "@/lib/project-scope";
 import { api } from "@/lib/api";
 import { agentScopeProjectId } from "@/lib/agent-lineage";
 import { selectedProjectIdAtom } from "@/lib/store";
@@ -27,25 +28,37 @@ export function useProjectScope() {
   const location = useLocation();
   const savedId = useAtomValue(selectedProjectIdAtom);
   const { data: projects = [], isSuccess, isFetching } = useProjects();
-  const id = projectIdForLocation(location, savedId);
-  const projectId =
-    isSuccess && !isFetching && !projects.some((p) => p.id === id)
-      ? null
-      : id || null;
+  const key = scopeForLocation(location, savedId);
+  const scope = useMemo(() => {
+    const projectIds = projectIdsForScope(key);
+    // Only prune missing projects after a successful, settled request.
+    if (projectIds.size && isSuccess && !isFetching) {
+      const live = new Set(projects.map((p) => p.id));
+      for (const id of projectIds) if (!live.has(id)) projectIds.delete(id);
+    }
+    const scopeKey = projectScopeKey(projectIds);
+    // Tasks and launch forms need exactly one project.
+    const projectId = projectIds.size === 1 ? scopeKey : null;
+    return {
+      scopeKey,
+      projectIds,
+      projectId,
+      project: projectId ? projects.find((p) => p.id === projectId) : undefined,
+    };
+  }, [key, projects, isSuccess, isFetching]);
   return {
-    projectId,
+    ...scope,
+    projects,
     // An unscoped direct session link does not constrain the selected session.
-    selectionProjectId:
+    selectionScopeKey:
       matchPath("/agents/:agentId/*", location.pathname) &&
       !new URLSearchParams(location.search).has("project")
         ? null
-        : projectId,
-    project: projects.find((p) => p.id === id),
-    projects,
+        : scope.scopeKey,
   };
 }
 
-function projectIdForLocation(location: Location, savedId: string | null) {
+function scopeForLocation(location: Location, savedId: string | null) {
   const explicitId = new URLSearchParams(location.search).get("project");
   if (explicitId !== null) return explicitId || null;
   // Preserve the original All projects view when returning to a bare history
@@ -63,13 +76,13 @@ function isProjectDashboard(pathname: string) {
 /** One synchronization owner, mounted with the sidebar project switcher. */
 export function useProjectSelection() {
   const scope = useProjectScope();
-  const { projectId } = scope;
+  const { scopeKey } = scope;
   const location = useLocation();
   const navigate = useNavigate();
   const saveId = useSetAtom(selectedProjectIdAtom);
 
   useEffect(() => {
-    saveId(projectId);
+    saveId(scopeKey);
     // Materialize the fallback in this history entry. An empty parameter
     // means All projects, so back/forward cannot restore a newer preference
     // in place of the choice originally shown on this page.
@@ -82,7 +95,7 @@ export function useProjectSelection() {
       matchPath("/agents/:agentId/*", location.pathname)
     )
       return;
-    if (!query.has("project") && projectId === null) {
+    if (!query.has("project") && scopeKey === null) {
       if (location.state?.dispatchProjectScope !== "all") {
         navigate(location, {
           replace: true,
@@ -91,13 +104,13 @@ export function useProjectSelection() {
       }
       return;
     }
-    if (query.get("project") === (projectId ?? "")) return;
-    query.set("project", projectId ?? "");
+    if (query.get("project") === (scopeKey ?? "")) return;
+    query.set("project", scopeKey ?? "");
     navigate(
       { ...location, search: `?${query}` },
       { replace: true, state: location.state }
     );
-  }, [projectId, location, navigate, saveId]);
+  }, [scopeKey, location, navigate, saveId]);
 
   return scope;
 }
@@ -114,7 +127,7 @@ export function useFollowRouteAgentProject(
   agentsLoaded: boolean
 ) {
   const location = useLocation();
-  const { projectId, projects } = useProjectScope();
+  const { projectIds, projects } = useProjectScope();
   const { isSuccess, isFetching } = useProjects();
   const saveId = useSetAtom(selectedProjectIdAtom);
   const followed = useRef<string | null>(null);
@@ -132,7 +145,7 @@ export function useFollowRouteAgentProject(
     followed.current = routeAgentId;
     // A child follows its parent's card, not a stale row of its own.
     const agentProjectId = agentScopeProjectId(agent, agents);
-    if (!projectId || agentProjectId === projectId) return;
+    if (!projectIds.size || projectIds.has(agentProjectId ?? "")) return;
     saveId(
       agentProjectId && projects.some((p) => p.id === agentProjectId)
         ? agentProjectId
@@ -146,7 +159,7 @@ export function useFollowRouteAgentProject(
     explicit,
     isSuccess,
     isFetching,
-    projectId,
+    projectIds,
     projects,
     saveId,
   ]);
@@ -156,7 +169,7 @@ export function useProjectNavigate() {
   const navigate = useNavigate();
   const location = useLocation();
   const savedId = useAtomValue(selectedProjectIdAtom);
-  const id = projectIdForLocation(location, savedId);
+  const id = scopeForLocation(location, savedId);
   return useCallback(
     (to: To, options?: NavigateOptions) => {
       const url =

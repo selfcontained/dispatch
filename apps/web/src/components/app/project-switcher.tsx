@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type CSSProperties } from "react";
 import { panelFrame } from "@/components/ui/card";
+import { projectScopeKey } from "@/lib/project-scope";
 import { cn } from "@/lib/utils";
 import { matchPath, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,6 +20,7 @@ import {
 import { TurnGlyph } from "./chat/turn/activity-block";
 import { ProjectIcon } from "./project-location";
 import { ProjectEditor } from "./project-editor";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import {
   Combobox,
@@ -128,7 +130,8 @@ function summaryLabel(name: string, summary?: ProjectAgentSummary) {
  * scope reads as a prompt rather than a selection.
  */
 export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
-  const { project, projects } = useProjectSelection();
+  const { project, projects, projectIds: selected } = useProjectSelection();
+  const canCombine = allowAll && projects.length > 1;
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
@@ -146,12 +149,12 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
   const [open, setOpen] = useState(false);
   const [manage, setManage] = useState(false);
   const [edit, setEdit] = useState<Project | "new" | null>(null);
-  const select = (id?: string) => {
+  const select = (ids: ReadonlySet<string>) => {
     // A retained, in-scope URL is incidental to this scope choice. Do not
     // overwrite the target scope's last explicit agent selection with it.
     const navigationOptions = { state: { dispatchProjectSwitch: true } };
     const query = new URLSearchParams(location.search);
-    query.set("project", id ?? "");
+    query.set("project", projectScopeKey(ids) ?? "");
     // A project choice is an explicit scope change, not a task deep link.
     if (location.pathname === "/tasks") query.delete("task");
     // Likewise an open agent outside the new scope is deselected in the same
@@ -162,8 +165,8 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
     const agent = agents.find((a) => a.id === agentId);
     if (
       agentId &&
-      id &&
-      (!agent || agentScopeProjectId(agent, agents) !== id)
+      ids.size &&
+      (!agent || !ids.has(agentScopeProjectId(agent, agents) ?? ""))
     ) {
       for (const key of ["thread", "file", "line"]) query.delete(key);
       navigate(
@@ -180,6 +183,12 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
       },
       navigationOptions
     );
+  };
+  const toggle = (id: string) => {
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    select(next);
   };
   return (
     <>
@@ -199,8 +208,10 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
                 <Layers className="h-4 w-4 shrink-0" />
               )}
               <span className="truncate">
-                {project?.name ??
-                  (allowAll ? "All projects" : "Choose a project")}
+                {allowAll && selected.size > 1
+                  ? `${selected.size} projects`
+                  : (project?.name ??
+                    (allowAll ? "All projects" : "Choose a project"))}
               </span>
             </span>
             <ChevronDown
@@ -215,7 +226,9 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
           label="Find a project"
           placeholder="Find a project…"
           emptyMessage="No projects match."
-          value={project?.id ?? (allowAll ? ALL_ROW : undefined)}
+          value={
+            project?.id ?? (allowAll && !selected.size ? ALL_ROW : undefined)
+          }
           side="bottom"
           avoidCollisions={false}
           className="w-[var(--radix-popover-trigger-width)]"
@@ -242,36 +255,59 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
               value={ALL_ROW}
               keywords={["All projects"]}
               aria-label={summaryLabel("All projects", summaries.get(ALL))}
-              selected={!project}
-              onSelect={() => select()}
-              className="gap-2"
+              selected={!selected.size}
+              onSelect={() => select(new Set())}
+              className={cn(
+                "gap-2",
+                canCombine &&
+                  "pr-0 [&>svg:first-child]:order-last [&>svg:first-child]:w-9 pointer-coarse:[&>svg:first-child]:w-11"
+              )}
             >
               <Layers className="h-4 w-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate">All projects</span>
               <AgentSummary summary={summaries.get(ALL)} />
             </ComboboxItem>
           )}
+          {/* Keep each checkbox beside its option and hide it when cmdk filters the option out. */}
           {projects.map((p) => (
-            <ComboboxItem
+            <div
               key={p.id}
-              // Names repeat; the id keeps each row its own pick.
-              value={p.id}
-              keywords={[p.name]}
-              aria-label={summaryLabel(p.name, summaries.get(p.id))}
-              selected={p.id === project?.id}
-              onSelect={() => select(p.id)}
-              className={projectRow}
-              style={{ "--project-color": p.color } as CSSProperties}
+              className="flex items-center [&:not(:has([cmdk-item]))]:hidden"
             >
-              <ProjectMark project={p} />
-              <span
-                className="min-w-0 flex-1 truncate"
-                title={p.repoRoot ?? undefined}
+              <ComboboxItem
+                value={p.id}
+                keywords={[p.name]}
+                aria-label={summaryLabel(p.name, summaries.get(p.id))}
+                selected={allowAll ? selected.has(p.id) : project?.id === p.id}
+                onSelect={() => select(new Set([p.id]))}
+                className={cn(
+                  projectRow,
+                  "min-w-0 flex-1",
+                  canCombine && "[&>svg:first-child]:hidden"
+                )}
+                style={{ "--project-color": p.color } as CSSProperties}
               >
-                {p.name}
-              </span>
-              <AgentSummary summary={summaries.get(p.id)} />
-            </ComboboxItem>
+                <ProjectMark project={p} />
+                <span
+                  className="min-w-0 flex-1 truncate"
+                  title={p.repoRoot ?? undefined}
+                >
+                  {p.name}
+                </span>
+                <AgentSummary summary={summaries.get(p.id)} />
+              </ComboboxItem>
+              {canCombine && (
+                <label className="flex w-9 shrink-0 cursor-pointer justify-center self-stretch items-center pointer-coarse:w-11">
+                  <Checkbox
+                    aria-label={`Include ${p.name}`}
+                    checked={selected.has(p.id)}
+                    onCheckedChange={() => toggle(p.id)}
+                    onKeyDown={(event) => event.stopPropagation()}
+                    className="size-4 cursor-pointer pointer-coarse:size-5"
+                  />
+                </label>
+              )}
+            </div>
           ))}
         </ComboboxContent>
       </Combobox>

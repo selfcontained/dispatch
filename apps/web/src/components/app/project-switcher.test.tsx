@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { Provider, createStore } from "jotai";
+import { selectedProjectIdAtom } from "@/lib/store";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
@@ -18,27 +20,10 @@ import {
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ProjectSwitcher, projectAgentSummaries } from "./project-switcher";
 
-const { projects } = vi.hoisted(() => ({
-  projects: [
-    { id: "pa", name: "Alpha", repoRoot: "/alpha", color: "#9575ed" },
-    { id: "pb", name: "Beta", repoRoot: "/beta", color: "#38b7a0" },
-  ],
-}));
-vi.mock("@/hooks/use-projects", async () => {
-  const { useLocation } = await import("react-router-dom");
-  return {
-    useProjects: () => ({
-      data: projects,
-      error: null,
-      isFetching: false,
-      refetch: vi.fn(),
-    }),
-    useProjectSelection: () => {
-      const id = new URLSearchParams(useLocation().search).get("project");
-      return { project: projects.find((p) => p.id === id), projects };
-    },
-  };
-});
+const projects = [
+  { id: "pa", name: "Alpha", repoRoot: "/alpha", color: "#9575ed" },
+  { id: "pb", name: "Beta", repoRoot: "/beta", color: "#38b7a0" },
+];
 
 beforeAll(() => {
   // cmdk measures its list and scrolls the picked row, which jsdom lacks.
@@ -66,8 +51,11 @@ function Location() {
   );
 }
 
-function mount(path: string) {
+function mount(path: string, allowAll = true) {
+  const store = createStore();
+  store.set(selectedProjectIdAtom, null);
   const client = new QueryClient();
+  client.setQueryData(["projects"], projects);
   client.setQueryData(
     ["agents"],
     [
@@ -77,21 +65,23 @@ function mount(path: string) {
     ]
   );
   render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route
-            path="*"
-            element={
-              <>
-                <ProjectSwitcher />
-                <Location />
-              </>
-            }
-          />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>
+    <Provider store={store}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route
+              path="*"
+              element={
+                <>
+                  <ProjectSwitcher allowAll={allowAll} />
+                  <Location />
+                </>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </Provider>
   );
 }
 
@@ -109,6 +99,47 @@ function choose(name: string) {
 const href = () => screen.getByTestId("location").textContent;
 
 describe("project switcher", () => {
+  it("adds projects in place and switches straight back to one with a row click", () => {
+    mount("/agents/a1?project=pa&thread=t1");
+    open();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include Beta" }));
+    expect(href()).toBe("/agents/a1?project=pa%2Cpb&thread=t1");
+    expect(screen.getByText("2 projects")).toBeTruthy();
+    for (const box of screen.getAllByRole("checkbox")) {
+      expect(box.getAttribute("aria-checked")).toBe("true");
+    }
+    fireEvent.click(screen.getByRole("option", { name: /^Beta/ }));
+    expect(href()).toBe("/agents?project=pb");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("clears an excluded session and restores All on the last uncheck", () => {
+    mount("/agents/b1?project=pa%2Cpb&file=x");
+    open();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include Beta" }));
+    expect(href()).toBe("/agents?project=pa");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include Alpha" }));
+    expect(href()).toBe("/agents?project=");
+    expect(
+      screen
+        .getByRole("option", { name: /^All projects/ })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+  });
+
+  it("keeps Tasks single-select with no board checked for a combined scope", () => {
+    mount("/tasks?project=pa%2Cpb", false);
+    expect(screen.getByText("Choose a project")).toBeTruthy();
+    open();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("option", { name: /^All projects/ })).toBeNull();
+    for (const option of screen.getAllByRole("option")) {
+      expect(option.getAttribute("aria-checked")).toBe("false");
+    }
+    fireEvent.click(screen.getByRole("option", { name: /^Alpha/ }));
+    expect(href()).toBe("/tasks?project=pa");
+  });
+
   it("deselects an open agent from another project in one navigation", () => {
     mount("/agents/a1/changes?project=pa&thread=t1&file=x.ts&line=3#top");
     choose("Beta");

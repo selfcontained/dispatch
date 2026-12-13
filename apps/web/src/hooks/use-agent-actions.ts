@@ -29,8 +29,8 @@ export function useAgentActions({
   refreshFiles,
 }: UseAgentActionsParams) {
   const navigate = useProjectNavigate();
-  const { selectionProjectId } = useProjectScope();
-  const remember = useSetAtom(lastAgentIdAtomFamily(selectionProjectId));
+  const { selectionScopeKey } = useProjectScope();
+  const remember = useSetAtom(lastAgentIdAtomFamily(selectionScopeKey));
   const queryClient = useQueryClient();
 
   const ensureAuxExpanded = useCallback(

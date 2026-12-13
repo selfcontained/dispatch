@@ -1,3 +1,5 @@
+import { projectIdsForScope } from "./project-scope";
+
 /**
  * The sidebar's lineage-to-card projection.
  *
@@ -207,12 +209,13 @@ export function agentScopeProjectId(
     : (agent.projectId ?? null);
 }
 
-/** Agents listed under `projectId` (all of them for no project filter). */
+/** Keep whole cards in the selected projects, or every card for All. */
 export function agentsInProjectScope<T extends ScopedAgent>(
   agents: readonly T[],
-  projectId: string | null
+  scopeKey: string | null
 ): T[] {
-  if (!projectId) return [...agents];
+  if (!scopeKey) return [...agents];
   const scope = projectScopeByAgentId(agents);
-  return agents.filter((agent) => scope.get(agent.id) === projectId);
+  const ids = projectIdsForScope(scopeKey);
+  return agents.filter((agent) => ids.has(scope.get(agent.id) ?? ""));
 }

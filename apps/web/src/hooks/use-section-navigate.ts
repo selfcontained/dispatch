@@ -36,8 +36,8 @@ export function useSectionNavigate({
   setMobileLeftOpen: (open: boolean) => void;
 }): (section: NavSection) => void {
   const navigate = useProjectNavigate();
-  const { projectId } = useProjectScope();
-  const [rememberedId, remember] = useAtom(lastAgentIdAtomFamily(projectId));
+  const { scopeKey } = useProjectScope();
+  const [rememberedId, remember] = useAtom(lastAgentIdAtomFamily(scopeKey));
   const client = useQueryClient();
   const location = useLocation();
   const currentLocation = useRef(location);
@@ -64,11 +64,11 @@ export function useSectionNavigate({
           const valid = agents.some(
             (agent) =>
               agent.id === rememberedId &&
-              isAgentInScope(agent, projectId, agents)
+              isAgentInScope(agent, scopeKey, agents)
           );
           if (!valid) remember(null);
           navigate(
-            `${valid ? agentRoute(rememberedId) : "/agents"}?project=${encodeURIComponent(projectId ?? "")}`
+            `${valid ? agentRoute(rememberedId) : "/agents"}?project=${encodeURIComponent(scopeKey ?? "")}`
           );
         },
         () => {
@@ -85,7 +85,7 @@ export function useSectionNavigate({
       isMobile,
       location,
       navigate,
-      projectId,
+      scopeKey,
       remember,
       rememberedId,
       setMobileLeftOpen,
