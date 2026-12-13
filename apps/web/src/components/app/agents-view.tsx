@@ -103,7 +103,7 @@ export function AgentsView({
   triggerNavAnimation,
   onNavigateSection,
 }: AgentsViewProps): JSX.Element {
-  const { projectId, selectionProjectId } = useProjectScope();
+  const { scopeKey, selectionScopeKey } = useProjectScope();
   const { agentId: routeAgentId } = useParams();
   const navTo = useProjectNavigate();
 
@@ -115,16 +115,16 @@ export function AgentsView({
     overflowAgentId,
     setOverflowAgentId,
     agentVisualState,
-  } = useAgents(true, routeAgentId ?? null, selectionProjectId);
+  } = useAgents(true, routeAgentId ?? null, selectionScopeKey);
 
   useFollowRouteAgentProject(routeAgentId ?? null, agents, agentsLoaded);
   const scopedAgents = useMemo(
-    () => agentsInProjectScope(agents, projectId),
-    [agents, projectId]
+    () => agentsInProjectScope(agents, scopeKey),
+    [agents, scopeKey]
   );
 
   useAgentSelectionMemory({
-    projectId: selectionProjectId,
+    projectId: selectionScopeKey,
     agents,
     agentsLoaded,
     selectedAgentId: validatedSelectedAgentId,

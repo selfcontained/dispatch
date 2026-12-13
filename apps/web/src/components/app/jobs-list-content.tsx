@@ -29,9 +29,9 @@ export function JobListContent({
     navigate,
   } = useJobsContext();
 
-  const { projectId } = useProjectScope();
-  const jobs = projectId
-    ? allJobs.filter((j) => j.projectId === projectId)
+  const { projectIds } = useProjectScope();
+  const jobs = projectIds.size
+    ? allJobs.filter((j) => projectIds.has(j.projectId ?? ""))
     : allJobs;
   return (
     <div data-testid="jobs-sidebar" className="flex min-h-0 flex-1 flex-col">

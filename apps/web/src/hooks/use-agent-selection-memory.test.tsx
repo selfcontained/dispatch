@@ -41,7 +41,7 @@ function mount(
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   });
   clients.push(client);
-  client.setQueryData(["projects"], [{ id: "pa" }, { id: "pb" }]);
+  client.setQueryData(["projects"], [{ id: "pa" }, { id: "pb" }, { id: "pc" }]);
   client.setQueryData(["agents"], agents);
   const setMobileLeftOpen = vi.fn();
   const view = renderHook(
@@ -49,7 +49,7 @@ function mount(
       const location = useLocation();
       const rawNavigate = useNavigate();
       const routeAgentId = useMatch("/agents/:agentId/*")?.params.agentId;
-      const { selectionProjectId: projectId } = useProjectScope();
+      const { selectionScopeKey: projectId } = useProjectScope();
       const { agents, agentsLoaded, validatedSelectedAgentId } = useAgents(
         true,
         routeAgentId ?? null,
@@ -67,20 +67,22 @@ function mount(
         selectedAgentId: validatedSelectedAgentId,
       });
       const section = useSectionNavigate({ isMobile: true, setMobileLeftOpen });
-      const { closeAgentAndClearSelection: close } = useAgentActions({
-        routeAgentId,
-        setExpandedAgentId: vi.fn(),
-        setCreateOpen: vi.fn(),
-        setRequestedCreateType: vi.fn(),
-        setLastUsedAgentType: vi.fn(),
-        refreshFiles: vi.fn(),
-      });
+      const { closeAgentAndClearSelection: close, handleAgentCreated } =
+        useAgentActions({
+          routeAgentId,
+          setExpandedAgentId: vi.fn(),
+          setCreateOpen: vi.fn(),
+          setRequestedCreateType: vi.fn(),
+          setLastUsedAgentType: vi.fn(),
+          refreshFiles: vi.fn(),
+        });
       return {
         location,
         tab: routing.onTabChange,
         rawNavigate,
         section,
         close,
+        handleAgentCreated,
         selected: validatedSelectedAgentId,
       };
     },
@@ -96,6 +98,24 @@ function mount(
   );
   return { ...view, store, client, setMobileLeftOpen };
 }
+
+it.each([
+  ["pa,pb", "pa", "pa,pb"],
+  ["pa,pb", "pc", "pc"],
+  ["pa,pb", null, ""],
+  ["", "pa", "pa"],
+])(
+  "navigates after creation from %s to a new agent in %s",
+  async (key, projectId, expected) => {
+    const { result } = mount(`/agents?project=${key}`);
+    const agent = { ...agents[0]!, id: "new", projectId };
+    await act(() => result.current.handleAgentCreated(agent, "codex"));
+    expect(result.current.location.pathname).toBe("/agents/new");
+    expect(
+      new URLSearchParams(result.current.location.search).get("project")
+    ).toBe(expected);
+  }
+);
 
 it("restores only from section navigation, to plain chat, with mobile sheet closed", async () => {
   const { result, store, setMobileLeftOpen } = mount(
@@ -125,12 +145,15 @@ it("keeps A, B, and All memories independent and explicit URL scope wins over sa
   expect(result.current.selected).toBe("a1");
   act(() => result.current.rawNavigate("/agents/b1?project=pb"));
   act(() => result.current.rawNavigate("/agents/a2?project="));
+  act(() => result.current.rawNavigate("/agents/b1?project=pb,pa"));
+  expect(store.get(lastAgentIdAtomFamily("pa,pb"))).toBe("b1");
   expect(store.get(lastAgentIdAtomFamily("pa"))).toBe("a1");
   expect(store.get(lastAgentIdAtomFamily("pb"))).toBe("b1");
   expect(store.get(lastAgentIdAtomFamily(null))).toBe("a2");
   for (const [scope, id] of [
     ["pa", "a1"],
     ["pb", "b1"],
+    ["pa,pb", "b1"],
     ["", "a2"],
   ]) {
     act(() => result.current.rawNavigate(`/tasks?project=${scope}`));

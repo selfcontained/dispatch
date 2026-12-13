@@ -21,6 +21,7 @@ describe("isAgentInScope", () => {
 
   it("keeps an older ?project link to the child's own row open", () => {
     expect(isAgentInScope(child, "project-b", agents)).toBe(true);
+    expect(isAgentInScope(child, "project-b,project-c", agents)).toBe(true);
   });
 
   it("excludes it from unrelated projects", () => {

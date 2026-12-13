@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type Agent } from "@/components/app/types";
 import { type AgentType } from "@/lib/agent-types";
 import { AGENT_LEFT_STATE, agentRoute } from "@/lib/agent-routes";
+import { agentProjectQuery } from "@/lib/project-scope";
 import { api } from "@/lib/api";
 import { announceArchiveResult } from "@/lib/archive-feedback";
 import { toast } from "@/components/ui/toast";
@@ -29,8 +30,8 @@ export function useAgentActions({
   refreshFiles,
 }: UseAgentActionsParams) {
   const navigate = useProjectNavigate();
-  const { selectionProjectId } = useProjectScope();
-  const remember = useSetAtom(lastAgentIdAtomFamily(selectionProjectId));
+  const { selectionScopeKey, scopeKey } = useProjectScope();
+  const remember = useSetAtom(lastAgentIdAtomFamily(selectionScopeKey));
   const queryClient = useQueryClient();
 
   const ensureAuxExpanded = useCallback(
@@ -120,7 +121,9 @@ export function useAgentActions({
         // live entry with it strands the composer in its disabled state.
         return old;
       });
-      navigate(`${agentRoute(agent.id)}?project=${agent.projectId ?? ""}`);
+      navigate(
+        `${agentRoute(agent.id)}?${agentProjectQuery(scopeKey, agent.projectId)}`
+      );
       ensureAuxExpanded(agent.id);
       refreshFiles(agent.id);
     },
@@ -129,6 +132,7 @@ export function useAgentActions({
       navigate,
       queryClient,
       refreshFiles,
+      scopeKey,
       setCreateOpen,
       setRequestedCreateType,
       setLastUsedAgentType,

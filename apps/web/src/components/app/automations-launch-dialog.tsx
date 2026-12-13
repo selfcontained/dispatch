@@ -5,6 +5,8 @@ import {
 } from "@/hooks/use-launch-targets";
 import { AgentConfigRow } from "./agent-config-row";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { agentProjectQuery } from "@/lib/project-scope";
+import { useProjectScope } from "@/hooks/use-projects";
 import { useNavigate } from "react-router-dom";
 import { Play } from "lucide-react";
 
@@ -74,6 +76,7 @@ function LaunchTemplateDialogContent({
   agentTypes: AgentType[];
 }): JSX.Element {
   const navigate = useNavigate();
+  const { scopeKey } = useProjectScope();
   const { launchTemplate } = useTemplateActions();
   const launchButtonRef = useRef<HTMLButtonElement>(null);
   const [failure, setFailure] = useState<unknown>();
@@ -190,7 +193,7 @@ function LaunchTemplateDialogContent({
       .then((result) => {
         onOpenChange(false);
         navigate(
-          `${agentRoute(result.agent.id)}?project=${result.agent.projectId ?? ""}`
+          `${agentRoute(result.agent.id)}?${agentProjectQuery(scopeKey, result.agent.projectId)}`
         );
       })
       .catch(setFailure);
@@ -205,6 +208,7 @@ function LaunchTemplateDialogContent({
     modelCatalogLoaded,
     savedOption,
     navigate,
+    scopeKey,
     onOpenChange,
     startupFiles,
     startupLinks,

@@ -228,6 +228,21 @@ describe("agentsInProjectScope", () => {
   };
   const agents = [parent, staleChild, unrelated, launched];
 
+  it("includes whole cards across the selected projects in sidebar order", () => {
+    const third = { id: "third", projectId: "project-c" };
+    const all = [...agents, third, { id: "loose", projectId: null }];
+    expect(agentsInProjectScope(all, "project-a,project-c")).toEqual([
+      parent,
+      staleChild,
+      third,
+    ]);
+    expect(agentsInProjectScope(all, "project-b,project-c")).toEqual([
+      unrelated,
+      launched,
+      third,
+    ]);
+  });
+
   it("lists a child under its parent's project, not its own row's", () => {
     expect(agentsInProjectScope(agents, "project-a").map((a) => a.id)).toEqual([
       "agt_parent",

@@ -137,6 +137,31 @@ it.each(["/settings/appearance", "/activity/metrics", "/automations/brains"])(
   }
 );
 
+it("restores a combined filter without choosing a launch project and remembers it through history", () => {
+  const { result, store } = renderProject("/agents", "two,one,one,deleted");
+  expect(result.current.projectId).toBeNull();
+  expect(result.current.project).toBeUndefined();
+  expect(result.current.location.search).toBe("?project=one%2Ctwo");
+  expect(localStorage.getItem("dispatch:selectedProjectId")).toBe('"one,two"');
+  act(() => result.current.navigate("/automations/jobs"));
+  expect(result.current.location.search).toBe("?project=one%2Ctwo");
+  act(() => result.current.navigate("/agents?project=one,deleted"));
+  expect(result.current.projectId).toBe("one");
+  expect(result.current.location.search).toBe("?project=one");
+  act(() => result.current.rawNavigate(-1));
+  expect(store.get(selectedProjectIdAtom)).toBe("one,two");
+});
+
+it("retains a combined filter for unscoped links to either selected project", () => {
+  const { result, store } = renderProject("/agents/a-two", "one,two");
+  expect(result.current.selectionScopeKey).toBeNull();
+  expect(store.get(selectedProjectIdAtom)).toBe("one,two");
+  act(() => result.current.rawNavigate("/agents/a-one"));
+  expect(store.get(selectedProjectIdAtom)).toBe("one,two");
+  act(() => result.current.rawNavigate("/agents/a-none"));
+  expect(store.get(selectedProjectIdAtom)).toBeNull();
+});
+
 it("lets explicit links override persistence, including explicit All projects", () => {
   const { result, store } = renderProject("/agents?project=two", "one");
   expect(result.current.projectId).toBe("two");

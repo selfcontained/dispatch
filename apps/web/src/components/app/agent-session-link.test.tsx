@@ -39,8 +39,9 @@ vi.mock("@/hooks/use-agent-tree", () => ({
   useAgentScopeProjectId: (id: string) =>
     scopes.has(id) ? scopes.get(id) : undefined,
 }));
+const scope = vi.hoisted(() => ({ scopeKey: "project current" }));
 vi.mock("@/hooks/use-projects", () => ({
-  useProjectScope: () => ({ projectId: "project current" }),
+  useProjectScope: () => scope,
 }));
 vi.mock("@/hooks/use-stream", () => ({
   useAnswerQuestion: () => ({}),
@@ -54,6 +55,7 @@ afterEach(() => {
   cleanup();
   records.clear();
   scopes.clear();
+  scope.scopeKey = "project current";
 });
 function Location() {
   const location = useLocation();
@@ -147,6 +149,24 @@ describe("passive session identities", () => {
           .getByRole("link", { name: "Open Target session" })
           .getAttribute("href")
       ).toBe(`/agents/target${search}`);
+    }
+  );
+
+  it.each([
+    ["pb", "pa%2Cpb"],
+    ["pc", "pc"],
+    [null, ""],
+  ])(
+    "preserves a combined filter only for a child listed within it (%s)",
+    (project, expected) => {
+      scope.scopeKey = "pa,pb";
+      records.set("child", { name: "Child", projectId: "stale" });
+      scopes.set("child", project);
+      ui(<AgentSessionLink agentId="child" />);
+      fireEvent.click(screen.getByRole("link"));
+      expect(screen.getByTestId("location").textContent).toBe(
+        `/agents/child?project=${expected}`
+      );
     }
   );
 

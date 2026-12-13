@@ -73,15 +73,24 @@ function makeAgent(id: string): Agent {
 
 function LocationProbe(): JSX.Element {
   const location = useLocation();
-  return <div data-testid="location">{location.pathname}</div>;
+  return (
+    <div data-testid="location" data-search={location.search}>
+      {location.pathname}
+    </div>
+  );
 }
 
-async function renderDialog(template: Template, waitForCatalog = true) {
+async function renderDialog(
+  template: Template,
+  waitForCatalog = true,
+  path = "/"
+) {
   const onOpenChange = vi.fn();
   const client = new QueryClient();
+  client.setQueryData(["projects"], [{ id: "pa" }, { id: "pb" }]);
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[path]}>
         <LaunchTemplateDialog
           template={template}
           open
@@ -516,6 +525,24 @@ describe("arg gating", () => {
 });
 
 describe("launch outcome", () => {
+  it("keeps the combined filter when launching into a selected project", async () => {
+    queueLaunch(async () => ({
+      agent: { ...makeAgent("agt_new"), projectId: "pb" },
+    }));
+    await renderDialog(
+      makeTemplate({ projectId: "pb" }),
+      true,
+      "/automations?project=pa%2Cpb"
+    );
+    fireEvent.click(launchButton());
+    await waitFor(() =>
+      expect(screen.getByTestId("location").textContent).toBe("/agents/agt_new")
+    );
+    expect(screen.getByTestId("location").dataset.search).toBe(
+      "?project=pa%2Cpb"
+    );
+  });
+
   it("closes the dialog and navigates to the new agent on success", async () => {
     queueLaunchedAgent("agt_new");
     const { onOpenChange } = await renderDialog(makeTemplate());

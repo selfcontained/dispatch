@@ -22,6 +22,7 @@ import {
   SegmentedControlItem,
 } from "@/components/ui/segmented-control";
 import { useTemplates, type Template } from "@/hooks/use-templates";
+import { agentProjectQuery } from "@/lib/project-scope";
 import { agentRoute } from "@/lib/agent-routes";
 import { shortPath } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -105,7 +106,7 @@ function TemplateListContent({
 }): JSX.Element {
   const navigate = useProjectNavigate();
   const { templateId } = useParams<{ templateId?: string }>();
-  const { projectId } = useProjectScope();
+  const { projectIds } = useProjectScope();
   const query = useTemplates();
   const [showCreate, setShowCreate] = useState(false);
 
@@ -129,7 +130,9 @@ function TemplateListContent({
           thing="templates"
           className="m-3"
           isEmpty={(all) =>
-            !all.some((t) => !projectId || t.projectId === projectId)
+            !all.some(
+              (t) => !projectIds.size || projectIds.has(t.projectId ?? "")
+            )
           }
           empty={
             <EmptyState
@@ -140,7 +143,9 @@ function TemplateListContent({
         >
           {(all) =>
             all
-              .filter((t) => !projectId || t.projectId === projectId)
+              .filter(
+                (t) => !projectIds.size || projectIds.has(t.projectId ?? "")
+              )
               .map((template) => (
                 <TemplateListItem
                   key={template.id}
@@ -244,6 +249,19 @@ export function TemplateListItem({
 // Main automations pane (exported)
 // ---------------------------------------------------------------------------
 
+function useOpenJobAgent() {
+  const navigate = useProjectNavigate();
+  const { scopeKey } = useProjectScope();
+  return useCallback(
+    async (agent: Agent) => {
+      navigate(
+        `${agentRoute(agent.id)}?${agentProjectQuery(scopeKey, agent.projectId)}`
+      );
+    },
+    [navigate, scopeKey]
+  );
+}
+
 export function AutomationsSidebarContent({
   agents,
   enabledAgentTypes,
@@ -272,14 +290,7 @@ export function AutomationsSidebarContent({
     [navigate]
   );
 
-  const openAgent = useCallback(
-    async (agent: Agent) => {
-      navigate(
-        `${agentRoute(agent.id)}?project=${encodeURIComponent(agent.projectId ?? "")}`
-      );
-    },
-    [navigate]
-  );
+  const openAgent = useOpenJobAgent();
 
   const sidebar = (
     <AutomationsSidebar
@@ -313,18 +324,10 @@ export function AutomationsDetailContent({
   agents: Agent[];
   enabledAgentTypes: AgentType[];
 }): JSX.Element {
-  const navigate = useProjectNavigate();
   const location = useLocation();
   const activeTab = resolveTab(location.pathname);
 
-  const openAgent = useCallback(
-    async (agent: Agent) => {
-      navigate(
-        `${agentRoute(agent.id)}?project=${encodeURIComponent(agent.projectId ?? "")}`
-      );
-    },
-    [navigate]
-  );
+  const openAgent = useOpenJobAgent();
 
   if (activeTab === "templates") {
     return <TemplateDetailPane enabledAgentTypes={enabledAgentTypes} />;

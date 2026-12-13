@@ -129,7 +129,7 @@ export const leftSidebarOpenAtom = atomWithLocalStorage(
 );
 
 // URL project scope wins; this preference restores it after unscoped detours
-// or a fresh visit. null is the user's explicit All projects choice.
+// or a fresh visit. Store the sorted project scope key, or null for All.
 export const selectedProjectIdAtom = atomWithLocalStorage<string | null>(
   "dispatch:selectedProjectId",
   null,
