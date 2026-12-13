@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/action-feedback";
 import type { ButtonProps } from "@/components/ui/button";
 import { Panel } from "@/components/ui/card";
+import { CommandBlock } from "@/components/ui/command-block";
 import {
   Collapsible,
   CollapsibleContent,
@@ -22,6 +23,8 @@ export type UpdateCardState = {
   key: string;
   title: string;
   line: string;
+  /** A failure's full message: shown whole, wrapped and copyable, in place of the line. */
+  error?: string | null;
   tone?: "neutral" | "info" | "success" | "danger";
   /** Work under way, with a percent when the server reports one. */
   bar?: { percent?: number | null } | null;
@@ -83,7 +86,8 @@ export function UpdateCard({
         )}
         <div
           className={cn(
-            "relative h-11 overflow-hidden",
+            "relative overflow-hidden",
+            state.error ? "h-6" : "h-11",
             Boolean(corner) && "mr-10"
           )}
           role={failed ? "alert" : "status"}
@@ -100,17 +104,28 @@ export function UpdateCard({
               <div className="h-6 truncate text-body-md font-medium text-foreground">
                 {state.title}
               </div>
-              <div
-                className={cn(
-                  "h-5 truncate text-body-sm",
-                  TONE[state.tone ?? "neutral"]
-                )}
-              >
-                {state.line}
-              </div>
+              {!state.error && (
+                <div
+                  className={cn(
+                    "h-5 truncate text-body-sm",
+                    TONE[state.tone ?? "neutral"]
+                  )}
+                >
+                  {state.line}
+                </div>
+              )}
             </motion.div>
           </AnimatePresence>
         </div>
+        {state.error && (
+          <CommandBlock
+            text={state.error}
+            label="Copy error"
+            className="mt-2"
+            textClassName="text-danger"
+            testId="update-error"
+          />
+        )}
         <div className="mt-3 flex h-8 min-w-0 items-center gap-3">
           <ActionButton
             label={state.button?.label ?? null}

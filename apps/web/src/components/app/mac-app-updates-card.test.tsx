@@ -296,3 +296,15 @@ it("leaves out a release link that describes another version", async () => {
     expect(screen.queryByRole("link", { name: "Release notes" })).toBeNull()
   );
 });
+
+it("shows a failure's full error, copyable, beside Try again", async () => {
+  const error =
+    "Recovery does not support external state link /Users/someone/.dispatch-mac/agents/agt_123/worktree/node_modules/.bin/tsx";
+  serve({
+    connected: true,
+    state: { ...IDLE, phase: "error", availableVersion: "1.0.2", error },
+  });
+  expect((await screen.findByTestId("update-error")).textContent).toBe(error);
+  expect(screen.getByTestId("update-error-copy")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+});

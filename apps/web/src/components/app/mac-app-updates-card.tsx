@@ -332,6 +332,7 @@ function cardState({
       key: "failed",
       title: "Update didn’t finish",
       line: error,
+      error: state.error,
       tone: "danger",
       button: state.availableVersion
         ? { label: "Try again", onClick: confirm }
