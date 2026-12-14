@@ -487,7 +487,7 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
   });
 
   it("defaults fresh Claude and Codex sessions to standard speed and honors explicit fast launches", async () => {
-    const { runtime } = runtimeWith(stateRoot, () => 0);
+    const { runtime, seen } = runtimeWith(stateRoot, () => 0);
     const ids: string[] = [];
     try {
       for (const [engine, speedId] of [
@@ -502,6 +502,24 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
           model: "other-model",
           env: { FAKE_ACP_INITIAL_SPEED: "on" },
         });
+        // No pre-override "on" settings event should be journaled or forwarded.
+        const initialSettings = seen.filter(
+          (entry) =>
+            entry.agentId === standardId && entry.event.type === "settings"
+        );
+        expect(initialSettings).toHaveLength(1);
+        expect(
+          initialSettings[0]!.event.type === "settings" &&
+            initialSettings[0]!.event.settings
+        ).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              id: speedId,
+              category: "speed",
+              current: "off",
+            }),
+          ])
+        );
         expect(runtime.getConfigOptions(standardId)).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
@@ -553,6 +571,13 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
             env: { FAKE_ACP_INITIAL_SPEED: "off" },
           })
         ).rejects.toThrow(`${engine} does not support speed "fast"`);
+        // A failed startup must not emit pre-override settings that would mutate agents.speed.
+        expect(
+          seen.filter(
+            (entry) =>
+              entry.agentId === unsupportedId && entry.event.type === "settings"
+          )
+        ).toHaveLength(0);
       }
     } finally {
       for (const id of ids) await runtime.stop(id, true).catch(() => {});

@@ -348,6 +348,9 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
   let sessionId = "";
   let resumed = false;
   let shuttingDown = false;
+  /** Hold pre-override startup settings until model, effort, and speed settle. */
+  let startupSettled = false;
+  let pendingStartupSettings: DriverEvent | null = null;
   /** Set when the engine failed to start; told to every client that asks. */
   let startupError: string | null = null;
 
@@ -365,6 +368,10 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
       (event.state === "started" || !openTurn)
     )
       return;
+    if (!startupSettled && event.type === "settings") {
+      pendingStartupSettings = event;
+      return;
+    }
     const entry = journal.append(
       event.type === "settings"
         ? { ...event, source: bins.adapter ? "override" : "engine" }
@@ -903,6 +910,12 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
           }
         : undefined
     );
+    startupSettled = true;
+    if (pendingStartupSettings) {
+      const settled = pendingStartupSettings;
+      pendingStartupSettings = null;
+      recordEvent(settled);
+    }
     await writeFile(
       hostFile(stateDir, "session"),
       JSON.stringify({ sessionId, resumed: session.resumed }),
