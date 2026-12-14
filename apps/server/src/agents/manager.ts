@@ -3363,8 +3363,8 @@ export class AgentManager {
   ): Promise<void> {
     await this.pool.query(
       `
-      INSERT INTO agents (id, name, type, role, status, cwd, launch_cwd, files_dir, agent_args, model, full_access, setup_phase, persona, parent_agent_id, launched_by_agent_id, persona_context, review_agent_type, cli_session_id, base_branch, template_id, project_id, effort, speed, runner_repository, runner_worktree_owner, runner_id, runner_preparation, requested_model, requested_effort, updated_at)
-      VALUES ($1, $2, $3, $4, 'creating', $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24, $25, $26::jsonb, $9, $21, NOW())
+      INSERT INTO agents (id, name, type, role, status, cwd, launch_cwd, files_dir, agent_args, model, full_access, setup_phase, persona, parent_agent_id, launched_by_agent_id, persona_context, review_agent_type, cli_session_id, base_branch, template_id, project_id, effort, runner_repository, runner_worktree_owner, runner_id, runner_preparation, requested_model, requested_effort, speed, updated_at)
+      VALUES ($1, $2, $3, $4, 'creating', $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22::jsonb, $23, $24, $25::jsonb, $9, $21, $26, NOW())
       `,
       [
         p.id,
@@ -3388,7 +3388,6 @@ export class AgentManager {
         input.templateId ?? null,
         input.projectId ?? null,
         p.effort,
-        p.speed,
         repository
           ? JSON.stringify(repositoryRecord(placement, repository))
           : null,
@@ -3399,6 +3398,7 @@ export class AgentManager {
           : local
             ? JSON.stringify(local)
             : null,
+        p.speed,
       ]
     );
   }
