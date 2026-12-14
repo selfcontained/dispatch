@@ -21,7 +21,10 @@ import { ArrowDown, MessageSquare } from "lucide-react";
 import { type ChatUserAttachmentInput } from "@/components/app/chat/chat-attachments";
 import { RequestContext } from "./request-context";
 import { PermissionRequests } from "./permission-requests";
-import { ComposerMeta } from "@/components/app/chat/composer-meta";
+import {
+  ComposerMeta,
+  type ComposerUsageControl,
+} from "@/components/app/chat/composer-meta";
 import { ComposerModelControl } from "@/components/app/chat/composer-agent-controls";
 import { StopTurnButton } from "@/components/app/chat/stop-turn-button";
 import { ChatComposer } from "@/components/app/chat/chat-composer";
@@ -470,6 +473,23 @@ export const REMEMBER_THROTTLE_MS = 50;
 /** How long the feed must sit still before the final, exact record. */
 export const REMEMBER_SETTLE_MS = 150;
 
+const DISPATCH_SLASH_COMMANDS = [
+  {
+    name: "mcp",
+    description: "Show MCP servers and tools",
+    source: "dispatch" as const,
+  },
+  {
+    name: "usage",
+    description: "Show usage and plan limits",
+    source: "dispatch" as const,
+  },
+] as const;
+
+const DISPATCH_SLASH_COMMAND_NAMES = new Set<string>(
+  DISPATCH_SLASH_COMMANDS.map((command) => command.name)
+);
+
 export function ChatPane({
   agentId,
   agent,
@@ -485,18 +505,23 @@ export function ChatPane({
   const showLastMessage = useAtomValue(chatShowLastMessageAtom);
   const agentCommands = useAgentCommands(agentId, active);
   const mcpInventory = useRef<McpInventoryControl>(null);
+  const usagePopover = useRef<ComposerUsageControl>(null);
   const slashCommands = [
-    {
-      name: "mcp",
-      description: "Show MCP servers and tools",
-      source: "dispatch" as const,
-    },
-    ...agentCommands.filter((command) => command.name !== "mcp"),
+    ...DISPATCH_SLASH_COMMANDS,
+    ...agentCommands.filter(
+      (command) => !DISPATCH_SLASH_COMMAND_NAMES.has(command.name.toLowerCase())
+    ),
   ];
   const onDispatchCommand = useCallback((name: string) => {
-    if (name !== "mcp") return false;
-    mcpInventory.current?.open();
-    return true;
+    if (name === "mcp") {
+      mcpInventory.current?.open();
+      return true;
+    }
+    if (name === "usage") {
+      usagePopover.current?.open();
+      return true;
+    }
+    return false;
   }, []);
   const descendants = useDescendantAgentIds(agentId);
   const feed = useStreamFeed(rootId, false);
@@ -1165,8 +1190,13 @@ export function ChatPane({
       }
     ): Promise<void> => {
       setSendError(null);
-      if (text.trim() === "/mcp" && attachments.length === 0) {
-        onDispatchCommand("mcp");
+      const trimmed = text.trim();
+      if (
+        attachments.length === 0 &&
+        trimmed.startsWith("/") &&
+        DISPATCH_SLASH_COMMAND_NAMES.has(trimmed.slice(1))
+      ) {
+        onDispatchCommand(trimmed.slice(1));
         return;
       }
       // Sending is a return to the bottom, even from the start of a tall
@@ -1586,6 +1616,7 @@ export function ChatPane({
                     active={active}
                     liveUsage={liveUsage}
                     turnKey={turnKey}
+                    usageControlRef={usagePopover}
                     modelControl={
                       agentId && agent ? (
                         <ComposerModelControl

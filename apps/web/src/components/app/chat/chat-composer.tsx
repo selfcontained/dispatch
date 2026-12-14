@@ -406,7 +406,7 @@ export function ChatComposer({
   const advertisedCommand = slashCommands?.some(
     (command) => command.source === "agent" && command.name === advertisedName
   );
-  const bareDispatchCommand = slashCommands?.some(
+  const bareDispatchCommand = slashCommands?.find(
     (command) =>
       command.source === "dispatch" && text.trim() === `/${command.name}`
   );
@@ -949,6 +949,19 @@ export function ChatComposer({
   const submit = useCallback(
     (options?: { delivery?: "auto" | "queue" | "interrupt" }) => {
       if (!sendReady) return;
+      if (bareDispatchCommand && !hasSlashAttachments && onDispatchCommand) {
+        textareaRef.current?.focus();
+        if (onDispatchCommand(bareDispatchCommand.name)) {
+          setQueuedRetryText(null);
+          setError(null);
+          setText("");
+          setCaret(0);
+          setSlashDismissedFor("");
+          setSlashIndex(0);
+          textareaRef.current?.setValue("", 0);
+          return;
+        }
+      }
       // Delivery is Automatic unless the queue shortcut asks otherwise; a
       // retry after a failed queued send queues again.
       options ??=
@@ -1230,15 +1243,19 @@ export function ChatComposer({
       );
     },
     [
-      sendReady,
+      bareDispatchCommand,
       canQueue,
-      queuedRetryText,
       fileViews,
+      hasSlashAttachments,
       links,
+      onDispatchCommand,
       onSend,
+      queuedRetryText,
+      sendReady,
+      setPendingDrafts,
+      setText,
       text,
       updateDraft,
-      setPendingDrafts,
       uploadFile,
     ]
   );

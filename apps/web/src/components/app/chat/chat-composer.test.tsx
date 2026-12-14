@@ -623,6 +623,30 @@ describe("ChatComposer slash commands", () => {
     expect(screen.queryByTestId("slash-picker")).toBeNull();
   });
 
+  it("consumes a bare Dispatch command synchronously on submit without calling onSend", () => {
+    const onDispatchCommand = vi.fn(() => true);
+    const { input, onSend } = renderComposer({
+      slashCommands: [{ name: "usage", source: "dispatch" }],
+      onDispatchCommand,
+    });
+    input.focus();
+    fireEvent.change(input, { target: { value: "/usage", selectionStart: 6 } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByTestId("slash-picker")).toBeNull();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onDispatchCommand).toHaveBeenCalledTimes(1);
+    expect(onDispatchCommand).toHaveBeenCalledWith("usage");
+    expect(onSend).not.toHaveBeenCalled();
+    expect(input.value).toBe("");
+
+    fireEvent.change(input, { target: { value: "/usage", selectionStart: 6 } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.click(screen.getByTestId("chat-composer-send"));
+    expect(onDispatchCommand).toHaveBeenCalledTimes(2);
+    expect(onSend).not.toHaveBeenCalled();
+    expect(input.value).toBe("");
+  });
+
   it("opens again after Escape when the draft is deleted and retyped", () => {
     const { input } = renderComposer({ slashCommands });
     fireEvent.change(input, { target: { value: "/", selectionStart: 1 } });
@@ -649,12 +673,17 @@ describe("ChatComposer slash commands", () => {
     expect(input.getAttribute("aria-activedescendant")).toBe(options[1]!.id);
   });
 
-  it.each(["file", "link"])(
-    "blocks bare local /mcp with a %s before upload or send",
-    (kind) => {
+  it.each([
+    ["mcp", "file"],
+    ["mcp", "link"],
+    ["usage", "file"],
+    ["usage", "link"],
+  ] as const)(
+    "blocks bare local /%s with a %s before upload or send",
+    (command, kind) => {
       const uploadFile = vi.fn();
       const { input, onSend } = renderComposer({
-        slashCommands: [{ name: "mcp", source: "dispatch" }],
+        slashCommands: [{ name: command, source: "dispatch" }],
         uploadFile,
       });
       if (kind === "file") {
@@ -673,7 +702,10 @@ describe("ChatComposer slash commands", () => {
           },
         });
       }
-      fireEvent.change(input, { target: { value: "/mcp", selectionStart: 4 } });
+      const bare = `/${command}`;
+      fireEvent.change(input, {
+        target: { value: bare, selectionStart: bare.length },
+      });
       const send = screen.getByTestId(
         "chat-composer-send"
       ) as HTMLButtonElement;
@@ -685,14 +717,15 @@ describe("ChatComposer slash commands", () => {
       fireEvent.click(send);
       expect(uploadFile).not.toHaveBeenCalled();
       expect(onSend).not.toHaveBeenCalled();
-      expect(input.value).toBe("/mcp");
+      expect(input.value).toBe(bare);
       expect(
         screen.getByRole("button", {
           name: kind === "file" ? "Remove notes.txt" : /Remove.*example.com/,
         })
       ).toBeTruthy();
+      const withArgs = `${bare} status`;
       fireEvent.change(input, {
-        target: { value: "/mcp status", selectionStart: 11 },
+        target: { value: withArgs, selectionStart: withArgs.length },
       });
       expect(send.disabled).toBe(false);
     }
