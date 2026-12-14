@@ -390,7 +390,8 @@ function launchRequest(
     engine: input.engine,
     model: input.model,
     effort: input.effort ?? null,
-    ...(input.speed != null && { speed: input.speed }),
+    ...(input.speed != null &&
+      input.speed !== "standard" && { speed: input.speed }),
     access: input.fullAccess === false ? "default" : "full",
     resume: input.resumeSessionId,
     systemText: input.systemPrompt,

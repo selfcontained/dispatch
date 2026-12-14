@@ -543,7 +543,7 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
 
         const fastId = `agt_speed_fast_${engine}`;
         ids.push(fastId);
-        await runtime.launch({
+        const fastSession = await runtime.launch({
           ...launchFor(fastId, cwd),
           engine,
           model: "other-model",
@@ -559,6 +559,19 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
             }),
           ])
         );
+        // Resuming when the saved speed is unavailable on the active model
+        // must tolerate the error rather than making the session unrecoverable.
+        await runtime.stop(fastId, false);
+        expect(
+          await runtime.launch({
+            ...launchFor(fastId, cwd),
+            engine,
+            model: "default-model",
+            speed: "fast",
+            resumeSessionId: fastSession.sessionId,
+            env: { FAKE_ACP_INITIAL_SPEED: "off" },
+          })
+        ).toMatchObject({ sessionId: fastSession.sessionId, resumed: true });
 
         const unsupportedId = `agt_speed_unsupported_${engine}`;
         ids.push(unsupportedId);

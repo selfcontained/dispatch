@@ -859,6 +859,27 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
     });
     sessionId = session.sessionId;
     resumed = session.resumed;
+    const speedResumeHandler = resume
+      ? {
+          onError: (err: unknown) =>
+            logger.warn(
+              { agentId, speed: launch.speed, err: String(err) },
+              "host: saved speed is unavailable; keeping engine settings on resume"
+            ),
+        }
+      : undefined;
+    // Clear an inherited engine-default speed before switching models: if the
+    // target model hides the speed option (e.g. Codex switching off a Fast-capable
+    // default model), clearing it here prevents speedTier from resurfacing later.
+    if (launch.speed == null || launch.speed === "standard") {
+      await applyLaunchSpeed(
+        driver,
+        agentId,
+        launch.engine,
+        launch.speed,
+        speedResumeHandler
+      );
+    }
     // OpenCode applies and verifies the chosen model during its handshake.
     // Other engines keep their own setting if they refuse the saved model.
     if (launch.model && launch.engine !== "opencode") {
@@ -900,15 +921,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
       agentId,
       launch.engine,
       launch.speed,
-      resume
-        ? {
-            onError: (err) =>
-              logger.warn(
-                { agentId, speed: launch.speed, err: String(err) },
-                "host: saved speed is unavailable; keeping engine settings on resume"
-              ),
-          }
-        : undefined
+      speedResumeHandler
     );
     startupSettled = true;
     if (pendingStartupSettings) {

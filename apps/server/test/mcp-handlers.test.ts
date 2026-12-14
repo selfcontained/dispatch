@@ -1806,6 +1806,47 @@ describe("createMcpHandlers", () => {
           speed: "fast",
         })
       ).rejects.toThrow('opencode does not support speed "fast"');
+
+      // Review persona path: validates against parent.reviewAgentType fallback
+      // and forwards explicit speed without inheriting parent speed.
+      deps.agentManager.getAgent.mockResolvedValue({
+        ...(await deps.agentManager.getAgent()),
+        type: "codex",
+        reviewAgentType: "claude",
+        fullAccess: true,
+        speed: "fast",
+      });
+      await handlers.launchAgent("agt_test1", {
+        name: "review-default-speed",
+        prompt: "Review diff",
+        persona: "security",
+      });
+      expect(lastLaunch()[0]).toMatchObject({
+        type: "claude",
+        role: "review",
+        speed: null,
+      });
+
+      await handlers.launchAgent("agt_test1", {
+        name: "review-fast-speed",
+        prompt: "Review diff",
+        persona: "security",
+        speed: "fast",
+      });
+      expect(lastLaunch()[0]).toMatchObject({
+        type: "claude",
+        role: "review",
+        speed: "fast",
+      });
+
+      await expect(
+        handlers.launchAgent("agt_test1", {
+          name: "review-bad-ultra",
+          prompt: "Review diff",
+          persona: "security",
+          speed: "ultrafast",
+        })
+      ).rejects.toThrow('claude does not support speed "ultrafast"');
     });
 
     it.each(callers)(
