@@ -6,6 +6,7 @@ import { HOST_SESSION_PROTOCOL_VERSION } from "@dispatch/runner-protocol/host";
 import { profileFilesLabel } from "../embedding.js";
 import { sessionCommandId } from "@dispatch/runner-protocol";
 import { applyLaunchEffort } from "./launch-effort.js";
+import { applyLaunchSpeed } from "./launch-speed.js";
 import { firstPromptContext } from "./first-prompt.js";
 import type { HostSearchPath } from "./types.js";
 /**
@@ -347,6 +348,9 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
   let sessionId = "";
   let resumed = false;
   let shuttingDown = false;
+  /** Hold pre-override startup settings until model, effort, and speed settle. */
+  let startupSettled = false;
+  let pendingStartupSettings: DriverEvent | null = null;
   /** Set when the engine failed to start; told to every client that asks. */
   let startupError: string | null = null;
 
@@ -364,6 +368,10 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
       (event.state === "started" || !openTurn)
     )
       return;
+    if (!startupSettled && event.type === "settings") {
+      pendingStartupSettings = event;
+      return;
+    }
     const entry = journal.append(
       event.type === "settings"
         ? { ...event, source: bins.adapter ? "override" : "engine" }
@@ -851,6 +859,27 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
     });
     sessionId = session.sessionId;
     resumed = session.resumed;
+    const speedResumeHandler = resume
+      ? {
+          onError: (err: unknown) =>
+            logger.warn(
+              { agentId, speed: launch.speed, err: String(err) },
+              "host: saved speed is unavailable; keeping engine settings on resume"
+            ),
+        }
+      : undefined;
+    // Clear an inherited engine-default speed before switching models: if the
+    // target model hides the speed option (e.g. Codex switching off a Fast-capable
+    // default model), clearing it here prevents speedTier from resurfacing later.
+    if (launch.speed == null || launch.speed === "standard") {
+      await applyLaunchSpeed(
+        driver,
+        agentId,
+        launch.engine,
+        launch.speed,
+        speedResumeHandler
+      );
+    }
     // OpenCode applies and verifies the chosen model during its handshake.
     // Other engines keep their own setting if they refuse the saved model.
     if (launch.model && launch.engine !== "opencode") {
@@ -887,6 +916,19 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
           }
         : undefined
     );
+    await applyLaunchSpeed(
+      driver,
+      agentId,
+      launch.engine,
+      launch.speed,
+      speedResumeHandler
+    );
+    startupSettled = true;
+    if (pendingStartupSettings) {
+      const settled = pendingStartupSettings;
+      pendingStartupSettings = null;
+      recordEvent(settled);
+    }
     await writeFile(
       hostFile(stateDir, "session"),
       JSON.stringify({ sessionId, resumed: session.resumed }),

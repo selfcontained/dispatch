@@ -972,3 +972,33 @@ it("normalizes OpenCode restricted API requests and persisted sessions to full a
   const detail = await authedInject("GET", `/api/v1/agents/${created.id}`);
   expect(detail.json().agent.fullAccess).toBe(true);
 });
+
+it("defaults launch speed to standard and validates explicit speed on POST /api/v1/agents", async () => {
+  const standard = await createAgent({ type: "codex" });
+  expect(standard.speed).toBeNull();
+
+  const explicitStandard = await createAgent({
+    type: "claude",
+    speed: "standard",
+  });
+  expect(explicitStandard.speed).toBeNull();
+
+  const fast = await createAgent({ type: "codex", speed: "fast" });
+  expect(fast.speed).toBe("fast");
+
+  const rejectedEngine = await authedInject("POST", "/api/v1/agents", {
+    cwd: "/tmp",
+    type: "opencode",
+    speed: "fast",
+  });
+  expect(rejectedEngine.statusCode).toBe(400);
+  expect(rejectedEngine.json().error).toContain("opencode does not support");
+
+  const rejectedTier = await authedInject("POST", "/api/v1/agents", {
+    cwd: "/tmp",
+    type: "claude",
+    speed: "ultrafast",
+  });
+  expect(rejectedTier.statusCode).toBe(400);
+  expect(rejectedTier.json().error).toContain("claude does not support");
+});

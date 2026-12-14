@@ -485,4 +485,115 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       }
     }
   });
+
+  it("defaults fresh Claude and Codex sessions to standard speed and honors explicit fast launches", async () => {
+    const { runtime, seen } = runtimeWith(stateRoot, () => 0);
+    const ids: string[] = [];
+    try {
+      for (const [engine, speedId] of [
+        ["codex", "fast-mode"],
+        ["claude", "fast"],
+      ] as const) {
+        const standardId = `agt_speed_std_${engine}`;
+        ids.push(standardId);
+        await runtime.launch({
+          ...launchFor(standardId, cwd),
+          engine,
+          model: "other-model",
+          env: { FAKE_ACP_INITIAL_SPEED: "on" },
+        });
+        // No pre-override "on" settings event should be journaled or forwarded.
+        const initialSettings = seen.filter(
+          (entry) =>
+            entry.agentId === standardId && entry.event.type === "settings"
+        );
+        expect(initialSettings).toHaveLength(1);
+        expect(
+          initialSettings[0]!.event.type === "settings" &&
+            initialSettings[0]!.event.settings
+        ).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              id: speedId,
+              category: "speed",
+              current: "off",
+            }),
+          ])
+        );
+        expect(runtime.getConfigOptions(standardId)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              id: speedId,
+              category: "speed",
+              current: "off",
+            }),
+          ])
+        );
+        // Changing speed mid-session still works.
+        const toggled = await runtime.setConfigOption(
+          standardId,
+          speedId,
+          "on"
+        );
+        expect(toggled).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id: speedId, current: "on" }),
+          ])
+        );
+
+        const fastId = `agt_speed_fast_${engine}`;
+        ids.push(fastId);
+        const fastSession = await runtime.launch({
+          ...launchFor(fastId, cwd),
+          engine,
+          model: "other-model",
+          speed: "fast",
+          env: { FAKE_ACP_INITIAL_SPEED: "off" },
+        });
+        expect(runtime.getConfigOptions(fastId)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              id: speedId,
+              category: "speed",
+              current: "on",
+            }),
+          ])
+        );
+        // Resuming when the saved speed is unavailable on the active model
+        // must tolerate the error rather than making the session unrecoverable.
+        await runtime.stop(fastId, false);
+        expect(
+          await runtime.launch({
+            ...launchFor(fastId, cwd),
+            engine,
+            model: "default-model",
+            speed: "fast",
+            resumeSessionId: fastSession.sessionId,
+            env: { FAKE_ACP_INITIAL_SPEED: "off" },
+          })
+        ).toMatchObject({ sessionId: fastSession.sessionId, resumed: true });
+
+        const unsupportedId = `agt_speed_unsupported_${engine}`;
+        ids.push(unsupportedId);
+        await expect(
+          runtime.launch({
+            ...launchFor(unsupportedId, cwd),
+            engine,
+            model: "default-model",
+            speed: "fast",
+            env: { FAKE_ACP_INITIAL_SPEED: "off" },
+          })
+        ).rejects.toThrow(`${engine} does not support speed "fast"`);
+        // A failed startup must not emit pre-override settings that would mutate agents.speed.
+        expect(
+          seen.filter(
+            (entry) =>
+              entry.agentId === unsupportedId && entry.event.type === "settings"
+          )
+        ).toHaveLength(0);
+      }
+    } finally {
+      for (const id of ids) await runtime.stop(id, true).catch(() => {});
+    }
+  });
 });

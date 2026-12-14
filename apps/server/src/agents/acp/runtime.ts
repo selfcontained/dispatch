@@ -371,6 +371,7 @@ function launchRequest(
     | "engine"
     | "model"
     | "effort"
+    | "speed"
     | "fullAccess"
     | "systemPrompt"
     | "firstText"
@@ -389,6 +390,8 @@ function launchRequest(
     engine: input.engine,
     model: input.model,
     effort: input.effort ?? null,
+    ...(input.speed != null &&
+      input.speed !== "standard" && { speed: input.speed }),
     access: input.fullAccess === false ? "default" : "full",
     resume: input.resumeSessionId,
     systemText: input.systemPrompt,

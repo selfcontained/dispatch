@@ -174,6 +174,8 @@ export async function writeLocalHostLaunch(
           : await resolveLocalBins(engine, local.bins, agentId),
       model: request.model,
       effort: request.effort,
+      ...(request.speed != null &&
+        request.speed !== "standard" && { speed: request.speed }),
       fullAccess: request.access === "full",
       systemPrompt: request.systemText,
       firstText: request.firstText,

@@ -170,6 +170,7 @@ export const operations = {
       ...engine,
       model: nullable(string),
       effort: nullable(string),
+      speed: optional(nullable(literal("standard", "fast", "ultrafast"))),
       access: literal("full", "default"),
       resume: nullable(string),
       systemText: nullable(string),

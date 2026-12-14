@@ -50,12 +50,14 @@ import {
   attentionPreview,
   usageLimitLabel,
   type AgentArchivePreview,
+  type AgentSpeed,
   type Effort,
   type FileDiffResponse,
 } from "@dispatch/shared";
 import type { BlockLaunchFailure } from "@dispatch/shared";
 import { launchFailureMessage, launchFailureOf } from "./launch-failure.js";
 import { validateAgentEffort } from "../shared/agent-effort.js";
+import { validateAgentSpeed } from "../shared/agent-speed.js";
 import { randomUUID } from "node:crypto";
 import {
   ensureDeliveryDirectory,
@@ -143,7 +145,11 @@ import {
 import { createAgentMcpToken, createJobMcpToken } from "../auth.js";
 
 import type { DriverEvent } from "@dispatch/runner-protocol/host";
-import { recordEngineModels, recordEngineEffort } from "./engine-models.js";
+import {
+  recordEngineModels,
+  recordEngineEffort,
+  recordEngineSpeed,
+} from "./engine-models.js";
 import { syncTurnUsage } from "./usage-recorder.js";
 import type {
   PromptSource,
@@ -271,6 +277,7 @@ type CreateAgentInput = {
   agentArgs?: string[];
   model?: string;
   effort?: Effort | null;
+  speed?: AgentSpeed | null;
   fullAccess?: boolean;
   useWorktree?: boolean;
   /**
@@ -359,6 +366,7 @@ type PreparedCreateInputs = {
   agentArgs: string[];
   model: string | undefined;
   effort: Effort | null;
+  speed: Exclude<AgentSpeed, "standard"> | null;
   fullAccess: boolean;
   normalizedBaseBranch: string | undefined;
   checkout: ResolvedCheckout | null;
@@ -1112,7 +1120,8 @@ export class AgentManager {
       }
     );
     const effortChanged = await recordEngineEffort(this.pool, agent, options);
-    if (modelChanged || effortChanged)
+    const speedChanged = await recordEngineSpeed(this.pool, agent, options);
+    if (modelChanged || effortChanged || speedChanged)
       this.eventBus.publish(await this.getRequiredAgent(agentId));
     if (modelsChanged) {
       for (const listener of this.modelsLearnedListeners) {
@@ -3285,6 +3294,7 @@ export class AgentManager {
       input.model,
       engineValidatesModel ? { models: null } : undefined
     );
+    const speed = validateAgentSpeed(type, input.speed);
     const role: AgentRole = input.role ?? "standard";
     const fullAccess = type === "opencode" || (input.fullAccess ?? false);
     const fullAccessArg =
@@ -3333,6 +3343,7 @@ export class AgentManager {
       agentArgs,
       model: input.model,
       effort,
+      speed,
       fullAccess,
       ...intent,
       cliSessionId,
@@ -3352,8 +3363,8 @@ export class AgentManager {
   ): Promise<void> {
     await this.pool.query(
       `
-      INSERT INTO agents (id, name, type, role, status, cwd, launch_cwd, files_dir, agent_args, model, full_access, setup_phase, persona, parent_agent_id, launched_by_agent_id, persona_context, review_agent_type, cli_session_id, base_branch, template_id, project_id, effort, runner_repository, runner_worktree_owner, runner_id, runner_preparation, requested_model, requested_effort, updated_at)
-      VALUES ($1, $2, $3, $4, 'creating', $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22::jsonb, $23, $24, $25::jsonb, $9, $21, NOW())
+      INSERT INTO agents (id, name, type, role, status, cwd, launch_cwd, files_dir, agent_args, model, full_access, setup_phase, persona, parent_agent_id, launched_by_agent_id, persona_context, review_agent_type, cli_session_id, base_branch, template_id, project_id, effort, runner_repository, runner_worktree_owner, runner_id, runner_preparation, requested_model, requested_effort, speed, updated_at)
+      VALUES ($1, $2, $3, $4, 'creating', $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22::jsonb, $23, $24, $25::jsonb, $9, $21, $26, NOW())
       `,
       [
         p.id,
@@ -3387,6 +3398,7 @@ export class AgentManager {
           : local
             ? JSON.stringify(local)
             : null,
+        p.speed,
       ]
     );
   }
@@ -4076,6 +4088,7 @@ export class AgentManager {
           (agent.type === "antigravity"
             ? agent.requestedEffort
             : agent.effort) ?? null,
+        speed: agent.speed ?? null,
         systemPrompt,
         firstText: extractPersonaContext(agent.agentArgs ?? []),
         mcp: mcpUrl
@@ -5580,6 +5593,7 @@ export class AgentManager {
         requested_effort AS "requestedEffort",
         model,
         effort,
+        speed,
         (full_access OR type = 'opencode') AS "fullAccess",
         setup_phase AS "setupPhase",
         archive_phase AS "archivePhase",

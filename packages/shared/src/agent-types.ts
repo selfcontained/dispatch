@@ -47,6 +47,10 @@ export function sanitizeEnabledAgentTypes(value: unknown): AgentType[] {
 /** An engine-owned effort value, validated against its model capabilities. */
 export type Effort = string;
 
+/** Launch response speed tier; standard is the default for new agents. */
+export const AGENT_SPEEDS = ["standard", "fast", "ultrafast"] as const;
+export type AgentSpeed = (typeof AGENT_SPEEDS)[number];
+
 export type AgentWorktreeStatus = {
   hasWorktree: boolean;
   hasUnmergedCommits: boolean;

@@ -5,7 +5,8 @@ import { admitLaunch } from "../../agents/launch-admission.js";
 import { isCheckoutStateId } from "@dispatch/runner-protocol";
 import { TaskError } from "../../tasks/service.js";
 import { validateAgentEffort } from "../../shared/agent-effort.js";
-import type { Effort } from "@dispatch/shared";
+import { validateAgentSpeed } from "../../shared/agent-speed.js";
+import type { AgentSpeed, Effort } from "@dispatch/shared";
 import path from "node:path";
 
 import type { FastifyInstance } from "fastify";
@@ -409,6 +410,7 @@ export async function registerAgentCrudRoutes(
 
     let model: string | undefined;
     let effort: Effort | null;
+    let speed: Exclude<AgentSpeed, "standard"> | null;
     try {
       const scope = await modelScopeFor(requestedPlacement, agentType, {
         model: typeof body.model === "string" ? body.model : undefined,
@@ -421,6 +423,7 @@ export async function registerAgentCrudRoutes(
         scope
       );
       effort = validateAgentEffort(agentType, body.effort, model, scope);
+      speed = validateAgentSpeed(agentType, body.speed);
     } catch (error) {
       return reply.code(400).send({ error: errorMessage(error) });
     }
@@ -475,6 +478,7 @@ export async function registerAgentCrudRoutes(
             agentArgs: resolvedAgentArgs,
             model,
             effort,
+            speed,
             fullAccess: fullAccess === true,
             useWorktree,
             createNewBranch,

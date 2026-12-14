@@ -332,3 +332,33 @@ export async function recordEngineEffort(
   );
   return true;
 }
+
+/** Active non-standard speed tier reported by the session, or null for standard. */
+export function activeEngineSpeed(
+  options: readonly SessionSetting[]
+): "fast" | "ultrafast" | null {
+  const active = options.find(
+    (o) =>
+      o.kind === "select" &&
+      o.category === "speed" &&
+      o.current === "on" &&
+      ["fast", "fast-mode", "ultrafast-mode"].includes(o.id)
+  );
+  if (!active) return null;
+  return active.id === "ultrafast-mode" ? "ultrafast" : "fast";
+}
+
+/** Persist the live session's speed so resumes keep mid-session changes. */
+export async function recordEngineSpeed(
+  pool: Pool,
+  agent: { id: string; speed?: string | null },
+  options: readonly SessionSetting[]
+): Promise<boolean> {
+  const speed = activeEngineSpeed(options);
+  if (speed === (agent.speed ?? null)) return false;
+  await pool.query(
+    "UPDATE agents SET speed = $2, updated_at = NOW() WHERE id = $1",
+    [agent.id, speed]
+  );
+  return true;
+}

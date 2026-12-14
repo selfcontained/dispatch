@@ -1,4 +1,4 @@
-import { type Effort } from "@dispatch/shared";
+import { AGENT_SPEEDS, type AgentSpeed, type Effort } from "@dispatch/shared";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod/v4";
 
@@ -21,6 +21,7 @@ export type LaunchAgentInput = {
   type?: string;
   model?: string | null;
   effort?: Effort | null;
+  speed?: AgentSpeed | null;
   useWorktree?: boolean;
   createNewBranch?: boolean;
   baseBranch?: string;
@@ -161,6 +162,13 @@ export function registerAgentLaunchTools(
           .describe(
             "Reasoning effort: an engine-reported level. Explicit value overrides template, then CLI default; null selects the CLI default. Template effort is inherited only when type and model are unchanged. Never inherits parent effort."
           ),
+        speed: z
+          .enum(AGENT_SPEEDS)
+          .nullable()
+          .optional()
+          .describe(
+            "Response speed: standard (default), fast (supported Claude/Codex models; costs extra quota), or ultrafast (supported Codex models only). New agents always start at standard speed unless set here; never inherits CLI config or parent speed. Rejected when unsupported by the engine or model."
+          ),
         useWorktree: z
           .boolean()
           .optional()
@@ -244,6 +252,7 @@ export function registerAgentLaunchTools(
           "type",
           "model",
           "effort",
+          "speed",
           "useWorktree",
           "createNewBranch",
           "baseBranch",

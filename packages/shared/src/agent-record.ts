@@ -1,7 +1,7 @@
 import type { GitContext as AgentGitContext } from "@dispatch/runner-protocol/git-context";
 import type { EngineScope } from "./runner-view.js";
 import type { Placement } from "@dispatch/runner-protocol/contract";
-import type { Effort } from "./agent-types.js";
+import type { AgentSpeed, Effort } from "./agent-types.js";
 import type { AgentInputState } from "./conversation-delivery.js";
 /**
  * The agent row as it goes over the wire.
@@ -97,6 +97,8 @@ export type AgentRecord = {
   requestedEffort?: Effort | null;
   /** Resolved launch effort; null leaves the engine settings in control. */
   effort?: Effort | null;
+  /** Resolved speed tier; null means standard speed. */
+  speed?: AgentSpeed | null;
   fullAccess: boolean;
   setupPhase: SetupPhase;
   archivePhase: ArchivePhase;

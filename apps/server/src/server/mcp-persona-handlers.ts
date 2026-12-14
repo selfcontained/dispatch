@@ -1,5 +1,6 @@
-import type { Effort } from "@dispatch/shared";
+import type { AgentSpeed, Effort } from "@dispatch/shared";
 import { validateAgentEffort } from "../shared/agent-effort.js";
+import { validateAgentSpeed } from "../shared/agent-speed.js";
 import type { Pool } from "pg";
 
 import type { AgentManager, AgentRecord } from "../agents/manager.js";
@@ -64,6 +65,7 @@ export type PersonaLaunchOptions = {
   agentType?: (typeof CLI_AGENT_TYPES)[number];
   model?: string;
   effort?: Effort | null;
+  speed?: AgentSpeed | null;
   /** Internal: use a definition already selected by the caller. */
   resolvedPersona?: PersonaDefinition;
   /** Display name; defaults to `<persona>-<parent suffix>`. */
@@ -77,6 +79,7 @@ export type PreparedPersonaLaunch = {
   agentType: (typeof CLI_AGENT_TYPES)[number];
   model: string | undefined;
   effort: Effort | null;
+  speed: Exclude<AgentSpeed, "standard"> | null;
   cwd: string;
   agentArgs: string[];
 };
@@ -123,6 +126,7 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
       scope
     );
     const effort = validateAgentEffort(agentType, opts.effort, model, scope);
+    const speed = validateAgentSpeed(agentType, opts.speed);
 
     const persona =
       opts.resolvedPersona ??
@@ -153,6 +157,7 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
       agentType,
       model,
       effort,
+      speed,
       cwd,
       agentArgs,
     };
@@ -200,6 +205,7 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
         cwd: prepared.cwd,
         model: prepared.model,
         effort: prepared.effort,
+        speed: prepared.speed,
         agentArgs: prepared.agentArgs,
         fullAccess: parent.fullAccess,
         useWorktree: false,

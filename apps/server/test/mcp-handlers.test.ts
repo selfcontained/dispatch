@@ -1759,6 +1759,96 @@ describe("createMcpHandlers", () => {
       }
     );
 
+    it("defaults launch_agent speed to standard, passes explicit speed, and rejects unsupported tiers", async () => {
+      deps.agentManager.getAgent.mockResolvedValue({
+        ...(await deps.agentManager.getAgent()),
+        type: "codex",
+        fullAccess: true,
+        speed: "fast",
+      });
+      await handlers.launchAgent("agt_test1", {
+        name: "default-speed",
+        prompt: "w",
+        type: "codex",
+      });
+      expect(lastLaunch()[0]).toMatchObject({ speed: null });
+
+      await handlers.launchAgent("agt_test1", {
+        name: "fast-child",
+        prompt: "w",
+        type: "codex",
+        speed: "fast",
+      });
+      expect(lastLaunch()[0]).toMatchObject({ speed: "fast" });
+
+      await handlers.launchAgent("agt_test1", {
+        name: "standard-child",
+        prompt: "w",
+        type: "claude",
+        speed: "standard",
+      });
+      expect(lastLaunch()[0]).toMatchObject({ speed: null });
+
+      await expect(
+        handlers.launchAgent("agt_test1", {
+          name: "bad-claude-ultra",
+          prompt: "w",
+          type: "claude",
+          speed: "ultrafast",
+        })
+      ).rejects.toThrow('claude does not support speed "ultrafast"');
+
+      await expect(
+        handlers.launchAgent("agt_test1", {
+          name: "bad-opencode-fast",
+          prompt: "w",
+          type: "opencode",
+          speed: "fast",
+        })
+      ).rejects.toThrow('opencode does not support speed "fast"');
+
+      // Review persona path: validates against parent.reviewAgentType fallback
+      // and forwards explicit speed without inheriting parent speed.
+      deps.agentManager.getAgent.mockResolvedValue({
+        ...(await deps.agentManager.getAgent()),
+        type: "codex",
+        reviewAgentType: "claude",
+        fullAccess: true,
+        speed: "fast",
+      });
+      await handlers.launchAgent("agt_test1", {
+        name: "review-default-speed",
+        prompt: "Review diff",
+        persona: "security",
+      });
+      expect(lastLaunch()[0]).toMatchObject({
+        type: "claude",
+        role: "review",
+        speed: null,
+      });
+
+      await handlers.launchAgent("agt_test1", {
+        name: "review-fast-speed",
+        prompt: "Review diff",
+        persona: "security",
+        speed: "fast",
+      });
+      expect(lastLaunch()[0]).toMatchObject({
+        type: "claude",
+        role: "review",
+        speed: "fast",
+      });
+
+      await expect(
+        handlers.launchAgent("agt_test1", {
+          name: "review-bad-ultra",
+          prompt: "Review diff",
+          persona: "security",
+          speed: "ultrafast",
+        })
+      ).rejects.toThrow('claude does not support speed "ultrafast"');
+    });
+
     it.each(callers)(
       "%s caller: a project template's directory cannot be overridden",
       async (_caller, cwd) => {

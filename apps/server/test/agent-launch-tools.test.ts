@@ -102,6 +102,12 @@ describe("registerAgentLaunchTools", () => {
       registerAgentLaunchTools(server as never, new Set(["launch_agent"]), ctx);
 
       const tool = server.tools.find((t) => t.name === "launch_agent")!;
+      const speedSchema = (
+        tool.config.inputSchema as Record<string, { description?: string }>
+      ).speed;
+      expect(speedSchema?.description).toContain("standard");
+      expect(speedSchema?.description).toContain("Rejected");
+
       await tool.handler({
         name: "isolated-worker",
         prompt: "Do stuff in isolation",
@@ -111,6 +117,7 @@ describe("registerAgentLaunchTools", () => {
         baseBranch: "main",
         fullAccess: false,
         model: "claude-fable-5",
+        speed: "fast",
       });
 
       expect(ctx.launchAgent).toHaveBeenCalledWith(AGENT_ID, {
@@ -122,6 +129,7 @@ describe("registerAgentLaunchTools", () => {
         baseBranch: "main",
         fullAccess: false,
         model: "claude-fable-5",
+        speed: "fast",
       });
     });
 
