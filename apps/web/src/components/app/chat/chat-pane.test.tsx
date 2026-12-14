@@ -562,6 +562,72 @@ describe("ChatPane", () => {
     }
   });
 
+  it("lists one Dispatch /usage, hides engine /usage, and opens the usage popover on pick", async () => {
+    vi.mocked(api).mockClear();
+    const previous = vi.mocked(api).getMockImplementation();
+    vi.mocked(api).mockImplementation(async (url) =>
+      url.endsWith("/commands")
+        ? ({
+            commands: [
+              { name: "usage", description: "Engine usage" },
+              { name: "mcp", description: "Engine mcp" },
+              { name: "skills", description: "List skills" },
+            ],
+          } as never)
+        : ((url === "/api/v1/projects" ? [] : { agents: H.agents }) as never)
+    );
+    try {
+      renderPane();
+      const input = screen.getByTestId(
+        "chat-composer-input"
+      ) as HTMLTextAreaElement;
+      fireEvent.change(input, { target: { value: "/", selectionStart: 1 } });
+      await waitFor(() => {
+        const allText = screen
+          .getAllByTestId("slash-option")
+          .map((option) => option.textContent ?? "");
+        expect(allText.some((text) => text.includes("/skills"))).toBe(true);
+      });
+      const allText = screen
+        .getAllByTestId("slash-option")
+        .map((option) => option.textContent ?? "");
+      expect(allText.filter((text) => text.includes("/usage"))).toHaveLength(1);
+      expect(allText.some((text) => text.includes("Engine usage"))).toBe(false);
+
+      fireEvent.change(input, { target: { value: "/us", selectionStart: 3 } });
+      const usageOptions = screen.getAllByTestId("slash-option");
+      expect(usageOptions).toHaveLength(1);
+      expect(usageOptions[0]!.textContent).toContain("/usage");
+      expect(usageOptions[0]!.textContent).toContain("Dispatch");
+
+      fireEvent.keyDown(input, { key: "Enter" });
+      await screen.findByTestId("composer-plans-panel");
+      expect(H.send).not.toHaveBeenCalled();
+      expect(input.value).toBe("");
+    } finally {
+      if (previous) vi.mocked(api).mockImplementation(previous);
+    }
+  });
+
+  it("opens the usage popover locally when submitting bare /usage directly", async () => {
+    renderPane();
+    expect(screen.queryByTestId("composer-plans-panel")).toBeNull();
+    typeAndSend("/usage");
+    await screen.findByTestId("composer-plans-panel");
+    expect(H.send).not.toHaveBeenCalled();
+  });
+
+  it("sends /usage with trailing text as a normal message", async () => {
+    renderPane();
+    typeAndSend("/usage details");
+    await waitFor(() => expect(H.send).toHaveBeenCalled());
+    expect(H.send).toHaveBeenCalledWith({
+      text: "/usage details",
+      attachments: [],
+    });
+    expect(screen.queryByTestId("composer-plans-panel")).toBeNull();
+  });
+
   it("posts to the root with no recipient from the root's own page", async () => {
     H.entries = [blockEntry(block({ id: "human-chat", text: "hi" }))];
     renderPane();

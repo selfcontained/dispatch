@@ -11,7 +11,15 @@ import type {
   EngineScope,
 } from "@dispatch/shared";
 import { Gauge } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 
 import { useDashboardContext } from "@/components/app/dashboard-context";
 import { type Agent } from "@/components/app/types";
@@ -64,6 +72,8 @@ export function withLiveUsage(
   };
 }
 
+export type ComposerUsageControl = { open: () => void };
+
 export function ComposerMeta({
   agentId,
   agent,
@@ -72,6 +82,7 @@ export function ComposerMeta({
   turnKey,
   enabledAgentTypes,
   modelControl,
+  usageControlRef,
 }: {
   /** Model and effort as the row's left anchor, when they live here. */
   modelControl?: ReactNode;
@@ -83,6 +94,7 @@ export function ComposerMeta({
   /** Changes when a turn starts or settles; the usage is read again then. */
   turnKey: string;
   enabledAgentTypes?: AgentType[];
+  usageControlRef?: Ref<ComposerUsageControl>;
 }): JSX.Element | null {
   const dashboard = useDashboardContext();
   const effectiveEnabled = enabledAgentTypes ?? dashboard?.enabledAgentTypes;
@@ -132,6 +144,7 @@ export function ComposerMeta({
               requestedScope={agent.engineScope}
               quota={agent.status === "running" ? usage?.quota : undefined}
               refreshSession={agent.status === "running" ? refresh : undefined}
+              controlRef={usageControlRef}
             />
           </div>
           {/* The runner ends the row; a single-runner setup needs no slot. */}
@@ -146,7 +159,10 @@ export function ComposerMeta({
         </>
       ) : (
         <div className="composer-usage-controls flex shrink-0 items-center gap-2">
-          <PlansChip visibleEngines={visibleEngines} />
+          <PlansChip
+            visibleEngines={visibleEngines}
+            controlRef={usageControlRef}
+          />
         </div>
       )}
     </div>
@@ -214,11 +230,13 @@ function PlansChip({
   requestedScope,
   quota,
   refreshSession,
+  controlRef,
 }: {
   visibleEngines: ProviderPlan["engine"][];
   requestedScope?: EngineScope;
   quota?: AgentUsageResponse["quota"];
   refreshSession?: () => void;
+  controlRef?: Ref<ComposerUsageControl>;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
   // Read once on mount (including a closed chip), then use the shared cache.
@@ -226,6 +244,23 @@ function PlansChip({
   const scope = useDefaultEngineScope(requestedScope);
   const plans = useScopedProviderUsage(scope, true, open);
   const { isStale, refetch } = plans;
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      setOpen(next);
+      // A quota push can land after the last turn's usage was read.
+      if (next) void refreshSession?.();
+      // Preserve the old open-time stale refresh without forcing a provider read.
+      if (next && plans.configured !== false && isStale) void refetch();
+    },
+    [isStale, plans.configured, refetch, refreshSession]
+  );
+  useImperativeHandle(
+    controlRef,
+    () => ({
+      open: () => handleOpenChange(true),
+    }),
+    [handleOpenChange]
+  );
   const now = useNow(true);
   const account = plans.data?.providers.find((p) => p.engine === quota?.engine);
   const expiring =
@@ -238,16 +273,7 @@ function PlansChip({
     ? "Usage · Codex reset credit expires within seven days"
     : "Usage";
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        // A quota push can land after the last turn's usage was read.
-        if (next) void refreshSession?.();
-        // Preserve the old open-time stale refresh without forcing a provider read.
-        if (next && plans.configured !== false && isStale) void refetch();
-      }}
-    >
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <Hint label={chipLabel}>
           <Button
