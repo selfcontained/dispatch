@@ -315,6 +315,9 @@ function PlansChip({
       <PopoverContent
         align="end"
         side="top"
+        onInteractOutside={() => {
+          returnFocus.current = null;
+        }}
         onCloseAutoFocus={(event) => {
           const target = returnFocus.current;
           returnFocus.current = null;

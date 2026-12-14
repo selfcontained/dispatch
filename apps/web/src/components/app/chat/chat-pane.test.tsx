@@ -660,6 +660,30 @@ describe("ChatPane", () => {
     );
     expect(document.activeElement).toBe(input);
 
+    // Clicking an outside input while open does not pull focus back to composer
+    const outsideInput = document.createElement("input");
+    document.body.appendChild(outsideInput);
+    try {
+      input.focus();
+      fireEvent.change(input, {
+        target: { value: "/usage", selectionStart: 6 },
+      });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await screen.findByTestId("composer-plans-panel");
+      // Wait a tick for Radix's outside pointerdown listener to attach.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      fireEvent.pointerDown(outsideInput);
+      outsideInput.focus();
+      await waitFor(() =>
+        expect(screen.queryByTestId("composer-plans-panel")).toBeNull()
+      );
+      expect(document.activeElement).toBe(outsideInput);
+    } finally {
+      outsideInput.remove();
+    }
+
     // Clicking the Usage chip directly keeps focus return on the trigger
     const chip = screen.getByTestId("composer-plans-chip");
     chip.focus();
