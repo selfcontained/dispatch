@@ -6,6 +6,7 @@ import { HOST_SESSION_PROTOCOL_VERSION } from "@dispatch/runner-protocol/host";
 import { profileFilesLabel } from "../embedding.js";
 import { sessionCommandId } from "@dispatch/runner-protocol";
 import { applyLaunchEffort } from "./launch-effort.js";
+import { applyLaunchSpeed } from "./launch-speed.js";
 import { firstPromptContext } from "./first-prompt.js";
 import type { HostSearchPath } from "./types.js";
 /**
@@ -883,6 +884,21 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
               logger.warn(
                 { agentId, effort: launch.effort, err: String(err) },
                 "host: saved effort is unavailable; keeping engine settings on resume"
+              ),
+          }
+        : undefined
+    );
+    await applyLaunchSpeed(
+      driver,
+      agentId,
+      launch.engine,
+      launch.speed,
+      resume
+        ? {
+            onError: (err) =>
+              logger.warn(
+                { agentId, speed: launch.speed, err: String(err) },
+                "host: saved speed is unavailable; keeping engine settings on resume"
               ),
           }
         : undefined

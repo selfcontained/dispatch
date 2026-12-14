@@ -1220,6 +1220,13 @@
           "effort": {
             "nullable": "string"
           },
+          "speed": {
+            "optional": {
+              "nullable": {
+                "literal": ["standard", "fast", "ultrafast"]
+              }
+            }
+          },
           "access": {
             "literal": ["full", "default"]
           },

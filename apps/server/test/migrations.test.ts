@@ -75,6 +75,8 @@ describe("block_reactions uniqueness migration", () => {
 
 /** Rewinds task migrations, which depend on projects and agents, so older eras can replay. */
 async function dropTasks(): Promise<void> {
+  await pool.query("ALTER TABLE agents DROP COLUMN IF EXISTS speed");
+  await pool.query("DELETE FROM pgmigrations WHERE name = '0077_agent_speed'");
   await pool.query("DROP TABLE IF EXISTS pending_archive_cleanups");
   await pool.query(
     "DELETE FROM pgmigrations WHERE name = '0076_pending_archive_cleanups'"

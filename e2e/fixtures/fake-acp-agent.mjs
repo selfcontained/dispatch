@@ -153,34 +153,58 @@ const fixtureDefaults = {
   thought_level: "high",
 };
 // Only the second Codex model advertises speed and extended effort.
-function codexOptions(sessionId) {
-  if (ENGINE !== "codex" || modelBySession.get(sessionId) !== "other-model")
-    return [];
+// Opt-in FAKE_ACP_INITIAL_SPEED ("on" | "off") lets tests simulate an engine
+// whose CLI config starts sessions on Fast (for both Codex and Claude).
+function engineSpeedOptions(sessionId) {
+  const initialSpeed = process.env.FAKE_ACP_INITIAL_SPEED;
   const settings = settingsBySession.get(sessionId);
-  return [
-    {
-      id: "reasoning_effort",
-      name: "Effort",
-      type: "select",
-      category: "thought_level",
-      currentValue: settings?.reasoning_effort ?? "medium",
-      options: [
-        { value: "medium", name: "Medium" },
-        { value: "persistent", name: "Persistent" },
-      ],
-    },
-    {
-      id: "fast-mode",
-      name: "Fast mode",
-      type: "select",
-      category: "speed",
-      currentValue: settings?.["fast-mode"] ?? "off",
-      options: [
-        { value: "off", name: "Off" },
-        { value: "on", name: "On" },
-      ],
-    },
-  ];
+  if (ENGINE === "codex" && modelBySession.get(sessionId) === "other-model") {
+    return [
+      {
+        id: "reasoning_effort",
+        name: "Effort",
+        type: "select",
+        category: "thought_level",
+        currentValue: settings?.reasoning_effort ?? "medium",
+        options: [
+          { value: "medium", name: "Medium" },
+          { value: "persistent", name: "Persistent" },
+        ],
+      },
+      {
+        id: "fast-mode",
+        name: "Fast mode",
+        type: "select",
+        category: "speed",
+        currentValue:
+          settings?.["fast-mode"] ?? (initialSpeed === "on" ? "on" : "off"),
+        options: [
+          { value: "off", name: "Off" },
+          { value: "on", name: "On" },
+        ],
+      },
+    ];
+  }
+  if (
+    ENGINE === "claude" &&
+    initialSpeed &&
+    modelBySession.get(sessionId) === "other-model"
+  ) {
+    return [
+      {
+        id: "fast",
+        name: "Fast mode",
+        type: "select",
+        category: "speed",
+        currentValue: settings?.fast ?? (initialSpeed === "on" ? "on" : "off"),
+        options: [
+          { value: "off", name: "Off" },
+          { value: "on", name: "On" },
+        ],
+      },
+    ];
+  }
+  return [];
 }
 const configOptions = (sessionId) =>
   ENGINE === "antigravity"
@@ -199,7 +223,7 @@ const configOptions = (sessionId) =>
     : PROFILE.model
       ? [
           MODEL_OPTION(modelBySession.get(sessionId) ?? "default-model"),
-          ...codexOptions(sessionId),
+          ...engineSpeedOptions(sessionId),
         ]
       : [];
 
@@ -272,7 +296,8 @@ const agent = {
   async setSessionConfigOption(params) {
     if (
       ENGINE === "antigravity" ||
-      (ENGINE === "codex" && params.configId !== "model")
+      (ENGINE === "codex" && params.configId !== "model") ||
+      (ENGINE === "claude" && params.configId === "fast")
     ) {
       const option = configOptions(params.sessionId).find(
         (item) => item.id === params.configId

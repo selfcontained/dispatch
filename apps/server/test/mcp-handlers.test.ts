@@ -1759,6 +1759,55 @@ describe("createMcpHandlers", () => {
       }
     );
 
+    it("defaults launch_agent speed to standard, passes explicit speed, and rejects unsupported tiers", async () => {
+      deps.agentManager.getAgent.mockResolvedValue({
+        ...(await deps.agentManager.getAgent()),
+        type: "codex",
+        fullAccess: true,
+        speed: "fast",
+      });
+      await handlers.launchAgent("agt_test1", {
+        name: "default-speed",
+        prompt: "w",
+        type: "codex",
+      });
+      expect(lastLaunch()[0]).toMatchObject({ speed: null });
+
+      await handlers.launchAgent("agt_test1", {
+        name: "fast-child",
+        prompt: "w",
+        type: "codex",
+        speed: "fast",
+      });
+      expect(lastLaunch()[0]).toMatchObject({ speed: "fast" });
+
+      await handlers.launchAgent("agt_test1", {
+        name: "standard-child",
+        prompt: "w",
+        type: "claude",
+        speed: "standard",
+      });
+      expect(lastLaunch()[0]).toMatchObject({ speed: null });
+
+      await expect(
+        handlers.launchAgent("agt_test1", {
+          name: "bad-claude-ultra",
+          prompt: "w",
+          type: "claude",
+          speed: "ultrafast",
+        })
+      ).rejects.toThrow('claude does not support speed "ultrafast"');
+
+      await expect(
+        handlers.launchAgent("agt_test1", {
+          name: "bad-opencode-fast",
+          prompt: "w",
+          type: "opencode",
+          speed: "fast",
+        })
+      ).rejects.toThrow('opencode does not support speed "fast"');
+    });
+
     it.each(callers)(
       "%s caller: a project template's directory cannot be overridden",
       async (_caller, cwd) => {

@@ -32,6 +32,9 @@ export type McpInventory = NonNullable<McpInventoryResult["inventory"]>;
 /** An engine effort level, as the engine names it. */
 export type Effort = string;
 
+/** Launch speed tier; omitted or null means standard speed. */
+export type Speed = "standard" | "fast" | "ultrafast";
+
 /** The `errorKind` a turn carries when the engine's sign-in has lapsed. */
 export const AUTHENTICATION_REQUIRED = "authentication_required";
 

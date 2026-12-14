@@ -8,6 +8,7 @@
  * that both sides genuinely have to agree on.
  */
 export {
+  AGENT_SPEEDS,
   AGENT_TYPES,
   CLI_AGENT_TYPES,
   isAgentType,
@@ -22,6 +23,7 @@ export {
 export { compareLooseVersions } from "@dispatch/runner-protocol/version-order";
 export type {
   AgentArchivePreview,
+  AgentSpeed,
   AgentType,
   AgentWorktreeStatus,
   CliAgentType,

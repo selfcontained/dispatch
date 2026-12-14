@@ -7,6 +7,7 @@
   "exports": {
     "./cli": "./src/cli.ts",
     "./host/launch-effort": "./src/host/launch-effort.ts",
+    "./host/launch-speed": "./src/host/launch-speed.ts",
     "./host/main": "./src/host/main.ts",
     "./host/prompt-images": "./src/host/prompt-images.ts",
     "./host/mcp-inventory": "./src/host/mcp-inventory.ts",

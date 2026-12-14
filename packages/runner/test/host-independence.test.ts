@@ -69,6 +69,7 @@ it("reaches no Dispatch module", () => {
     "host/host-command.ts",
     "host/host-env.ts",
     "host/launch-effort.ts",
+    "host/launch-speed.ts",
     "host/main.ts",
     "host/mcp-inventory.ts",
     "host/opencode-instructions.ts",

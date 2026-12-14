@@ -485,4 +485,77 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       }
     }
   });
+
+  it("defaults fresh Claude and Codex sessions to standard speed and honors explicit fast launches", async () => {
+    const { runtime } = runtimeWith(stateRoot, () => 0);
+    const ids: string[] = [];
+    try {
+      for (const [engine, speedId] of [
+        ["codex", "fast-mode"],
+        ["claude", "fast"],
+      ] as const) {
+        const standardId = `agt_speed_std_${engine}`;
+        ids.push(standardId);
+        await runtime.launch({
+          ...launchFor(standardId, cwd),
+          engine,
+          model: "other-model",
+          env: { FAKE_ACP_INITIAL_SPEED: "on" },
+        });
+        expect(runtime.getConfigOptions(standardId)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              id: speedId,
+              category: "speed",
+              current: "off",
+            }),
+          ])
+        );
+        // Changing speed mid-session still works.
+        const toggled = await runtime.setConfigOption(
+          standardId,
+          speedId,
+          "on"
+        );
+        expect(toggled).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id: speedId, current: "on" }),
+          ])
+        );
+
+        const fastId = `agt_speed_fast_${engine}`;
+        ids.push(fastId);
+        await runtime.launch({
+          ...launchFor(fastId, cwd),
+          engine,
+          model: "other-model",
+          speed: "fast",
+          env: { FAKE_ACP_INITIAL_SPEED: "off" },
+        });
+        expect(runtime.getConfigOptions(fastId)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              id: speedId,
+              category: "speed",
+              current: "on",
+            }),
+          ])
+        );
+
+        const unsupportedId = `agt_speed_unsupported_${engine}`;
+        ids.push(unsupportedId);
+        await expect(
+          runtime.launch({
+            ...launchFor(unsupportedId, cwd),
+            engine,
+            model: "default-model",
+            speed: "fast",
+            env: { FAKE_ACP_INITIAL_SPEED: "off" },
+          })
+        ).rejects.toThrow(`${engine} does not support speed "fast"`);
+      }
+    } finally {
+      for (const id of ids) await runtime.stop(id, true).catch(() => {});
+    }
+  });
 });

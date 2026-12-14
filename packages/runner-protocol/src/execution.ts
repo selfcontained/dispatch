@@ -1,4 +1,5 @@
 import { validBranch } from "./checkout.js";
+import type { Speed } from "./host.js";
 
 /** Inline first-text budget; larger launches use a private file. */
 export const MAX_INLINE_FIRST_TEXT_BYTES = 64 * 1024;
@@ -29,6 +30,7 @@ export type RemoteLaunch = {
   fullAccess?: boolean;
   model: string | null;
   effort?: string | null;
+  speed?: Speed | null;
   systemPrompt: string | null;
   firstText?: string | null;
   /**

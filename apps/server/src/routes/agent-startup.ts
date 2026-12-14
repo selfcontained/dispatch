@@ -16,6 +16,7 @@ export type CreateAgentBody = {
   agentType?: unknown;
   model?: unknown;
   effort?: unknown;
+  speed?: unknown;
   cwd?: unknown;
   agentArgs?: unknown;
   codexArgs?: unknown;

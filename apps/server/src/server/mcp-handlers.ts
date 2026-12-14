@@ -3,6 +3,7 @@ import {
   resolveMcpRunnerTarget,
 } from "../runners/mcp-launch-target.js";
 import { validateAgentEffort } from "../shared/agent-effort.js";
+import { validateAgentSpeed } from "../shared/agent-speed.js";
 import path from "node:path";
 import {
   createPublishedFilesDirectory,
@@ -551,6 +552,7 @@ async function handleLaunchAgent(
         : {}),
       ...(input.model ? { model: input.model } : {}),
       effort: input.effort,
+      speed: input.speed,
     });
     return {
       personaType: "review",
@@ -663,6 +665,10 @@ async function handleLaunchAgent(
     model,
     scope
   );
+  const speed = validateAgentSpeed(
+    agentType as (typeof CLI_AGENT_TYPES)[number],
+    input.speed
+  );
 
   // Launching a template is a request for the template's own instructions —
   // without this the caller's short prompt was the agent's entire prompt and
@@ -699,6 +705,7 @@ async function handleLaunchAgent(
     fullAccess,
     model,
     effort,
+    speed,
     useWorktree,
     createNewBranch,
     baseBranch,

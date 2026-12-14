@@ -1140,6 +1140,7 @@ export async function createSessionSupervisor(
         ...(owner !== null && { owner }),
         model: request.model,
         effort: request.effort,
+        ...(request.speed != null && { speed: request.speed }),
         fullAccess: request.access === "full",
         resumeSessionId: request.resume,
         systemPrompt: request.systemText,
