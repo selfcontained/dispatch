@@ -16,6 +16,7 @@ import {
   useEffect,
   useImperativeHandle,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
   type Ref,
@@ -239,6 +240,7 @@ function PlansChip({
   controlRef?: Ref<ComposerUsageControl>;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
+  const returnFocus = useRef<HTMLElement | null>(null);
   // Read once on mount (including a closed chip), then use the shared cache.
   // No network polling: the local clock alone keeps expiry reminders current.
   const scope = useDefaultEngineScope(requestedScope);
@@ -257,7 +259,13 @@ function PlansChip({
   useImperativeHandle(
     controlRef,
     () => ({
-      open: () => handleOpenChange(true),
+      open: () => {
+        returnFocus.current =
+          document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null;
+        handleOpenChange(true);
+      },
     }),
     [handleOpenChange]
   );
@@ -273,7 +281,13 @@ function PlansChip({
     ? "Usage · Codex reset credit expires within seven days"
     : "Usage";
   return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) returnFocus.current = null;
+        handleOpenChange(next);
+      }}
+    >
       <PopoverTrigger asChild>
         <Hint label={chipLabel}>
           <Button
@@ -301,6 +315,14 @@ function PlansChip({
       <PopoverContent
         align="end"
         side="top"
+        onCloseAutoFocus={(event) => {
+          const target = returnFocus.current;
+          returnFocus.current = null;
+          if (target) {
+            event.preventDefault();
+            target.focus({ preventScroll: true });
+          }
+        }}
         className={cn(
           PANEL_CLASSES,
           "w-[calc(100vw-0.5rem)] p-2.5 space-y-3 sm:w-[29.5rem] sm:p-3"

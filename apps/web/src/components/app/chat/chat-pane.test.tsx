@@ -594,6 +594,7 @@ describe("ChatPane", () => {
       expect(allText.filter((text) => text.includes("/usage"))).toHaveLength(1);
       expect(allText.some((text) => text.includes("Engine usage"))).toBe(false);
 
+      input.focus();
       fireEvent.change(input, { target: { value: "/us", selectionStart: 3 } });
       const usageOptions = screen.getAllByTestId("slash-option");
       expect(usageOptions).toHaveLength(1);
@@ -601,20 +602,74 @@ describe("ChatPane", () => {
       expect(usageOptions[0]!.textContent).toContain("Dispatch");
 
       fireEvent.keyDown(input, { key: "Enter" });
-      await screen.findByTestId("composer-plans-panel");
+      const panel = await screen.findByTestId("composer-plans-panel");
       expect(H.send).not.toHaveBeenCalled();
       expect(input.value).toBe("");
+
+      fireEvent.keyDown(panel, { key: "Escape" });
+      await waitFor(() =>
+        expect(screen.queryByTestId("composer-plans-panel")).toBeNull()
+      );
+      expect(document.activeElement).toBe(input);
     } finally {
       if (previous) vi.mocked(api).mockImplementation(previous);
     }
   });
 
-  it("opens the usage popover locally when submitting bare /usage directly", async () => {
+  it("keeps the usage popover open on direct /usage submit and restores composer focus on Escape", async () => {
     renderPane();
+    const input = screen.getByTestId(
+      "chat-composer-input"
+    ) as HTMLTextAreaElement;
     expect(screen.queryByTestId("composer-plans-panel")).toBeNull();
-    typeAndSend("/usage");
-    await screen.findByTestId("composer-plans-panel");
+
+    // Direct submit via Enter (menu dismissed)
+    input.focus();
+    fireEvent.change(input, { target: { value: "/usage", selectionStart: 6 } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    let panel = await screen.findByTestId("composer-plans-panel");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("composer-plans-panel")).toBe(panel);
     expect(H.send).not.toHaveBeenCalled();
+    expect(input.value).toBe("");
+    fireEvent.keyDown(panel, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("composer-plans-panel")).toBeNull()
+    );
+    expect(document.activeElement).toBe(input);
+
+    // Direct submit via Send button
+    fireEvent.change(input, { target: { value: "/usage", selectionStart: 6 } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    const send = screen.getByTestId("chat-composer-send");
+    send.focus();
+    fireEvent.click(send);
+    panel = await screen.findByTestId("composer-plans-panel");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("composer-plans-panel")).toBe(panel);
+    expect(H.send).not.toHaveBeenCalled();
+    expect(input.value).toBe("");
+    fireEvent.keyDown(panel, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("composer-plans-panel")).toBeNull()
+    );
+    expect(document.activeElement).toBe(input);
+
+    // Clicking the Usage chip directly keeps focus return on the trigger
+    const chip = screen.getByTestId("composer-plans-chip");
+    chip.focus();
+    fireEvent.click(chip);
+    panel = await screen.findByTestId("composer-plans-panel");
+    fireEvent.keyDown(panel, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("composer-plans-panel")).toBeNull()
+    );
+    expect(document.activeElement).toBe(chip);
   });
 
   it("sends /usage with trailing text as a normal message", async () => {
