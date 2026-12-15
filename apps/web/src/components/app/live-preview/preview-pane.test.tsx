@@ -13,7 +13,7 @@ import { api } from "@/lib/api";
 import { feedbackText } from "./feedback";
 import { openPreviewWindow, windowPreview } from "./window";
 import { PreviewPane } from "./preview-pane";
-import { readInspection } from "./inspect";
+import { connectInspector, readInspection } from "./inspect";
 import { OpenPreview, previewUrl } from "./target";
 
 vi.mock("@/lib/api", async (original) => ({
@@ -111,6 +111,32 @@ it("rejects unsafe targets and accepts only bounded context for the preview orig
   expect(JSON.stringify(result)).not.toMatch(/secret|private|attacker/);
 });
 
+it("keeps the shadow host in both locators when picking in an iframe", async () => {
+  const { container } = render(<iframe src="/shop" />);
+  const frame = container.querySelector("iframe")!;
+  const doc = frame.contentDocument!;
+  const host = doc.createElement("div");
+  host.setAttribute("data-testid", "shipping");
+  doc.append(host);
+  const root = host.attachShadow({ mode: "open" });
+  expect(root).not.toBeInstanceOf(ShadowRoot);
+  const save = doc.createElement("button");
+  save.setAttribute("data-testid", "save");
+  root.append(save);
+  // jsdom gives the iframe its own realm but has no layout or hit testing.
+  doc.elementFromPoint = () => host;
+  root.elementFromPoint = () => save;
+  save.getBoundingClientRect = () => new DOMRect(5, 5, 80, 30);
+
+  const inspector = connectInspector(frame, location.origin, vi.fn());
+  const result = await inspector.pick({ x: 10, y: 10 }, true);
+  inspector.close();
+  expect(result?.element).toMatchObject({
+    selector: "[data-testid='shipping'] >>> [data-testid='save']",
+    xpath: "//*[@data-testid='shipping'] >>> //*[@data-testid='save']",
+  });
+});
+
 function setup() {
   const client = new QueryClient({
     defaultOptions: { mutations: { retry: false } },
@@ -170,6 +196,36 @@ it("keeps the frame mounted, edits and deletes a note and disables sending to a 
   fireEvent.click(button("Delete note"));
   expect(screen.queryByRole("button", { name: "Edit note 1" })).toBeNull();
   expect(api).not.toHaveBeenCalled();
+});
+
+it("retires markers after a keyboard scroll inside the frame and keeps the note editable", async () => {
+  const { frame, layer } = setup();
+  const doc = frame.contentDocument!;
+  const scroller = doc.createElement("main");
+  doc.append(scroller);
+  await add(layer, "Check the totals");
+  button("Edit note 1");
+  fireEvent.keyDown(layer, { key: "Escape" });
+  fireEvent.keyDown(scroller, { key: "PageDown" });
+  fireEvent.scroll(scroller, { bubbles: false });
+  fireEvent.click(button("Markup"));
+  expect(screen.queryByRole("button", { name: "Edit note 1" })).toBeNull();
+  fireEvent.click(button("Review 1 note"));
+  fireEvent.click(await screen.findByText("Check the totals"));
+  screen.getByDisplayValue("Check the totals");
+});
+
+it("keeps notes without reusing markers when frame interactions cannot be observed", async () => {
+  const { frame, layer } = setup();
+  await add(layer, "Check the totals");
+  const inaccessible = vi
+    .spyOn(frame, "contentDocument", "get")
+    .mockReturnValue(null);
+  fireEvent.click(button("Markup"));
+  inaccessible.mockRestore();
+  fireEvent.click(button("Markup"));
+  expect(screen.queryByRole("button", { name: "Edit note 1" })).toBeNull();
+  button("Review 1 note");
 });
 
 it("sends an optional introduction with all notes and retains the draft on retry", async () => {

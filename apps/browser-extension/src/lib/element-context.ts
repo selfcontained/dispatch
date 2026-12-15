@@ -142,12 +142,19 @@ function selectorWithinRoot(element: Element, root: ParentNode): string {
   }
 }
 
+function isShadowRoot(root: Node): root is ShadowRoot {
+  // An inspected iframe has its own ShadowRoot constructor.
+  const Root =
+    root.ownerDocument?.defaultView?.ShadowRoot ?? globalThis.ShadowRoot;
+  return !!Root && root instanceof Root;
+}
+
 export function buildSelector(element: Element): string {
   const root = element.getRootNode();
   const selectorRoot = root as ParentNode;
   const localSelector = selectorWithinRoot(element, selectorRoot);
 
-  if (typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot) {
+  if (isShadowRoot(root)) {
     // CSS selectors cannot cross a shadow boundary. Use the familiar `>>>`
     // separator to preserve a readable host-to-descendant path for the agent.
     return `${buildSelector(root.host)} >>> ${localSelector}`;
@@ -219,10 +226,9 @@ function xpathWithinRoot(element: Element, root: ParentNode): string {
 export function buildXPath(element: Element): string {
   const root = element.getRootNode();
   const localXPath = xpathWithinRoot(element, root as ParentNode);
-  const result =
-    typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot
-      ? `${buildXPath(root.host)} >>> ${localXPath}`
-      : localXPath;
+  const result = isShadowRoot(root)
+    ? `${buildXPath(root.host)} >>> ${localXPath}`
+    : localXPath;
   return result.length <= MAX_XPATH_LENGTH
     ? result
     : absoluteXPathWithinRoot(element).slice(0, MAX_XPATH_LENGTH);

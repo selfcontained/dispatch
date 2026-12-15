@@ -217,6 +217,26 @@ export function PreviewPane({
     return () => observer.disconnect();
   }, [frame]);
 
+  useEffect(() => {
+    if (markup || !frame || !notes.some((note) => note.view === view)) return;
+    const invalidate = () => setView((n) => n + 1);
+    const doc = frame.contentDocument;
+    if (!doc) {
+      // We can't observe keyboard navigation or scrolling across origins.
+      invalidate();
+      return;
+    }
+    frame.addEventListener("pointerenter", invalidate);
+    doc.addEventListener("focusin", invalidate);
+    // Scroll events from nested containers don't bubble.
+    doc.addEventListener("scroll", invalidate, true);
+    return () => {
+      frame.removeEventListener("pointerenter", invalidate);
+      doc.removeEventListener("focusin", invalidate);
+      doc.removeEventListener("scroll", invalidate, true);
+    };
+  }, [frame, markup, notes, view]);
+
   function edit(note: PreviewNote) {
     setList(false);
     setEditor(note);
@@ -324,10 +344,6 @@ export function PreviewPane({
           onLoad={() => {
             setView((n) => n + 1);
             setState("ready");
-          }}
-          onPointerEnter={() => {
-            if (!markup && notes.some((note) => note.view === view))
-              setView((n) => n + 1);
           }}
           onError={() => setState("failed")}
         />
