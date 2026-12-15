@@ -21,39 +21,37 @@ export function BackgroundActivity({
   const label = backgroundLabel(entry);
   const Icon = open ? X : ChevronRight;
   return (
-    <>
-      <RowButton
-        aria-expanded={open}
-        aria-label={open ? "Close background turn" : "Inspect background turn"}
-        onClick={onToggle}
-        className="min-w-0 rounded-none rounded-t-lg px-3 py-2 text-body-sm"
+    <RowButton
+      data-background-activity=""
+      aria-expanded={open}
+      aria-label={open ? "Close background turn" : "Inspect background turn"}
+      onClick={onToggle}
+      className="min-w-0 rounded-none rounded-t-lg border-b border-border-subtle px-3 py-2 text-body-sm"
+    >
+      <span
+        className="flex w-3 shrink-0 items-center justify-center leading-none"
+        aria-hidden="true"
       >
-        <span
-          className="flex w-3 shrink-0 items-center justify-center leading-none"
-          aria-hidden="true"
-        >
-          {trace ? (
-            <TurnGlyph
-              summary={{ done: false, failed: false, interrupted: false }}
-            />
-          ) : (
-            <Clock className="size-3 text-muted-foreground" />
-          )}
+        {trace ? (
+          <TurnGlyph
+            summary={{ done: false, failed: false, interrupted: false }}
+          />
+        ) : (
+          <Clock className="size-3 text-muted-foreground" />
+        )}
+      </span>
+      <span className="min-w-0 flex-1 truncate">
+        <span className="font-medium">{label}</span>
+        <span className="text-muted-foreground">
+          {" "}
+          ·{" "}
+          {trace
+            ? runningTurnVerb(trace.steps, undefined, trace.lastProgressAt)
+            : "Close activity"}
         </span>
-        <span className="min-w-0 flex-1 truncate">
-          <span className="font-medium">{label}</span>
-          <span className="text-muted-foreground">
-            {" "}
-            ·{" "}
-            {trace
-              ? runningTurnVerb(trace.steps, undefined, trace.lastProgressAt)
-              : "Close activity"}
-          </span>
-        </span>
-        {trace && <LiveDuration startedAt={trace.startedAt} />}
-        <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-      </RowButton>
-      <div className="mx-2 border-b border-border-subtle" />
-    </>
+      </span>
+      {trace && <LiveDuration startedAt={trace.startedAt} />}
+      <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+    </RowButton>
   );
 }

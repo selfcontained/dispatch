@@ -2113,7 +2113,9 @@ it("keeps a reader's place during background work and supports temporary inspect
   fireEvent.click(
     screen.getByRole("button", { name: "Inspect background turn" })
   );
-  expect(document.querySelector('[data-chat-entry-id="quiet"]')).toBeTruthy();
+  const revealed = document.querySelector('[data-chat-entry-id="quiet"]');
+  expect(revealed?.hasAttribute("data-jump-flash")).toBe(true);
+  expect(revealed?.classList.contains("animate-chat-enter")).toBe(false);
   fireEvent.click(
     screen.getByRole("button", { name: "Close background turn" })
   );

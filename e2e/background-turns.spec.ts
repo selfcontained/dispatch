@@ -150,13 +150,22 @@ test("a scheduled delivery stays inspectable and its explicit result survives re
     body: await page.screenshot(),
     contentType: "image/png",
   });
+  const beforeInspection = await inspect.boundingBox();
   await inspect.click();
   await expect(scroll).toContainText(progress);
+  const close = page.getByRole("button", { name: "Close background turn" });
+  // A tap on the activity row must not expand the idle editor or move
+  // the close button away from where the reader tapped.
+  const composer = page.getByTestId("chat-composer");
+  await expect(composer.getByTestId("chat-composer-controls")).toBeHidden();
+  expect(await close.boundingBox()).toEqual(beforeInspection);
   await testInfo.attach("scheduled inspection", {
     body: await page.screenshot(),
     contentType: "image/png",
   });
-  await page.getByRole("button", { name: "Close background turn" }).click();
+  await close.click();
+  await page.getByTestId("chat-composer-input").click();
+  await expect(composer.getByTestId("chat-composer-controls")).toBeVisible();
   // Closing the disclosure can transiently unmount its button. Verify the
   // final answer was recorded before asserting it stayed out of the feed.
   await expect

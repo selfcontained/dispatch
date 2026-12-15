@@ -26,7 +26,10 @@ import {
   foldAttachments,
 } from "@/components/app/chat/turn/turn-attachments";
 import { isTurnEntry } from "@/components/app/chat/turn/trace";
-import { isEmptySuccessfulTurn } from "@/components/app/chat/turn/visible-feed";
+import {
+  backgroundLabel,
+  isEmptySuccessfulTurn,
+} from "@/components/app/chat/turn/visible-feed";
 
 import { ChatRowStateContext, type ChatRowState } from "./chat-row-state";
 import { useWindowedRows, WindowGap } from "./windowed-rows";
@@ -142,7 +145,12 @@ export function useEnteringEntries(
       // New here, and either newer than anything seen or sitting below a
       // row that was already here: a live arrival, wherever time put it.
       // Only a page of older rows lands above everything seen.
-      if (entry.at >= newestAtRef.current || afterSeen) {
+      // Revealing an existing background turn is not a new arrival. Its
+      // jump highlight would otherwise restart the fade when it ends.
+      if (
+        !backgroundLabel(entry) &&
+        (entry.at >= newestAtRef.current || afterSeen)
+      ) {
         entering.set(id, version);
       }
     } else {
