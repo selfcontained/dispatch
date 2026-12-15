@@ -1,8 +1,51 @@
-import { Code, H3, P, Section } from "./primitives";
+import { Code, CodeBlock, H3, P, Section } from "./primitives";
 
 export function BrowserFeedbackContent() {
   return (
     <>
+      <Section>
+        <H3>Live previews in chat</H3>
+        <P>
+          Tap the monitor or preview title to use the page alongside chat. The
+          external link icon opens the site in a new tab. The copy icon copies
+          its URL. On a phone, tap <strong>Full screen</strong> for more room
+          and <strong>Show chat</strong> to return. Tap the preview heading to
+          collapse or expand it above chat. On desktop, drag the divider or
+          toggle <strong>Chat</strong> for more space.
+        </P>
+        <P>
+          <strong>Pop out</strong> opens a separate Dispatch window or tab with
+          Markup. Each window keeps its own page and unsent notes. Use{" "}
+          <strong>Open site</strong> to visit the site directly, including when
+          it blocks embedding. On small screens, both actions are under{" "}
+          <strong>Preview options</strong>.
+        </P>
+        <P>
+          Toggle <strong>Markup</strong> to select an element, pin a point, or
+          drag a box. Save each note. Turn Markup off to interact with the page
+          again. The note count opens all saved notes, including ones from
+          previous views. Add an optional message beside the note count to
+          introduce the whole batch. <strong>Send</strong> posts it with the
+          notes to the preview’s author with the preview URL, viewport,
+          positions and available element details. Review the context in the
+          editor before sending. Send notes before switching agents, changing
+          previews, or leaving the workspace.
+        </P>
+        <P>
+          Same-origin pages and trusted Dispatch dev previews support element
+          picking. Other sites support pins and boxes. To enable picking on
+          another development site you control, download{" "}
+          <a href="/dispatch-preview.js" download className="underline">
+            dispatch-preview.js
+          </a>{" "}
+          into its public folder and include the script below in its preview
+          HTML. The specified Dispatch origin can read page text and selectors.
+          Keep this script out of production.
+        </P>
+        <CodeBlock>{`<script src="/dispatch-preview.js"
+  data-dispatch-origin="${window.location.origin}"></script>`}</CodeBlock>
+      </Section>
+
       <P>
         The Dispatch Browser Feedback extension lets you select an element on
         any web page, add a comment, and send it — along with bounded DOM

@@ -106,6 +106,8 @@ export type ChatPaneProps = {
   /** Opens the Changes tab on a file (a review finding's path). */
   onOpenPath?: (path: string, line: number | null) => void;
   isMobile: boolean;
+  /** A docked preview leaves too little feed for the pinned request. */
+  compact?: boolean;
 };
 
 /** Agent identity is separate from the stored stream location. */
@@ -498,6 +500,7 @@ export function ChatPane({
   openLightbox,
   onOpenPath,
   isMobile,
+  compact,
 }: ChatPaneProps): JSX.Element {
   // Every selected agent owns a home stream, independent of lineage.
   const rootId = agentId;
@@ -1417,7 +1420,7 @@ export function ChatPane({
         data-parent-mode={quiet}
       >
         <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {showLastMessage && (
+          {showLastMessage && !compact && (
             <div
               className="pointer-events-none absolute inset-x-0 top-0 z-raised"
               data-testid="request-context-overlay"

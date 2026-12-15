@@ -1,0 +1,385 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AttachmentList } from "../chat/chat-attachment-views";
+import { api } from "@/lib/api";
+import { feedbackText } from "./feedback";
+import { openPreviewWindow, windowPreview } from "./window";
+import { PreviewPane } from "./preview-pane";
+import { readInspection } from "./inspect";
+import { OpenPreview, previewUrl } from "./target";
+
+vi.mock("@/lib/api", async (original) => ({
+  ...(await original<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+}));
+
+const target = {
+  agentId: "child",
+  title: "Shop",
+  url: "/shop?token=private&view=list",
+};
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  vi.mocked(api).mockReset();
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("copies and links to the posted URL separately from opening its author's preview", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const open = vi.fn();
+  render(
+    <OpenPreview.Provider value={open}>
+      <AttachmentList
+        block={{
+          author: { kind: "agent", agentId: "child" },
+          toAgentId: "parent",
+          attachments: [
+            { type: "preview", url: target.url, title: target.title },
+          ],
+        }}
+        ctx={{ agentId: "parent", onOpenFile: vi.fn() }}
+      />
+    </OpenPreview.Provider>
+  );
+  const card = screen.getByRole("group", { name: "Shop" });
+  expect(
+    Array.from(card.querySelectorAll("button, a"), (element) =>
+      element.getAttribute("aria-label")
+    )
+  ).toEqual(["Preview here · Shop", "Open site in a new tab", "Copy link"]);
+  fireEvent.click(button("Copy link"));
+  await screen.findByRole("button", { name: "Copied" });
+  expect(writeText).toHaveBeenCalledWith(
+    new URL(target.url, location.origin).href
+  );
+  expect(screen.getByRole("link").getAttribute("target")).toBe("_blank");
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(button("Preview here · Shop"));
+  expect(open).toHaveBeenCalledWith(target);
+  expect(screen.getByRole("link").getAttribute("href")).toBe(target.url);
+});
+
+it("rejects unsafe targets and accepts only bounded context for the preview origin", () => {
+  for (const value of [
+    "//site",
+    "/\\site",
+    "javascript:alert(0)",
+    "data:text/html,test",
+    "https://user:pass@example.test",
+  ])
+    expect(previewUrl(value)).toBeNull();
+  const raw = {
+    url: "https://shop.test/cart?token=secret&order=1",
+    scroll: { x: 0, y: 5 },
+    rect: { x: 1, y: 2, width: 3, height: 4 },
+    element: {
+      tagName: "button",
+      selector: "#pay",
+      xpath: "//button",
+      role: null,
+      accessibleName: null,
+      text: "a".repeat(500),
+      outerHTML: "<input value='private'>",
+    },
+    to: "attacker",
+  };
+  expect(readInspection(raw, "https://other.test")).toBeNull();
+  const result = readInspection(raw, "https://shop.test");
+  expect(result?.element?.text).toHaveLength(240);
+  expect(result?.url).toContain("order=1");
+  expect(JSON.stringify(result)).not.toMatch(/secret|private|attacker/);
+});
+
+function setup() {
+  const client = new QueryClient({
+    defaultOptions: { mutations: { retry: false } },
+  });
+  const close = vi.fn();
+  const renderPane = (running = true) => (
+    <QueryClientProvider client={client}>
+      <PreviewPane
+        target={target}
+        agentName="Child"
+        running={running}
+        onClose={close}
+        viewControl={null}
+      />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(renderPane());
+  const frame = screen.getByTitle("Live preview of Shop") as HTMLIFrameElement;
+  expect(button("Markup").hasAttribute("disabled")).toBe(true);
+  fireEvent.load(frame);
+  fireEvent.click(button("Markup"));
+  const layer = button(/Mark preview/);
+  return { frame, layer, close, stop: () => rerender(renderPane(false)) };
+}
+
+async function add(layer: HTMLElement, text: string) {
+  Object.defineProperties(layer, {
+    clientWidth: { value: 400 },
+    clientHeight: { value: 300 },
+  });
+  fireEvent.keyDown(layer, { key: "Enter" });
+  const input = await screen.findByRole("textbox", { name: "Note" });
+  expect(button("Save note").hasAttribute("disabled")).toBe(true);
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.click(button("Save note"));
+}
+
+it("keeps the frame mounted, edits and deletes a note and disables sending to a stopped agent", async () => {
+  const { frame, layer, stop } = setup();
+  await add(layer, "First");
+  expect(screen.queryByText("Child")).toBeNull();
+  expect(screen.queryByText("Agent stopped")).toBeNull();
+  fireEvent.click(button("Markup"));
+  expect(screen.queryByRole("button", { name: /Mark preview/ })).toBeNull();
+  expect(screen.getByTitle("Live preview of Shop")).toBe(frame);
+  fireEvent.click(button("Markup"));
+  fireEvent.click(button("Edit note 1"));
+  fireEvent.change(screen.getByDisplayValue("First"), {
+    target: { value: "Changed" },
+  });
+  fireEvent.click(button("Save note"));
+  stop();
+  screen.getByText("Agent stopped");
+  expect(button("Send feedback to Child").hasAttribute("disabled")).toBe(true);
+  fireEvent.click(button("Edit note 1"));
+  screen.getByDisplayValue("Changed");
+  fireEvent.click(button("Delete note"));
+  expect(screen.queryByRole("button", { name: "Edit note 1" })).toBeNull();
+  expect(api).not.toHaveBeenCalled();
+});
+
+it("sends an optional introduction with all notes and retains the draft on retry", async () => {
+  const { layer } = setup();
+  await add(layer, "Move @parent");
+  const message = screen.getByRole("textbox", {
+    name: "Optional message for this batch",
+  });
+  const intro = "  Start with mobile.\nAsk @parent for context.  ";
+  fireEvent.change(message, { target: { value: intro } });
+  await add(layer, "Increase contrast");
+  vi.mocked(api)
+    .mockResolvedValueOnce({ file: { id: 7 } })
+    .mockRejectedValueOnce(new TypeError("lost response"))
+    .mockResolvedValueOnce({ held: true, delivered: null });
+  fireEvent.click(button("Send feedback to Child"));
+  await screen.findByText("Couldn’t confirm the post.");
+  expect((message as HTMLTextAreaElement).value).toBe(intro);
+  fireEvent.click(button("Send feedback to Child"));
+  await screen.findByText("Feedback queued");
+  const [upload, first, retry] = vi.mocked(api).mock.calls;
+  expect(upload[0]).toBe("/api/v1/agents/child/files");
+  const file = (upload[1]?.body as FormData).get("file") as File;
+  const evidence = JSON.parse(await file.text());
+  expect(evidence.previewUrl).not.toContain("private");
+  expect(feedbackText(evidence.notes, "  \n ")).toBe(
+    "Live preview feedback\n\n1. Move @\u200bparent\n\n2. Increase contrast"
+  );
+  expect(evidence.notes[0]).toMatchObject({
+    number: 1,
+    note: "Move @parent",
+    viewport: { width: 400, height: 300 },
+  });
+  expect(first).toEqual(retry);
+  expect(first[0]).toBe("/api/v1/streams/child/blocks");
+  expect(JSON.parse(String(first[1]?.body))).toMatchObject({
+    to: "child",
+    text: "Live preview feedback\n\nStart with mobile.\nAsk @\u200bparent for context.\n\n1. Move @\u200bparent\n\n2. Increase contrast",
+    attachments: [{ fileId: 7 }],
+  });
+  await waitFor(() =>
+    expect(button("Markup").getAttribute("aria-pressed")).toBe("false")
+  );
+  fireEvent.click(button("Markup"));
+  await add(button(/Mark preview/), "Next batch");
+  expect(
+    (
+      screen.getByRole("textbox", {
+        name: "Optional message for this batch",
+      }) as HTMLTextAreaElement
+    ).value
+  ).toBe("");
+});
+
+it("can send only notes and reuse the upload if a retry adds a message", async () => {
+  const { layer } = setup();
+  await add(layer, "Bigger text");
+  vi.mocked(api)
+    .mockResolvedValueOnce({ file: { id: 8 } })
+    .mockRejectedValueOnce(new TypeError("lost response"))
+    .mockResolvedValueOnce({ held: false, delivered: true });
+  fireEvent.click(button("Send feedback to Child"));
+  await screen.findByText("Couldn’t confirm the post.");
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Optional message for this batch" }),
+    { target: { value: "Mobile only" } }
+  );
+  fireEvent.click(button("Send feedback to Child"));
+  await screen.findByText("Feedback posted");
+  expect(api).toHaveBeenCalledTimes(3);
+  const [, first, edited] = vi.mocked(api).mock.calls;
+  const original = JSON.parse(String(first[1]?.body));
+  expect(original.text).toBe("Live preview feedback\n\n1. Bigger text");
+  const updated = JSON.parse(String(edited[1]?.body));
+  expect(updated.id).not.toBe(original.id);
+  expect(updated).toMatchObject({
+    text: "Live preview feedback\n\nMobile only\n\n1. Bigger text",
+    attachments: [{ fileId: 8 }],
+  });
+});
+
+it("labels the Dispatch window separately from the direct site link", async () => {
+  const { PreviewWorkspace } = await import("./workspace");
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1100);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PreviewWorkspace
+        target={target}
+        agentName="Child"
+        running
+        onClose={vi.fn()}
+      >
+        {() => null}
+      </PreviewWorkspace>
+    </QueryClientProvider>
+  );
+  const popOut = button("Pop out preview with Markup");
+  expect(popOut.textContent?.trim()).toBe("Pop out");
+  const site = screen.getByRole("link", { name: "Open site in a new tab" });
+  expect(site.textContent?.trim()).toBe("Open site");
+  expect(site.getAttribute("href")).toBe(target.url);
+  expect(site.getAttribute("target")).toBe("_blank");
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  fireEvent.click(popOut);
+  expect(open).toHaveBeenCalledWith(
+    "",
+    "_blank",
+    expect.stringContaining("popup")
+  );
+});
+
+it("docks the live page above active chat and preserves both across collapse", async () => {
+  const { PreviewWorkspace } = await import("./workspace");
+  const client = new QueryClient();
+  const view = (open: boolean) => (
+    <QueryClientProvider client={client}>
+      <PreviewWorkspace
+        target={open ? target : null}
+        agentName="Child"
+        running
+        onClose={vi.fn()}
+      >
+        {(visible, compact) => (
+          <input
+            aria-label="Message"
+            data-active={visible}
+            data-compact={compact}
+          />
+        )}
+      </PreviewWorkspace>
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view(false));
+  const chat = screen.getByLabelText("Message") as HTMLInputElement;
+  fireEvent.change(chat, { target: { value: "Draft" } });
+  rerender(view(true));
+  const frame = screen.getByTitle("Live preview of Shop");
+  expect(chat.dataset.active).toBe("true");
+  expect(chat.dataset.compact).toBe("true");
+  fireEvent.click(button("Full screen"));
+  expect(chat.dataset.active).toBe("false");
+  expect(screen.getByTitle("Live preview of Shop")).toBe(frame);
+  expect(screen.queryByRole("button", { name: "Collapse preview" })).toBeNull();
+  fireEvent.click(button("Show chat"));
+  expect(chat.dataset.active).toBe("true");
+  expect(chat.dataset.compact).toBe("true");
+  expect(screen.getByDisplayValue("Draft")).toBe(chat);
+  expect(screen.getByTitle("Live preview of Shop")).toBe(frame);
+  fireEvent.click(button("Full screen"));
+  fireEvent.keyDown(button("Show chat"), { key: "Escape" });
+  expect(chat.dataset.active).toBe("true");
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const popOut = async () => {
+    fireEvent.keyDown(button("Preview options"), { key: "ArrowDown" });
+    const item = await screen.findByRole("menuitem", {
+      name: "Pop out with Markup",
+    });
+    screen.getByRole("menuitem", { name: "Open site in new tab" });
+    fireEvent.click(item);
+  };
+  await popOut();
+  screen.getByText(/Allow pop-ups/);
+  expect(button("Collapse preview").getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(button("Dismiss"));
+  fireEvent.click(button("Collapse preview"));
+  expect(chat.dataset.compact).toBe("false");
+  expect(chat.dataset.active).toBe("true");
+  expect(screen.getByDisplayValue("Draft")).toBe(chat);
+  fireEvent.click(button("Expand preview"));
+  expect(chat.dataset.compact).toBe("true");
+  open.mockReturnValue({
+    sessionStorage: { setItem: vi.fn() },
+    location: { replace: vi.fn() },
+  } as unknown as Window);
+  await popOut();
+  expect(button("Expand preview").getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getByTitle("Live preview of Shop")).toBe(frame);
+  rerender(view(false));
+  expect(screen.getByDisplayValue("Draft")).toBe(chat);
+});
+
+it("opens an independent window without leaking the preview URL in navigation", () => {
+  const replace = vi.fn();
+  const setItem = vi.fn();
+  const child = {
+    sessionStorage: { setItem },
+    location: { replace },
+    opener: window,
+  };
+  const open = vi
+    .spyOn(window, "open")
+    .mockReturnValue(child as unknown as Window);
+  expect(openPreviewWindow({ ...target, url: "javascript:bad()" })).toBe(false);
+  expect(open).not.toHaveBeenCalled();
+  expect(openPreviewWindow(target)).toBe(true);
+  expect(child.opener).toBeNull();
+  expect(replace).toHaveBeenCalledWith("/preview");
+  expect(windowPreview()).toBeNull();
+  const [key, value] = setItem.mock.calls[0];
+  sessionStorage.setItem(key, value);
+  expect(windowPreview()).toEqual(target);
+  sessionStorage.setItem(
+    key,
+    JSON.stringify({ ...target, url: "//other.test" })
+  );
+  expect(windowPreview()).toBeNull();
+  sessionStorage.removeItem(key);
+});
+
+it("suppresses the touch click that could hit a newly opened note editor", () => {
+  const { layer } = setup();
+  expect(fireEvent.touchEnd(layer)).toBe(false);
+});

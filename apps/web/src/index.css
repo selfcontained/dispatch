@@ -1763,6 +1763,34 @@ html[data-hidden] .animate-sidebar-nav-pulse {
   background-color: var(--fill-hover);
 }
 
+/* Reclaim the tab bar and agent navigation without moving the live iframe
+   or unmounting chat. The app's safe areas and banners stay in normal flow. */
+[data-agent-column]:has([data-preview-fullscreen]) > header,
+[data-agent-pane]:has(> [data-preview-fullscreen])
+  > :not([data-preview-fullscreen]) {
+  display: none;
+}
+
+/* Only move the note below a selection when there's no touch keyboard
+   competing for the bottom of the screen. */
+@media (min-width: 768px) and (pointer: fine) {
+  .preview-note-below {
+    @apply bottom-2 top-auto;
+  }
+}
+
+/* When the keyboard shrinks the viewport, the dock can be shorter than
+   the form. Keep the input and Save together above the keyboard. */
+@media (max-width: 767px) and (max-height: 600px) {
+  .preview-docked-note {
+    @apply fixed z-dock;
+    top: calc(
+      var(--safe-area-top) + var(--vv-top, 0px) +
+        var(--exposure-banner-height, 0px)
+    );
+  }
+}
+
 /* The mobile reading state keeps the actual editor mounted, so the first
    tap focuses it directly and opens the software keyboard. Drafts, questions,
    attachments and errors retain the full composer. Portaled menus keep their

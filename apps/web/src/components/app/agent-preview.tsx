@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { Monitor } from "lucide-react";
-import { AgentLinkControls, AgentMetadataLink } from "./agent-link-controls";
+import { PreviewLink } from "./live-preview/preview-link";
+import { Button } from "@/components/ui/button";
+import { useOpenPreview } from "./live-preview/target";
 import { api } from "@/lib/api";
 import { hiddenAgentPreviewsAtomFamily } from "@/lib/store";
 
-export function AgentPreview({ agentId }: { agentId: string }) {
-  const [hidden, setHidden] = useAtom(hiddenAgentPreviewsAtomFamily(agentId));
+function useAgentPreview(agentId: string) {
   const { data } = useQuery({
     queryKey: ["agent-preview", agentId],
     queryFn: ({ signal }) =>
@@ -15,48 +16,38 @@ export function AgentPreview({ agentId }: { agentId: string }) {
         { signal }
       ),
   });
-  const preview = data?.preview;
-  if (!preview || hidden.includes(preview.url)) return null;
-  // Match the attachment contract: safe app paths or absolute web URLs.
-  const appPath =
-    /^\/(?![/\\])/.test(preview.url) && !/[\t\r\n]/.test(preview.url);
-  try {
-    if (
-      !appPath &&
-      !["http:", "https:"].includes(new URL(preview.url).protocol)
-    )
-      return null;
-  } catch {
-    return null;
-  }
+  return data?.preview;
+}
+
+export function AgentPreviewButton({ agentId }: { agentId: string }) {
+  const preview = useAgentPreview(agentId);
+  const open = useOpenPreview(agentId, preview?.url ?? "", preview?.title);
+  if (!open) return null;
   return (
-    <div
-      className="flex h-7 min-w-0 items-center gap-3 text-label-sm leading-4"
-      data-agent-control="true"
-    >
-      <Monitor
-        aria-hidden="true"
-        className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-      />
-      <AgentMetadataLink
-        href={preview.url}
-        target="_blank"
-        rel="noopener noreferrer"
-        title={preview.url}
-        onClick={(event) => event.stopPropagation()}
-      >
-        {preview.title || "Preview"}
-      </AgentMetadataLink>
-      <div className="ml-auto">
-        <AgentLinkControls
-          url={preview.url}
-          copyLabel="Copy preview URL"
-          copiedLabel="Copied preview URL"
-          dismissLabel={`Hide preview ${preview.title || "Preview"} from sidebar`}
-          dismissTitle="Hide preview from sidebar"
-          onDismiss={() => setHidden((urls) => [...urls, preview.url])}
-        />
-      </div>
-    </div>
+    <Button size="xs" variant="ghost" tone="primary" onClick={open}>
+      <Monitor /> Preview
+    </Button>
+  );
+}
+
+export function AgentPreview({
+  agentId,
+  onOpen,
+}: {
+  agentId: string;
+  onOpen?: () => void;
+}) {
+  const [hidden, setHidden] = useAtom(hiddenAgentPreviewsAtomFamily(agentId));
+  const preview = useAgentPreview(agentId);
+  if (!preview || hidden.includes(preview.url)) return null;
+  return (
+    <PreviewLink
+      placement="sidebar"
+      agentId={agentId}
+      href={preview.url}
+      title={preview.title}
+      onOpen={onOpen}
+      onDismiss={() => setHidden((urls) => [...urls, preview.url])}
+    />
   );
 }

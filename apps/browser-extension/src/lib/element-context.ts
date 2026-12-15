@@ -338,12 +338,12 @@ function safeText(element: Element, maxLength: number): string {
     }
 
     if (
-      node instanceof Element &&
+      node.nodeType === Node.ELEMENT_NODE &&
       node !== element &&
-      (node.matches(
+      ((node as Element).matches(
         "input, textarea, select, option, script, style, noscript, template"
       ) ||
-        isInsideEditable(node))
+        isInsideEditable(node as Element))
     ) {
       continue;
     }
@@ -403,7 +403,7 @@ function accessibleName(element: Element, maxLength: number): string | null {
   return null;
 }
 
-function summarizeElement(element: Element): DomElementSummary {
+export function summarizeElement(element: Element): DomElementSummary {
   return {
     tagName: element.tagName.toLowerCase(),
     selector: boundedSelector(element, MAX_SUMMARY_SELECTOR_LENGTH),

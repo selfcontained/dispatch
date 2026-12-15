@@ -65,6 +65,7 @@ function CompactMetaRow({
 
 export type AgentCardDetailsProps = {
   agent: Agent;
+  onOpenPreview?: () => void;
   personaParentName?: React.ReactNode;
   diffStats: DiffStats | null | undefined;
   refreshDiffStats: () => void;
@@ -81,6 +82,7 @@ export type AgentCardDetailsProps = {
 export function AgentCardDetails({
   agent,
   personaParentName,
+  onOpenPreview,
   diffStats,
   refreshDiffStats,
   fullAccessEnabled,
@@ -198,7 +200,7 @@ export function AgentCardDetails({
       ) : null}
       <AssignedTaskRow agentId={agent.id} />
       <AgentPullRequests agentId={agent.id} agentName={agent.name} />
-      <AgentPreview agentId={agent.id} />
+      <AgentPreview agentId={agent.id} onOpen={onOpenPreview} />
 
       {children}
       {!fullAccessEnabled ? (

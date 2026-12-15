@@ -53,6 +53,14 @@ export const router = createBrowserRouter([
         element: <AuthLayout />,
         children: [
           {
+            path: "preview",
+            lazy: async () => {
+              const { PreviewWindow } =
+                await import("@/components/app/live-preview/preview-window");
+              return { Component: PreviewWindow };
+            },
+          },
+          {
             element: <DashboardLayout />,
             children: [
               { index: true, element: <Navigate to="/agents" replace /> },

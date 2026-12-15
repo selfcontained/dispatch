@@ -34,6 +34,7 @@ export type InboxLink = {
   /** A pull request link, from a `pr` attachment or a PR-shaped URL. */
   pr: boolean;
   kind: "pr" | "preview";
+  previewAgentId?: string;
   /** The block it came from, for a key and a way back to the feed. */
   blockId: string;
   at: string;
@@ -167,6 +168,9 @@ export function deriveInbox(
       seen.add(resource.url);
       links.push({
         ...resource,
+        ...(resource.kind === "preview" && block.author.kind === "agent"
+          ? { previewAgentId: block.author.agentId }
+          : {}),
         pr: resource.kind === "pr",
         blockId: block.id,
         at: block.createdAt,

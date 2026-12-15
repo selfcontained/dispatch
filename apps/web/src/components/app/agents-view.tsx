@@ -1,3 +1,5 @@
+import { OpenPreview, type PreviewTarget } from "./live-preview/target";
+import { agentRoute } from "@/lib/agent-routes";
 import { BackgroundWorkButton } from "./background-work-button";
 import { TaskModal } from "./tasks/task-modal";
 import {
@@ -197,7 +199,7 @@ export function AgentsView({
 
   const {
     splitState,
-    isSplit,
+    isSplit: savedSplit,
     exitSplit,
     isDraggingTab,
     splitLeftRef,
@@ -212,6 +214,25 @@ export function AgentsView({
     isMobile,
     activeTab,
   });
+
+  const [preview, setPreview] = useState<PreviewTarget | null>(null);
+  const openPreview = useCallback(
+    (target: PreviewTarget) => {
+      setMobileLeftOpen(false);
+      setMobileDrawerOpen(false);
+      setPreview(target);
+      navTo(agentRoute(target.agentId));
+    },
+    [navTo, setMobileLeftOpen, setMobileDrawerOpen]
+  );
+
+  // Only a click on a posted preview may load a frame. Keep its URL out of
+  // shareable navigation state. A preview temporarily supersedes saved splits.
+  const currentPreview = preview?.agentId === focusedAgentId ? preview : null;
+  const isSplit = savedSplit && !currentPreview;
+  useEffect(() => {
+    if (currentPreview) setDrawerOpenState(false);
+  }, [currentPreview, setDrawerOpenState]);
 
   // The focused agent's direct children, whose files the drawer groups
   // under it. Direct children only — the same family the server's
@@ -503,7 +524,7 @@ export function AgentsView({
       </div>
     ) : null;
 
-  return (
+  const view = (
     <div className="relative h-full min-h-0 overflow-hidden text-foreground">
       <div className="relative flex h-full min-h-0 min-w-0 overflow-hidden py-2">
         <NavigationSidebar
@@ -568,7 +589,10 @@ export function AgentsView({
                 : "grid-rows-[minmax(0,1fr)]"
             )}
           >
-            <div className="relative flex h-full min-h-0 min-w-0 flex-col">
+            <div
+              className="relative flex h-full min-h-0 min-w-0 flex-col"
+              data-agent-column={agentPaneVisible || undefined}
+            >
               <AgentsViewHeader
                 isMobile={isMobile}
                 leftPanelOpen={leftPanelOpen}
@@ -620,6 +644,8 @@ export function AgentsView({
                         {...agentPaneProps}
                         active={agentPaneVisible}
                         header={true}
+                        preview={currentPreview}
+                        onClosePreview={() => setPreview(null)}
                       />
                     </div>
                     <Routes>
@@ -786,5 +812,8 @@ export function AgentsView({
         setLightboxFileId={setLightboxFileId}
       />
     </div>
+  );
+  return (
+    <OpenPreview.Provider value={openPreview}>{view}</OpenPreview.Provider>
   );
 }

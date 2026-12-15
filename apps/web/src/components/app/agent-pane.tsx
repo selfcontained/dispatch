@@ -1,3 +1,6 @@
+import { AgentPreviewButton } from "./agent-preview";
+import { PreviewWorkspace } from "./live-preview/workspace";
+import type { PreviewTarget } from "./live-preview/target";
 import { BackgroundWorkButton } from "./background-work-button";
 import { AgentChatNavigation } from "./agent-chat-navigation";
 import { agentScopeProjectId } from "@/lib/agent-lineage";
@@ -106,6 +109,8 @@ export type AgentPaneProps = {
    * has a header of its own and puts `ChatFiltersButton` there instead.
    */
   header: boolean;
+  preview?: PreviewTarget | null;
+  onClosePreview?: () => void;
   openLightbox: (fileId: number, order?: number[]) => void;
   /** Opens the Changes tab on a file (a review finding's path). */
   onOpenPath?: (path: string, line: number | null) => void;
@@ -119,6 +124,8 @@ export function AgentPane({
   agents,
   active,
   header,
+  preview,
+  onClosePreview,
   openLightbox,
   onOpenPath,
   isMobile,
@@ -150,6 +157,7 @@ export function AgentPane({
   return (
     <div
       className="flex h-full min-h-0 min-w-0 max-w-full flex-col overflow-hidden"
+      data-agent-pane=""
       data-testid="agent-pane"
     >
       {header ? (
@@ -188,6 +196,9 @@ export function AgentPane({
             </span>
           ) : null}
           <div className="flex shrink-0 items-center gap-1">
+            {agentId && onClosePreview && !preview && (
+              <AgentPreviewButton agentId={agentId} />
+            )}
             <PendingInputsButton key={agentId} agentId={agentId} />
             <BackgroundWorkButton
               key={`background-${agentId}`}
@@ -205,33 +216,43 @@ export function AgentPane({
         agentId={agentId}
         parentId={agent?.parentAgentId ?? null}
       />
-      <div className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
-        {/*
-         * Keyed per agent: the pane's dismissed question, send error and
-         * scroll position are agent-local, and a direct /agents/a →
-         * /agents/b transition must not carry them across.
-         */}
-        {agentSwitchValidationMode === "before" ||
-        mountedAgentId === agentId ? (
-          <ChatPane
-            key={agentId ?? "none"}
-            agentId={agentId}
-            agent={agent}
-            agents={agents}
-            active={active}
-            openLightbox={openLightbox}
-            onOpenPath={onOpenPath}
-            isMobile={isMobile}
-          />
-        ) : (
-          <div
-            className="flex h-full items-center justify-center text-body-md text-muted-foreground"
-            data-testid="agent-chat-opening"
-          >
-            Opening chat…
+      <PreviewWorkspace
+        target={preview ?? null}
+        agentName={agent?.name ?? "Agent"}
+        running={agent?.status === "running"}
+        onClose={() => onClosePreview?.()}
+      >
+        {(visible, compact) => (
+          <div className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
+            {/*
+             * Keyed per agent: the pane's dismissed question, send error and
+             * scroll position are agent-local, and a direct /agents/a →
+             * /agents/b transition must not carry them across.
+             */}
+            {agentSwitchValidationMode === "before" ||
+            mountedAgentId === agentId ? (
+              <ChatPane
+                key={agentId ?? "none"}
+                agentId={agentId}
+                agent={agent}
+                agents={agents}
+                active={active && visible}
+                compact={compact}
+                openLightbox={openLightbox}
+                onOpenPath={onOpenPath}
+                isMobile={isMobile}
+              />
+            ) : (
+              <div
+                className="flex h-full items-center justify-center text-body-md text-muted-foreground"
+                data-testid="agent-chat-opening"
+              >
+                Opening chat…
+              </div>
+            )}
           </div>
         )}
-      </div>
+      </PreviewWorkspace>
     </div>
   );
 }

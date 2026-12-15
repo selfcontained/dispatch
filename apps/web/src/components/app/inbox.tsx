@@ -9,7 +9,7 @@ import { useState, type MouseEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import type { BlockOption } from "@dispatch/shared";
 import { reviewFindings, reviewStatus } from "@dispatch/shared";
-import { ChevronRight, Monitor, GitPullRequest, InboxIcon } from "lucide-react";
+import { ChevronRight, GitPullRequest, InboxIcon } from "lucide-react";
 
 import {
   findingsSummary,
@@ -545,13 +545,12 @@ export function InboxPanel({
                 href={link.url}
                 title={link.title}
                 resourceKind={link.kind}
+                previewAgentId={link.previewAgentId}
                 fullWidth
                 icon={
                   link.pr ? (
                     <GitPullRequest className="h-3.5 w-3.5" />
-                  ) : (
-                    <Monitor className="h-3.5 w-3.5" />
-                  )
+                  ) : undefined
                 }
                 testId="inbox-link"
               />

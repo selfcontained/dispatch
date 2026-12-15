@@ -190,6 +190,7 @@ export function SessionSettingsDialog({
                 <AgentCardPhaseStatus agent={agent} />
                 <AgentActivityLabel agent={agent} className="text-body-sm" />
                 <AgentCardDetails
+                  onOpenPreview={() => onOpenChange(false)}
                   agent={agent}
                   diffStats={diffStats}
                   refreshDiffStats={refreshDiffStats}
