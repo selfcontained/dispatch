@@ -4,6 +4,7 @@ import {
   callMcpToolViaAPI,
   cleanupE2EAgents,
   createAgentViaAPI,
+  stopTurn,
 } from "./helpers";
 
 test.use({ deviceScaleFactor: 2 });
@@ -88,7 +89,7 @@ test("a peer turn stays quiet through reload and inspection, while handoffs and 
   await expect(preview).toHaveCount(1);
   await expect(choice).toHaveCount(1);
   await capture("quiet peer turn");
-  await page.getByTestId("chat-stop-turn").click();
+  await stopTurn(page, target);
   await expect(scroll.getByTestId("harness-interrupted")).toBeVisible({
     timeout: 15000,
   });

@@ -104,6 +104,9 @@ for (const mobile of [false, true]) {
     const discussion = page
       .getByTestId("chat-thread-panel")
       .filter({ visible: true });
+    // The compact summary only shows a completed sentence. Read the full
+    // in-flight echo to verify the steering input reached this thread.
+    await discussion.getByTestId("chat-response-show-progress").click();
     await expect(
       discussion
         .getByTestId("chat-thread-turn")
