@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import { getDefaultStore } from "jotai";
-import { chatShowProgressTextAtom } from "@/lib/store";
 import type { StreamThreadResponse } from "@dispatch/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -245,14 +243,12 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  getDefaultStore().set(chatShowProgressTextAtom, true);
 });
 
 describe("ThreadDrawer", () => {
   it.each(["root", "reply"])(
     "keeps the thread open when showing a running %s's progress",
     async (placement) => {
-      getDefaultStore().set(chatShowProgressTextAtom, false);
       const reply = turnBlock({
         id: "turn:progress",
         threadId: "rv",

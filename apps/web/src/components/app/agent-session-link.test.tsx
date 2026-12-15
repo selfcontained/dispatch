@@ -7,6 +7,8 @@ import {
   within,
 } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import { getDefaultStore } from "jotai";
+import { chatShowProgressTextAtom } from "@/lib/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentSessionLink } from "./agent-session-link";
 import {
@@ -53,6 +55,7 @@ vi.mock("@/components/app/user-avatar/user-avatar", () => ({
 }));
 afterEach(() => {
   cleanup();
+  getDefaultStore().set(chatShowProgressTextAtom, false);
   records.clear();
   scopes.clear();
   scope.scopeKey = "project current";
@@ -236,6 +239,7 @@ describe("passive session identities", () => {
   });
 
   it("links pending-turn identity separately from the activity disclosure, keeping the small avatar", () => {
+    getDefaultStore().set(chatShowProgressTextAtom, true);
     const pending = turnBlock({
       author: { kind: "agent", agentId: "child" },
       text: "",

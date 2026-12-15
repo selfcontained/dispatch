@@ -16,6 +16,8 @@ import {
 } from "@testing-library/react";
 import { type ReactNode, useState } from "react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import { getDefaultStore } from "jotai";
+import { chatShowProgressTextAtom } from "@/lib/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Agent } from "@/components/app/types";
@@ -330,6 +332,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   cleanup();
+  getDefaultStore().set(chatShowProgressTextAtom, false);
 });
 
 describe("entryOwner / filterStreamView", () => {
@@ -1917,6 +1920,7 @@ describe("ChatPane jump to a block", () => {
   ];
 
   it("scrolls to a running turn's status line and marks it", () => {
+    getDefaultStore().set(chatShowProgressTextAtom, true);
     H.entries = [
       ...older,
       pendingTurn("t1", "agt_1", "2026-09-02T10:01:00.000Z"),

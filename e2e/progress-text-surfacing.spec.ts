@@ -24,12 +24,11 @@ async function sendChat(page: Page, text: string): Promise<void> {
   await expect(input).toHaveText("");
 }
 
-test("hidden progress text that holds the answer lands open with the reply", async ({
+test("by default only progress text that holds the answer lands open with the reply", async ({
   page,
   request,
 }, testInfo) => {
   await page.addInitScript(() => {
-    localStorage.setItem("dispatch:chatShowProgressText", "false");
     // Record the reply's first frame: it must land with its progress text
     // already open, never grow afterwards.
     const w = window as unknown as { replyLanded?: { leadShown: boolean } };
