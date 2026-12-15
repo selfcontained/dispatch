@@ -112,7 +112,12 @@ test("a scheduled delivery stays inspectable and its explicit result survives re
     name: "e2e-scheduled-check",
   });
   await page.goto(`/agents/${target.id}`, { waitUntil: "domcontentloaded" });
-  await expect(page.getByTestId("chat-composer-input")).toBeVisible();
+  const editor = page.getByTestId("chat-composer-input");
+  await expect(editor).toBeEditable();
+  await page.evaluate(() => document.fonts.ready);
+  const editorTop = () =>
+    editor.evaluate((node) => node.getBoundingClientRect().top);
+  const beforeActivity = await editorTop();
   await callMcpToolViaAPI(request, target.id, "schedule_message", {
     title: "Check mobile layout",
     message: "Check the sign-in layout. sleep:15000",
@@ -122,6 +127,8 @@ test("a scheduled delivery stays inspectable and its explicit result survives re
   const scroll = page.getByTestId("chat-scroll");
   const progress = "Waiting for the requested delay";
   await expect(inspect).toContainText("Scheduled message", { timeout: 15000 });
+  await expect(inspect).toBeInViewport();
+  expect(await editorTop()).toBeCloseTo(beforeActivity, 0);
   await expect(scroll).not.toContainText(progress);
   await callMcpToolViaAPI(request, target.id, "post", {
     text: "The sign-in layout is ready.",
@@ -164,8 +171,20 @@ test("a scheduled delivery stays inspectable and its explicit result survives re
     contentType: "image/png",
   });
   await close.click();
-  await page.getByTestId("chat-composer-input").click();
+  await editor.click();
   await expect(composer.getByTestId("chat-composer-controls")).toBeVisible();
+  await editor.fill("Keep this draft");
+  await expect(inspect).toBeVisible();
+  // Finish the separate mobile editor expansion before measuring its position.
+  await composer.evaluate(async (node) => {
+    await Promise.allSettled(
+      node
+        .getAnimations({ subtree: true })
+        .filter((animation) => animation instanceof CSSTransition)
+        .map((animation) => animation.finished)
+    );
+  });
+  const beforeFinish = await editorTop();
   // Closing the disclosure can transiently unmount its button. Verify the
   // final answer was recorded before asserting it stayed out of the feed.
   await expect
@@ -187,7 +206,11 @@ test("a scheduled delivery stays inspectable and its explicit result survives re
       { timeout: 25000 }
     )
     .toBe(true);
-  await expect(inspect).toHaveCount(0);
+  // Check after the exit animation releases the row, not just when the
+  // inspect action stops being available.
+  await expect(composer.locator("[data-background-activity]")).toHaveCount(0);
+  await expect(editor).toContainText("Keep this draft");
+  expect(await editorTop()).toBeCloseTo(beforeFinish, 0);
   await expect(scroll).not.toContainText("You said:");
   await expect(scroll).not.toContainText(progress);
   await expect(result).toHaveCount(1);
