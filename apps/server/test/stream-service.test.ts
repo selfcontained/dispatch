@@ -1365,7 +1365,7 @@ describe("StreamService.post", () => {
       expect.stringMatching(/^- file: .*diff\.patch \([\w/-]+, 2 KB\)$/),
       "- link: https://gh/pr/1 — PR",
       "--- END DISPATCH POST ---",
-      `From another agent. Ordinary replies stay at your own home root. Reply with post({ to: "${A}", replyTo: "${block.id}", text: "<answer>" }) only if needed; routine updates need no acknowledgement. This preserves the source discussion anchor without moving future output.`,
+      `From another agent. This can start a background turn. Check get_conversation_context for visibility. In background use post for user-facing results or blockers. Reply with post({ to: "${A}", replyTo: "${block.id}", text: "<answer>" }) only if needed; routine updates need no acknowledgement. This preserves the source discussion anchor without moving future output.`,
     ]);
     // Pending first, then the same row once delivery settled it.
     expect(
@@ -7528,6 +7528,144 @@ describe("steering response boundaries", () => {
     });
   }
 
+  async function beginBackground(
+    rec: StreamRecorder,
+    kind: "checks" | "lifecycle" | "risk" | "agent",
+    extra?: string
+  ) {
+    const opener = await service.store.insert({
+      streamId: A,
+      kind: "text",
+      author:
+        kind === "agent" ? { kind: "agent", agentId: B } : { kind: "system" },
+      toAgentId: A,
+      text: "update",
+      ...(kind === "agent"
+        ? {}
+        : {
+            data: {
+              systemEvent: { version: 1, category: kind, summary: "PR" },
+              pullRequestTransition: { previous: "open", current: "open" },
+            },
+            attachments: [
+              {
+                type: "pr" as const,
+                url: "https://github.com/test/example/pull/42",
+              },
+            ],
+          }),
+    });
+    await rec.handle({
+      origin: "prompt",
+      type: "turn",
+      agentId: A,
+      state: "started",
+      text: "update",
+      source: {
+        source: "chat",
+        userMessage: false,
+        chatMessageId: opener.id,
+        ...(extra ? { chatMessageIds: [opener.id, extra] } : {}),
+        conversation: { streamId: A, threadId: null },
+      },
+    });
+    await say(rec, "Investigating.");
+    return (await service.turnEntry(A))!;
+  }
+  it.each(["checks", "lifecycle", "agent"] as const)(
+    "keeps %s work inspectable without unread, including through settlement",
+    async (kind) => {
+      const rec = recorder();
+      const row = await beginBackground(rec, kind);
+      expect(row.block.data).toMatchObject({
+        backgroundTurn: kind === "agent" ? "Agent message" : "PR #42",
+      });
+      expect((await service.getConversationContext(A)).visibility).toBe(
+        "background"
+      );
+      expect((await service.feed(A)).unreadCount).toBe(0);
+      expect((await service.store.unreadSummary()).agents[A]).toBeUndefined();
+      await rec.handle({
+        type: "turn",
+        agentId: A,
+        state: "settled",
+        stopReason: "end_turn",
+      });
+      const feed = await service.feed(A);
+      expect(feed.entries.find((e) => e.id === row.id)?.block.text).toBe(
+        "Investigating."
+      );
+      expect(feed.unreadCount).toBe(0);
+      await service.store.insert({
+        streamId: A,
+        kind: "text",
+        author: { kind: "agent", agentId: A },
+        text: "A result for you",
+      });
+      expect((await service.store.unreadSummary()).agents[A]?.unread).toBe(1);
+    }
+  );
+  it("keeps risk notices and mixed batches visible", async () => {
+    const rec = recorder();
+    expect((await beginBackground(rec, "risk")).block.data).not.toHaveProperty(
+      "backgroundTurn"
+    );
+    await rec.handle({
+      type: "turn",
+      agentId: A,
+      state: "settled",
+      stopReason: "end_turn",
+    });
+    const human = await user("What happened?");
+    expect(
+      (await beginBackground(rec, "agent", human.id)).block.data
+    ).not.toHaveProperty("backgroundTurn");
+  });
+  it("keeps pre-pickup PR work quiet and a correction visible after reconnect", async () => {
+    const rec = recorder();
+    const earlier = await beginBackground(rec, "checks");
+    const correction = await user("Keep the tests");
+    await pickup(rec, correction.id, "correction");
+    await say(recorder(), "Keeping them.");
+    const feed = await service.feed(A);
+    expect(
+      feed.entries.find((e) => e.id === earlier.id)?.block.data
+    ).toMatchObject({ backgroundTurn: "PR #42" });
+    expect(feed.entries.at(-1)?.block.data).toMatchObject({
+      responseTo: [correction.id],
+    });
+    expect(feed.unreadCount).toBe(1);
+  });
+  it.each(["failure", "unsplit"])(
+    "reveals %s on a background turn",
+    async (mode) => {
+      const rec = recorder();
+      const row = await beginBackground(rec, "agent");
+      if (mode === "unsplit") {
+        const human = await user("Correction");
+        await rec.handle({
+          type: "steered",
+          agentId: A,
+          source: source(human.id),
+          text: "Correction",
+          receiptId: "no-pickup",
+        });
+        await say(rec, "Understood.");
+      }
+      await rec.handle({
+        type: "turn",
+        agentId: A,
+        state: "settled",
+        ...(mode === "failure"
+          ? { error: "Failed" }
+          : { stopReason: "end_turn" }),
+      });
+      expect((await service.store.getById(row.id))?.data).not.toHaveProperty(
+        "backgroundTurn"
+      );
+      expect((await service.feed(A)).unreadCount).toBe(1);
+    }
+  );
   it("starts a visible response on confirmed pickup, survives reconnect, and keeps one execution trace", async () => {
     let rec = recorder();
     const original = await user("work");

@@ -171,7 +171,7 @@ unrelated changes or CI.
 
 ## The Stream
 
-- Ordinary replies and progress updates stream automatically; do not repeat them through `post`. Use `post` for structured content: a `preview` attachment for a named web LAN preview, a `link` for a doc or generic URL, a `pr` attachment for a pull request, a `code` attachment for IDs, commands and env values, a `file` attachment for screenshots and reports, a `question` or `form` block for a decision.
+- In chat, ordinary replies stream automatically. Avoid duplicating them. Check `get_conversation_context.visibility` when unsure. In background turns, ordinary output is hidden by default. Use `post({ text })` once for a requested result, blocker or changed commitment. Keep routine acknowledgements quiet. Use `post` for structured content: a `preview` attachment for a named web LAN preview, a `link` for a doc or generic URL, a `pr` attachment for a pull request, a `code` attachment for IDs, commands and env values, a `file` attachment for screenshots and reports, a `question` or `form` block for a decision.
 - Activity is derived from the runtime and open questions or forms; do not emit status events. A posting receipt or pickup indicator is not an answer or proof that work is complete.
 - `post` with `to: <agentId>` reaches another agent; children post into their parent's stream. Revise a block with `update`.
 

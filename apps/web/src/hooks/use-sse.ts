@@ -752,6 +752,7 @@ export function useSSE(authState: AuthState): void {
             block !== null &&
             block.author.kind === "agent" &&
             block.toAgentId === null &&
+            !(block.kind === "text" && block.data?.backgroundTurn) &&
             (block.turn === undefined || !countedTurns.has(block.id))
           ) {
             if (block.turn !== undefined) countedTurns.add(block.id);

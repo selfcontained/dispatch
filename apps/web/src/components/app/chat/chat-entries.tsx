@@ -1746,7 +1746,17 @@ function LaunchCard({
 }
 
 export const BlockView = memo(function BlockView(props: BlockViewProps) {
-  const content = <BlockContents {...props} />;
+  const label = props.block.kind === "text" && props.block.data?.backgroundTurn;
+  const content = (
+    <>
+      {label && (
+        <div className="px-4 pt-2 text-label-sm text-muted-foreground">
+          Background · {label}
+        </div>
+      )}
+      <BlockContents {...props} />
+    </>
+  );
   return props.block.turn ? (
     <TurnSettlement key={props.block.id} settled={props.block.turn.settled}>
       {content}

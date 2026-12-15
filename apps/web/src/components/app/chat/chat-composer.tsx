@@ -105,6 +105,7 @@ export type ChatComposerProps = {
    * A control beside Send: Stop while the agent's turn runs. The composer
    * is the one spot that never moves and has room on a phone.
    */
+  activity?: ReactNode;
   action?: ReactNode;
   /** Controls beside the recipients beneath the input. */
   footer?: ReactNode;
@@ -295,6 +296,7 @@ export function ChatComposer({
   autoFocus = false,
   action,
   footer,
+  activity,
   mentionables,
   defaultRecipients,
   slashCommands,
@@ -1392,6 +1394,7 @@ export function ChatComposer({
                 : "border-border focus-within:border-foreground/line hover:border-foreground/tint-strong"
           )}
         >
+          {activity}
           {hasAttachments ? (
             <div
               // Bounded: at the 20-attachment cap the chips scroll inside

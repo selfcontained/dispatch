@@ -562,6 +562,12 @@ export const chatShowLastMessageAtom = atomWithLocalStorage<boolean>(
   { validate: (value): value is boolean => typeof value === "boolean" }
 );
 
+export const chatShowBackgroundTurnsAtom = atomWithLocalStorage<boolean>(
+  "dispatch:chatShowBackgroundTurns",
+  false,
+  { validate: (value): value is boolean => typeof value === "boolean" }
+);
+
 export const chatShowProgressTextAtom = atomWithLocalStorage<boolean>(
   "dispatch:chatShowProgressText",
   true,

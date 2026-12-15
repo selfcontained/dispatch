@@ -2079,6 +2079,48 @@ describe("empty turn pane projection", () => {
   });
 });
 
+it("keeps a reader's place during background work and supports temporary inspection", async () => {
+  const first = blockEntry(block({ id: "first", text: "Earlier answer" }));
+  const quiet = turnRow({
+    id: "quiet",
+    text: "Background output",
+    turn: { settled: false },
+  });
+  Object.assign(quiet.block, { data: { backgroundTurn: "PR #42" } });
+  H.entries = [first];
+  const props = {
+    agentId: "agt_1",
+    agent,
+    active: true,
+    openLightbox: vi.fn(),
+    isMobile: false,
+  };
+  const { rerender } = renderPane(props);
+  const scroll = screen.getByTestId("chat-scroll");
+  Object.defineProperties(scroll, {
+    scrollHeight: { configurable: true, value: 1000 },
+    clientHeight: { configurable: true, value: 200 },
+    scrollTop: { configurable: true, value: 200, writable: true },
+  });
+  fireEvent.scroll(scroll);
+  H.entries = [first, quiet];
+  rerender(<ChatPane {...props} />);
+  expect(scroll.scrollTop).toBe(200);
+  expect(
+    screen.getByTestId("chat-jump-to-bottom").getAttribute("data-pending")
+  ).toBeNull();
+  expect(document.querySelector('[data-chat-entry-id="quiet"]')).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Inspect background turn" })
+  );
+  expect(document.querySelector('[data-chat-entry-id="quiet"]')).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Close background turn" })
+  );
+  expect(document.querySelector('[data-chat-entry-id="quiet"]')).toBeNull();
+  expect(scroll.scrollTop).toBe(200);
+});
+
 it("does not report a new message when an empty settled tail disappears", () => {
   const first = blockEntry(block({ id: "first", text: "first" }));
   H.entries = [

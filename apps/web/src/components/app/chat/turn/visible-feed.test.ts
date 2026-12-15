@@ -12,6 +12,26 @@ const project = (entry: ReturnType<typeof empty>) =>
   visibleFeedEntries([entry]);
 
 describe("visibleFeedEntries", () => {
+  it("leaves explicit handoffs visible and reveals only the inspected turn", () => {
+    const first = turnEntry({ id: "first", text: "Handling PR" });
+    const second = turnEntry({ id: "second", text: "Reviewing" });
+    for (const entry of [first, second])
+      Object.assign(entry.block, { data: { backgroundTurn: "PR #42" } });
+    const file = blockEntry(
+      block({ body: { kind: "file", data: null, state: null } })
+    );
+    const result = blockEntry(block({ text: "Here is the result" }));
+    const feed = [first, second, file, result];
+    expect(visibleFeedEntries(feed)).toEqual([file, result]);
+    expect(visibleFeedEntries(feed, undefined, first.id)).toEqual([
+      first,
+      file,
+      result,
+    ]);
+    expect(visibleFeedEntries(feed, undefined, true)).toEqual(feed);
+    first.block.turn!.error = "Failed";
+    expect(visibleFeedEntries(feed)).toEqual([first, file, result]);
+  });
   it("omits only empty successful turns without mutating persisted records", () => {
     const turn = empty();
     const post = blockEntry(block({ text: "" }));

@@ -2974,7 +2974,14 @@ export class StreamService {
         (active?.payload.prompt as PromptSource | undefined)?.conversation ??
         null,
       activeTurnId: turn?.id ?? null,
-      note: "Ordinary output stays at current for the entire active turn. User-thread starts use that discussion; other work starts at home. Explicit default/current/home/root posts select home.",
+      visibility: !turn
+        ? null
+        : turn.kind === "text" &&
+            turn.data?.backgroundTurn &&
+            !active?.payload.pendingResponse
+          ? "background"
+          : "chat",
+      note: "Background output is hidden by default. Use post({ text }) for a requested result, blocker or changed commitment. Ordinary output stays at current for the entire active turn. User-thread starts use that discussion; other work starts at home. Explicit default/current/home/root posts select home.",
     };
   }
 
@@ -4343,12 +4350,16 @@ export class StreamService {
     } catch {
       /* Fail closed to existing placement. */
     }
+    const backgroundTurn =
+      !threadId && streamId === input.agentId
+        ? await this.backgroundSource(input.agentId, source)
+        : undefined;
     const block = await this.store.insert({
       streamId,
       author: { kind: "agent", agentId: input.agentId },
       kind: "text",
       origin: "turn",
-      data: { turnEventId: input.turnRow.id },
+      data: { turnEventId: input.turnRow.id, backgroundTurn },
       text: "",
       threadId,
       replyTo,
@@ -4447,7 +4458,66 @@ export class StreamService {
     return { threadId: opener.threadId, replyTo: opener.id };
   }
 
-  /** A turn settled or was cut: its block takes the answer as its text. */
+  /**
+   * Classify once, before the first streamed row. A chat prompt can be a PR
+   * observation, and the first sender of a batch cannot vouch for the rest.
+   */
+  private async backgroundSource(
+    agentId: string,
+    prompt: PromptSource
+  ): Promise<string | undefined> {
+    if (
+      prompt.source !== "chat" ||
+      prompt.userMessage ||
+      prompt.scheduleId ||
+      prompt.correlatedReply
+    )
+      return;
+    const ids = prompt.chatMessageIds ?? [prompt.chatMessageId];
+    if (ids[0] !== prompt.chatMessageId || !ids.every(isBlockId)) return;
+    const blocks = await Promise.all(ids.map((id) => this.store.getById(id)));
+    const labels = new Set<string>();
+    for (const block of blocks) {
+      if (
+        !block ||
+        !addressedTo(block).includes(agentId) ||
+        (block.kind === "text" && block.data?.scheduledMessageId)
+      )
+        return;
+      if (
+        block.author.kind === "system" &&
+        block.kind === "text" &&
+        block.data?.pullRequestTransition &&
+        (block.data.systemEvent?.category === "checks" ||
+          block.data.systemEvent?.category === "lifecycle")
+      ) {
+        const pr = block.attachments.find((a) => a.type === "pr");
+        const number = pr?.url.match(/\/pull\/(\d+)\/?$/)?.[1];
+        labels.add(number ? "PR #" + number : "PR update");
+      } else if (
+        block.author.kind === "agent" &&
+        block.author.agentId !== agentId &&
+        (block.kind === "text" ||
+          block.kind === "link" ||
+          block.kind === "file" ||
+          block.kind === "task" ||
+          block.kind === "review" ||
+          block.kind === "finding") &&
+        (block.kind !== "finding" || block.state.by.kind === "agent")
+      ) {
+        labels.add(
+          block.kind === "review"
+            ? "Review"
+            : block.kind === "finding"
+              ? "Finding"
+              : "Agent message"
+        );
+      } else return;
+    }
+    return labels.size === 1 ? [...labels][0] : "Background updates";
+  }
+
+  /** A confirmed pickup creates a separate, visible user response. */
   async recordResponseStarted(input: {
     agentId: string;
     turnRow: StreamEventRow;
@@ -4537,13 +4607,40 @@ export class StreamService {
     this.deps.routingShadow?.cancel?.(input.agentId, input.turnRow.id);
     const blockId = input.turnRow.payload.blockId;
     if (typeof blockId !== "string") return;
-    const streamId = await this.turnStreamOf(input.agentId, blockId);
-    if (!streamId) return;
+    const block = await this.store.getById(blockId);
+    if (
+      block?.origin !== "turn" ||
+      block.author.kind !== "agent" ||
+      block.author.agentId !== input.agentId ||
+      block.kind !== "text"
+    )
+      return;
+    const streamId = block.streamId;
     const turns = await loadTurnEntries(this.store.db, input.agentId, [
       input.turnRow.id,
     ]);
-    const text = turns.get(input.turnRow.id)?.result?.text ?? "";
-    await this.store.update(blockId, { text });
+    const turn = turns.get(input.turnRow.id);
+    const payload = input.turnRow.payload as TurnPayload;
+    // When pickup split the response, the old block keeps its visibility.
+    // With no reliable boundary we must surface the whole mixed reply.
+    let reveal = false;
+    if (block.data?.backgroundTurn && payload.state === "settled") {
+      reveal =
+        !turn ||
+        !!turn.error ||
+        turn.interrupted ||
+        payload.stopReason === "cancelled";
+      for (const { source } of payload.steering ?? []) {
+        if (reveal || !(await this.backgroundSource(input.agentId, source))) {
+          reveal = true;
+          break;
+        }
+      }
+    }
+    await this.store.update(blockId, {
+      text: turn?.result?.text ?? "",
+      ...(reveal ? { data: { ...block.data, backgroundTurn: undefined } } : {}),
+    });
     // Join the per-agent compose queue so a read begun before the text update
     // cannot publish its stale row after the final settled row.
     await this.turnPublishes.get(input.agentId)?.done;

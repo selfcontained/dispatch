@@ -16,13 +16,15 @@ they must scroll a transcript to find again.
 
 ## The router
 
-The user reads your stream. Your ordinary reply already appears there as you
-write it, so `post` is for what plain text cannot do. Everything below lands in
-the same stream; the rows differ in what the user can _do_ with it.
+Check `get_conversation_context` for the current visibility. In chat, your
+ordinary reply streams to the reader. Background turns triggered by PR events
+or other agents are hidden by default. Keep routine work quiet. Use
+`post({ text })` once for a requested result, blocker or changed commitment
+from background work. Questions and forms retain their usual ownership.
 
 | What you have                                                 | Send it as                                                      | Depth       |
 | ------------------------------------------------------------- | --------------------------------------------------------------- | ----------- |
-| A short explanation, answer, or result                        | your ordinary reply — it streams; do not repeat it with `post`  | —           |
+| A short explanation, answer, or result in chat                | your ordinary reply — it streams; do not repeat it with `post`  | —           |
 | A scoped side answer under a specific post                    | `post` with `replyTo` and `text`; do not repeat in prose        | below       |
 | A plan, design, or analysis longer than a screen              | `post` with a `.md` file attachment, summary in the reply       | `sharing`   |
 | A question with a finite set of answers                       | `post` with `question`                                          | below       |

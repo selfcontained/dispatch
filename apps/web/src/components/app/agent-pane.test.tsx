@@ -175,6 +175,13 @@ describe("ChatFiltersButton", () => {
     localStorage.setItem("dispatch:chatShowChildAgents", "false");
     render(<ChatFiltersButton />);
     fireEvent.click(screen.getByTestId("chat-filters-trigger"));
+    const background = screen.getByRole("switch", {
+      name: "Show background turns",
+    });
+    expect(background.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(background);
+    expect(background.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(background);
     expect(
       screen.queryByRole("switch", { name: "Show child messages" })
     ).toBeNull();
