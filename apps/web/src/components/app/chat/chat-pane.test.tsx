@@ -2121,6 +2121,44 @@ it("keeps a reader's place during background work and supports temporary inspect
   expect(scroll.scrollTop).toBe(200);
 });
 
+it("keeps the inspected response closable through settlement and a new background turn", () => {
+  function background(id: string, label: string, settled: boolean) {
+    const entry = turnRow({ id, text: "Checking", turn: { settled } });
+    Object.assign(entry.block, { data: { backgroundTurn: label } });
+    return entry;
+  }
+  const props = {
+    agentId: "agt_1",
+    agent,
+    active: true,
+    openLightbox: vi.fn(),
+    isMobile: false,
+  };
+  H.entries = [background("first", "Scheduled message", false)];
+  const { rerender } = renderPane(props);
+  const inspect = () =>
+    screen.getByRole("button", { name: "Inspect background turn" });
+  const close = () =>
+    screen.getByRole("button", { name: "Close background turn" });
+  const glyph = '[data-testid="harness-turn-live"]';
+  expect(inspect().querySelector(glyph)).toBeTruthy();
+  fireEvent.click(inspect());
+  const settled = background("first", "Scheduled message", true);
+  H.entries = [settled];
+  rerender(<ChatPane {...props} />);
+  expect(close().textContent).toContain("Close activity");
+  expect(close().querySelector(glyph)).toBeNull();
+  H.entries = [settled, background("next", "PR #42", false)];
+  rerender(<ChatPane {...props} />);
+  expect(close().textContent).toContain("Scheduled message");
+  expect(document.querySelector('[data-chat-entry-id="first"]')).toBeTruthy();
+  expect(document.querySelector('[data-chat-entry-id="next"]')).toBeNull();
+  fireEvent.click(close());
+  expect(document.querySelector('[data-chat-entry-id="first"]')).toBeNull();
+  expect(inspect().textContent).toContain("PR #42");
+  expect(inspect().querySelector(glyph)).toBeTruthy();
+});
+
 it("does not report a new message when an empty settled tail disappears", () => {
   const first = blockEntry(block({ id: "first", text: "first" }));
   H.entries = [
