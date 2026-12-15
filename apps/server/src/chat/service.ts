@@ -4469,13 +4469,30 @@ export class StreamService {
     if (
       prompt.source !== "chat" ||
       prompt.userMessage ||
-      prompt.scheduleId ||
       prompt.correlatedReply
     )
       return;
     const ids = prompt.chatMessageIds ?? [prompt.chatMessageId];
     if (ids[0] !== prompt.chatMessageId || !ids.every(isBlockId)) return;
     const blocks = await Promise.all(ids.map((id) => this.store.getById(id)));
+    // The scheduler submits each occurrence alone. A schedule card, a
+    // mismatched notice or a batch cannot vouch for a whole response.
+    if (prompt.scheduleId || prompt.scheduleDeliveryId) {
+      const notice = blocks[0];
+      if (
+        blocks.length === 1 &&
+        prompt.scheduleId &&
+        prompt.scheduleDeliveryId &&
+        notice?.author.kind === "system" &&
+        notice.kind === "text" &&
+        notice.streamId === agentId &&
+        notice.toAgentId === agentId &&
+        notice.data?.scheduledMessageId === prompt.scheduleId &&
+        notice.data.scheduledDeliveryStatus
+      )
+        return "Scheduled message";
+      return;
+    }
     const labels = new Set<string>();
     for (const block of blocks) {
       if (

@@ -102,3 +102,88 @@ test("a peer turn stays quiet through reload and inspection, while handoffs and 
   await expect(choice).toHaveCount(0);
   await capture("saved background answer");
 });
+
+test("a scheduled delivery stays inspectable and its explicit result survives reload", async ({
+  request,
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const target = await createAgentViaAPI(request, {
+    name: "e2e-scheduled-check",
+  });
+  await page.goto(`/agents/${target.id}`, { waitUntil: "domcontentloaded" });
+  await expect(page.getByTestId("chat-composer-input")).toBeVisible();
+  await callMcpToolViaAPI(request, target.id, "schedule_message", {
+    title: "Check mobile layout",
+    message: "Check the sign-in layout. sleep:15000",
+    deliver_at: new Date(Date.now() + 2000).toISOString(),
+  });
+  const inspect = page.getByRole("button", { name: "Inspect background turn" });
+  const scroll = page.getByTestId("chat-scroll");
+  const progress = "Waiting for the requested delay";
+  await expect(inspect).toContainText("Scheduled message", { timeout: 15000 });
+  await expect(scroll).not.toContainText(progress);
+  await callMcpToolViaAPI(request, target.id, "post", {
+    text: "The sign-in layout is ready.",
+  });
+  const result = scroll.getByText("The sign-in layout is ready.", {
+    exact: true,
+  });
+  await expect(result).toHaveCount(1);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(inspect).toContainText("Scheduled message");
+  await expect(result).toBeInViewport();
+  await testInfo.attach("scheduled desktop", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  });
+  await inspect.click();
+  await expect(scroll).toContainText(progress);
+  await page.getByRole("button", { name: "Close background turn" }).click();
+  await expect(scroll).not.toContainText(progress);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(inspect).toContainText("Scheduled message");
+  await expect(result).toHaveCount(1);
+  await expect(scroll).not.toContainText(progress);
+  await testInfo.attach("scheduled mobile", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  });
+  await inspect.click();
+  await expect(scroll).toContainText(progress);
+  await testInfo.attach("scheduled inspection", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  });
+  await page.getByRole("button", { name: "Close background turn" }).click();
+  // Closing the disclosure can transiently unmount its button. Verify the
+  // final answer was recorded before asserting it stayed out of the feed.
+  await expect
+    .poll(
+      async () => {
+        const response = await request.get(
+          `/api/v1/streams/${target.id}/blocks`,
+          { headers: authHeaders() }
+        );
+        const { entries } = await response.json();
+        return entries.some(
+          ({
+            block,
+          }: {
+            block: { turn?: { settled: boolean }; text?: string };
+          }) => block.turn?.settled && block.text?.includes("You said:")
+        );
+      },
+      { timeout: 25000 }
+    )
+    .toBe(true);
+  await expect(inspect).toHaveCount(0);
+  await expect(scroll).not.toContainText("You said:");
+  await expect(scroll).not.toContainText(progress);
+  await expect(result).toHaveCount(1);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(result).toHaveCount(1);
+  await expect(scroll).not.toContainText(progress);
+  await expect(scroll).not.toContainText("You said:");
+});

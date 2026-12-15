@@ -15,7 +15,7 @@ export function registerScheduledMessageTools(
       "schedule_message",
       {
         description:
-          "Schedule a freeform message to yourself once or repeatedly. Prefer task watches for event-driven updates over redundant polling. Recurring reminders must be concise wake-up instructions; reference authoritative records without copying their contents. Recurrence requires completion criteria and a count or expiry. Messages can steer your active turn without interrupting tools. Repeated ticks collapse until pickup. Cancel when the criteria are met. Maximum lifetime seven days, 100 accepted deliveries, ten active schedules; minimum interval 60 seconds. Timestamps must include a timezone offset. Cancellation cannot recall an engine-accepted message.",
+          "Schedule a freeform message to yourself once or repeatedly. Prefer task watches for event-driven updates over redundant polling. Recurring reminders must be concise wake-up instructions; reference authoritative records without copying their contents. Recurrence requires completion criteria and a count or expiry. Messages can steer your active turn without interrupting tools. New scheduled turns are hidden by default. Use post for results the user needs. Repeated ticks collapse until pickup. Cancel when the criteria are met. Maximum lifetime seven days, 100 accepted deliveries, ten active schedules; minimum interval 60 seconds. Timestamps must include a timezone offset. Cancellation cannot recall an engine-accepted message.",
         inputSchema: {
           ...scheduleMessageSchema.shape,
           message: scheduleMessageSchema.shape.message.describe(

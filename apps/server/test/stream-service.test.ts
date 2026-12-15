@@ -7605,6 +7605,72 @@ describe("steering response boundaries", () => {
       expect((await service.store.unreadSummary()).agents[A]?.unread).toBe(1);
     }
   );
+  it.each([
+    "delivery",
+    "card",
+    "mismatch",
+    "missing",
+    "batch",
+    "human",
+  ] as const)(
+    "checks scheduled turn provenance before hiding output (%s)",
+    async (mode) => {
+      const rec = recorder();
+      const notice = await service.scheduledNotice(
+        A,
+        "schedule",
+        "Check CI",
+        mode !== "card"
+      );
+      const human = await user("Show me the results");
+      const prompt = await service.resolvePromptSource(A, {
+        source: "chat",
+        chatMessageId: notice.id,
+        scheduleId: mode === "mismatch" ? "other" : "schedule",
+        scheduleDeliveryId: mode === "missing" ? undefined : "occurrence",
+        ...(mode === "batch" ? { chatMessageIds: [notice.id, human.id] } : {}),
+      });
+      await rec.handle({
+        origin: "prompt",
+        type: "turn",
+        agentId: A,
+        state: "started",
+        text: "Check CI",
+        source: mode === "human" ? source(human.id) : prompt,
+      });
+      if (mode === "human") {
+        await rec.handle({
+          type: "steered",
+          agentId: A,
+          source: prompt,
+          text: "Check CI",
+          receiptId: "scheduled",
+        });
+      }
+      await say(rec, "Checking CI");
+      const row = (await service.turnEntry(A))!;
+      const quiet = mode === "delivery";
+      expect((await service.getConversationContext(A)).visibility).toBe(
+        quiet ? "background" : "chat"
+      );
+      expect((await service.feed(A)).unreadCount).toBe(quiet ? 0 : 1);
+      await rec.handle({
+        type: "turn",
+        agentId: A,
+        state: "settled",
+        stopReason: "end_turn",
+      });
+      const feed = await service.feed(A);
+      const saved = feed.entries.find((e) => e.id === row.id)!.block;
+      expect(saved.data).toMatchObject({ turnEventId: expect.anything() });
+      if (quiet)
+        expect(saved.data).toMatchObject({
+          backgroundTurn: "Scheduled message",
+        });
+      else expect(saved.data).not.toHaveProperty("backgroundTurn");
+      expect(feed.unreadCount).toBe(quiet ? 0 : 1);
+    }
+  );
   it("keeps risk notices and mixed batches visible", async () => {
     const rec = recorder();
     expect((await beginBackground(rec, "risk")).block.data).not.toHaveProperty(

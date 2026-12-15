@@ -17,8 +17,8 @@ they must scroll a transcript to find again.
 ## The router
 
 Check `get_conversation_context` for the current visibility. In chat, your
-ordinary reply streams to the reader. Background turns triggered by PR events
-or other agents are hidden by default. Keep routine work quiet. Use
+ordinary reply streams to the reader. Background turns triggered by scheduled
+messages, PR events or other agents are hidden by default. Keep routine work quiet. Use
 `post({ text })` once for a requested result, blocker or changed commitment
 from background work. Questions and forms retain their usual ownership.
 

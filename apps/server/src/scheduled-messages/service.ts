@@ -412,7 +412,11 @@ export class ScheduledMessageService {
       scheduleId: s.id,
       scheduleDeliveryId: occurrence.id,
     });
-    const result = this.agents.promptAgent(s.agentId, text, source, {
+    // Keep agent guidance out of the stored reminder shown to the user.
+    const prompt =
+      text +
+      "\nA scheduled message can start a background turn or join an existing turn. Check get_conversation_context for visibility. In background, use post({ text }) once for a requested result, blocker or changed commitment. Keep routine checks quiet.";
+    const result = this.agents.promptAgent(s.agentId, prompt, source, {
       delivery: "auto",
       alone: true,
       signal: controller.signal,
