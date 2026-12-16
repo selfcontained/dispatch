@@ -139,7 +139,13 @@ export function formatTimeUntil(iso: string): string {
 export function formatDayTime(iso: string): string {
   const date = new Date(iso);
   if (!Number.isFinite(date.getTime())) return "";
-  const time = { hour: "numeric", minute: "2-digit" } as const;
+  // A tab may outlive a device timezone change. Include the current zone
+  // in the formatter cache key so the wall time follows the local date.
+  const time = {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  } as const;
   const today = new Date();
   const tomorrow = new Date(today);
   tomorrow.setDate(today.getDate() + 1);
