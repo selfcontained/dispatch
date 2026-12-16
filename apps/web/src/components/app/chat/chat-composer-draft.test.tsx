@@ -287,7 +287,158 @@ describe("ChatComposer draft persistence", () => {
     ).toEqual({});
   });
 
-  it("keeps a live large paste when another tab's orphan is recovered", async () => {
+  it("merges delayed recovery into the latest local edits", async () => {
+    const previous = Object.getOwnPropertyDescriptor(navigator, "locks");
+    const release: (() => void)[] = [];
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: (
+          name: string,
+          _options: unknown,
+          callback: (lock: object) => void
+        ) =>
+          name.startsWith("dispatch:chatRecovery:")
+            ? Promise.resolve(callback({}))
+            : new Promise<void>((resolve) =>
+                release.push(() => {
+                  callback({});
+                  resolve();
+                })
+              ),
+      },
+    });
+    try {
+      seed("agt_delayed_recovery", { text: "before editing" });
+      localStorage.setItem(
+        CHAT_PENDING_DRAFT_STORAGE_PREFIX + "agt_delayed_recovery",
+        JSON.stringify({ orphan: { ...EMPTY_CHAT_DRAFT, text: "interrupted" } })
+      );
+      const { input } = renderComposer("agt_delayed_recovery");
+      fireEvent.change(input, { target: { value: "latest local edits" } });
+      await act(async () => release.shift()!());
+      expect(input.value).toBe("interrupted\n\nlatest local edits");
+    } finally {
+      await act(async () => release.splice(0).forEach((run) => run()));
+      if (previous) Object.defineProperty(navigator, "locks", previous);
+      else Reflect.deleteProperty(navigator, "locks");
+    }
+  });
+
+  it("does not import unrelated posts when retiring a stale recovery ID", async () => {
+    const previous = Object.getOwnPropertyDescriptor(navigator, "locks");
+    let blocked = true;
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: (
+          name: string,
+          _options: unknown,
+          callback: (lock: object | null) => unknown
+        ) =>
+          Promise.resolve(
+            callback(
+              name.startsWith("dispatch:chatRecovery:") || !blocked ? {} : null
+            )
+          ),
+      },
+    });
+    try {
+      seed("agt_stale_recovery", { text: "my draft" });
+      const key = CHAT_PENDING_DRAFT_STORAGE_PREFIX + "agt_stale_recovery";
+      localStorage.setItem(
+        key,
+        JSON.stringify({ x: { ...EMPTY_CHAT_DRAFT, text: "old post" } })
+      );
+      const { input } = renderComposer("agt_stale_recovery");
+      await act(async () => {});
+      blocked = false;
+      localStorage.setItem(
+        key,
+        JSON.stringify({ y: { ...EMPTY_CHAT_DRAFT, text: "peer post" } })
+      );
+      await act(async () =>
+        fireEvent.change(input, { target: { value: "still my draft" } })
+      );
+      expect(input.value).toBe("still my draft");
+      expect(JSON.parse(localStorage.getItem(key)!)).toEqual({
+        y: { ...EMPTY_CHAT_DRAFT, text: "peer post" },
+      });
+    } finally {
+      if (previous) Object.defineProperty(navigator, "locks", previous);
+      else Reflect.deleteProperty(navigator, "locks");
+    }
+  });
+
+  it("recovers an orphan on mount even when an earlier post is still active", async () => {
+    const previous = Object.getOwnPropertyDescriptor(navigator, "locks");
+    let queue = Promise.resolve<unknown>(undefined);
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: (
+          name: string,
+          _options: unknown,
+          callback: (lock: object | null) => unknown
+        ) => {
+          if (name.startsWith("dispatch:chatRecovery:")) {
+            const result = queue.then(() => callback({}));
+            queue = result;
+            return result;
+          }
+          return Promise.resolve(callback(name.endsWith(":x") ? null : {}));
+        },
+      },
+    });
+    try {
+      seed("agt_active_and_orphan", { text: "D" });
+      const key = CHAT_PENDING_DRAFT_STORAGE_PREFIX + "agt_active_and_orphan";
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          x: { ...EMPTY_CHAT_DRAFT, text: "X" },
+          y: { ...EMPTY_CHAT_DRAFT, text: "Y" },
+        })
+      );
+      const { input } = renderComposer("agt_active_and_orphan");
+      await act(async () => {});
+      expect(input.value).toBe("Y\n\nD");
+      expect(JSON.parse(localStorage.getItem(key)!)).toEqual({
+        x: { ...EMPTY_CHAT_DRAFT, text: "X" },
+        y: null,
+      });
+    } finally {
+      if (previous) Object.defineProperty(navigator, "locks", previous);
+      else Reflect.deleteProperty(navigator, "locks");
+    }
+  });
+
+  it("keeps recovered text durable and avoids repeated prepends when storage refuses recovery", async () => {
+    seed("agt_recovery_quota", { text: "X\n\nD" });
+    const key = CHAT_PENDING_DRAFT_STORAGE_PREFIX + "agt_recovery_quota";
+    const pending = { y: { ...EMPTY_CHAT_DRAFT, text: "Y" } };
+    localStorage.setItem(key, JSON.stringify(pending));
+    const original = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key,
+      value
+    ) {
+      if (key === storageKey("agt_recovery_quota"))
+        throw new DOMException("quota", "QuotaExceededError");
+      original.call(this, key, value);
+    });
+    const { input } = renderComposer("agt_recovery_quota");
+    await act(async () => {});
+    expect(input.value).toBe("X\n\nD");
+    fireEvent.change(input, { target: { value: "X\n\nD plus new typing" } });
+    await act(async () => {});
+    expect(input.value).toBe("X\n\nD plus new typing");
+    expect(stored("agt_recovery_quota").text).toBe("X\n\nD");
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual(pending);
+  });
+
+  it("keeps a live large paste when another tab writes an orphan", async () => {
     const body = "x".repeat(CHAT_DRAFT_MAX_BYTES + 10);
     const { input, uploadFile } = renderComposer("agt_live_recovery");
     fireEvent.change(input, { target: { value: "next draft" } });
@@ -307,7 +458,8 @@ describe("ChatComposer draft persistence", () => {
         })
       )
     );
-    await waitFor(() => expect(input.value).toBe("interrupted\n\nnext draft"));
+    await act(async () => {});
+    expect(input.value).toBe("next draft");
     expect(screen.getByTestId("chat-attachment-chip-pasted")).toBeTruthy();
     expect(screen.queryByTestId("chat-attachment-chip-placeholder")).toBeNull();
     fireEvent.keyDown(input, { key: "Enter" });
@@ -372,7 +524,7 @@ describe("ChatComposer draft persistence", () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
   });
 
-  it("does not echo its copy of the draft back to storage when another tab's write only reshapes local chips", () => {
+  it("does not import or echo another tab’s draft", () => {
     renderComposer("agt_echo");
     const setItem = vi.spyOn(Storage.prototype, "setItem");
     otherTabWrites("agt_echo", {
@@ -380,10 +532,7 @@ describe("ChatComposer draft persistence", () => {
       links: [],
       files: [{ name: "shot.png", size: 3, mime: "image/png" }],
     });
-    // The file becomes a placeholder here...
-    expect(chipNames()).toEqual([
-      "shot.png — files can't be kept across a reload; attach it again",
-    ]);
+    expect(chipNames()).toEqual([]);
     // ...and that is all: the only write to this key was the other tab's.
     // An echo would land on the other tab as a `storage` event carrying
     // this tab's stale copy, clobbering whatever it typed since.
@@ -700,69 +849,15 @@ describe("ChatComposer draft persistence", () => {
     expect(stored("agt_quota").text).toBe("fits again");
   });
 
-  it("follows another tab's file chips, keeping the files it has live", () => {
+  it("keeps local text and live files when another tab replaces or clears its draft", () => {
     const { input } = renderComposer("agt_tabs");
+    fireEvent.change(input, { target: { value: "my unsent draft" } });
     pasteFiles(input, [new File(["png"], "shot.png", { type: "image/png" })]);
     const liveChip = screen.getByTestId("context-file-item");
-    expect(stored("agt_tabs").files).toEqual([
-      { name: "shot.png", size: 3, mime: "image/png" },
-    ]);
-
-    const long = Array(90).fill("line").join("\n");
-    otherTabWrites("agt_tabs", {
-      ...EMPTY_CHAT_DRAFT,
-      text: "from the other tab",
-      files: [
-        { name: "notes.pdf", size: 9, mime: "application/pdf" },
-        { name: "shot.png", size: 3, mime: "image/png" },
-        {
-          name: "pasted.txt",
-          size: long.length,
-          mime: "text/plain",
-          pasted: long,
-        },
-      ],
-    });
-    expect(input.value).toBe("from the other tab");
-    // The file this tab attached is still the same live object...
-    expect(screen.getByTestId("context-file-item")).toBe(liveChip);
-    // ...the one it never had is a placeholder, and the paste came back whole.
-    const placeholder = screen.getByTestId("chat-attachment-chip-placeholder");
-    expect(placeholder.textContent).toContain("notes.pdf");
-    expect(
-      screen.getByTestId("chat-attachment-chip-pasted").textContent
-    ).toContain("90 lines");
-    expect(sendButton().disabled).toBe(true);
-    // The chips are the other tab's list, in its order; this tab wrote
-    // nothing back.
-    expect(stored("agt_tabs").files.map((f) => f.name)).toEqual([
-      "notes.pdf",
-      "shot.png",
-      "pasted.txt",
-    ]);
-
-    // The other tab removes the picked file and the placeholder's file.
-    otherTabWrites("agt_tabs", {
-      ...EMPTY_CHAT_DRAFT,
-      text: "from the other tab",
-      files: [
-        {
-          name: "pasted.txt",
-          size: long.length,
-          mime: "text/plain",
-          pasted: long,
-        },
-      ],
-    });
-    expect(screen.queryByTestId("context-file-item")).toBeNull();
-    expect(screen.queryByTestId("chat-attachment-chip-placeholder")).toBeNull();
-    expect(screen.getByTestId("chat-attachment-chip-pasted")).toBeTruthy();
-    expect(sendButton().disabled).toBe(false);
-    expect(chipNames()).toHaveLength(1);
-
-    // Cleared elsewhere: nothing left here either.
+    otherTabWrites("agt_tabs", { ...EMPTY_CHAT_DRAFT, text: "other draft" });
     otherTabWrites("agt_tabs", EMPTY_CHAT_DRAFT);
-    expect(chipNames()).toEqual([]);
-    expect(input.value).toBe("");
+    expect(input.value).toBe("my unsent draft");
+    expect(screen.getByTestId("context-file-item")).toBe(liveChip);
+    expect(sendButton().disabled).toBe(false);
   });
 });

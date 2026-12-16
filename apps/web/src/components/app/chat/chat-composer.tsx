@@ -81,6 +81,7 @@ import {
   mergeChatDrafts,
   recoverChatPost,
   readChatRecoveryState,
+  persistRecoveredChatDraft,
   withChatPostLock,
 } from "./chat-post-recovery";
 import { cn } from "@/lib/utils";
@@ -359,17 +360,35 @@ export function ChatComposer({
   useEffect(() => {
     for (const [id, pending] of Object.entries(pendingDrafts)) {
       if (!pending) continue;
-      void recoverChatPost(id, () => {
-        const latest = readChatRecoveryState(agentId, pendingDrafts, draft);
-        const pending = latest.pending[id];
-        if (!pending) {
-          setPendingDrafts(latest.pending);
-          return;
-        }
-        // Two explicit writes; preserve live file bodies when storage is ours.
-        setStoredDraft(mergeChatDrafts(pending, latest.draft));
-        setPendingDrafts({ ...latest.pending, [id]: null });
-      }).catch(() => {
+      void recoverChatPost(
+        id,
+        () => {
+          const latest = readChatRecoveryState(agentId, pendingDrafts, draft);
+          const pending = latest.pending[id];
+          if (!pending) {
+            setPendingDrafts((current) => {
+              const next = { ...current };
+              if (latest.pending[id] === null) next[id] = null;
+              else delete next[id];
+              return next;
+            });
+            return;
+          }
+          // Commit recovery before changing the editor. A quota failure must
+          // leave both the live draft and the recoverable journal untouched.
+          persistRecoveredChatDraft(
+            agentId,
+            mergeChatDrafts(pending, latest.draft)
+          );
+          setStoredDraft(
+            (current) =>
+              mergeChatDrafts(pending, readChatComposerDraft(current)),
+            { persist: false }
+          );
+          setPendingDrafts((current) => ({ ...current, [id]: null }));
+        },
+        agentId
+      ).catch(() => {
         /* Leave the recovery copy intact if locks are unavailable. */
       });
     }
@@ -1266,7 +1285,10 @@ export function ChatComposer({
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      if (event.nativeEvent.isComposing) return;
+      // Safari can report composition confirmation as Enter after
+      // isComposing turns false. The IME's 229 sentinel still owns that key.
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+        return;
       if (
         event.key === "Enter" &&
         event.shiftKey &&
