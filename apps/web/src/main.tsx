@@ -8,10 +8,6 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { initPWAUpdate } from "./lib/pwa-update";
 import { installPreviewInspector } from "@dispatch/browser-extension/src/lib/preview-inspector";
 import "./index.css";
-import { installIPadKeyboardReset } from "./lib/ipad-keyboard-reset";
-
-const disposeKeyboardReset = installIPadKeyboardReset();
-import.meta.hot?.dispose(disposeKeyboardReset);
 
 if (
   import.meta.env.DEV &&
@@ -26,12 +22,15 @@ if (
 }
 
 // Document-to-viewport lock for iPad-class devices. CSS handles the bulk of
-// it (see index.css @media (pointer: coarse) and (min-width: 768px)), but
+// it (see index.css @media (pointer: coarse) and (min-width: 744px)), but
 // iOS Safari sometimes still lets a touch-drag in non-scrollable areas
 // shift the locked body. Preempt those touches: walk from touchstart up the
 // tree; if no ancestor is actually scrollable in the gesture direction,
 // preventDefault on touchmove so iOS does nothing.
-if (window.matchMedia("(pointer: coarse) and (min-width: 768px)").matches) {
+if (!document.documentElement.hasAttribute("data-ios-phone")) {
+  const documentLock = window.matchMedia(
+    "(pointer: coarse) and (min-width: 744px)"
+  );
   let touchStartTarget: Element | null = null;
   let touchStart = { x: 0, y: 0 };
   let axis: "x" | "y" | null = null;
@@ -51,6 +50,8 @@ if (window.matchMedia("(pointer: coarse) and (min-width: 768px)").matches) {
   document.addEventListener(
     "touchmove",
     (e) => {
+      // Split View and rotation can cross the CSS lock threshold after boot.
+      if (!documentLock.matches) return;
       // The gesture's axis decides which scrollers count: a sideways swipe
       // over a Tasks column must reach the board around it, a vertical one
       // the list it is in. The first few pixels are a finger settling, not a
