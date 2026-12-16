@@ -341,6 +341,8 @@ type CreateAgentInput = {
 export type StartupReference = { source: string; name: string };
 
 type CreateAgentOptions = {
+  /** Observe a detached startup failure after its error state is recorded. */
+  onLaunchFailure?: (agentId: string, error: unknown) => Promise<void>;
   detachLaunch?: boolean;
   /** Trusted shared-checkout launch, never accepted from an HTTP payload. */
   useWorktreeOf?: string;
@@ -2580,6 +2582,12 @@ export class AgentManager {
       // has nowhere else to go.
       launch.catch((error: unknown) => {
         this.logger.warn({ err: error, agentId: p.id }, "Agent launch failed");
+        void options.onLaunchFailure?.(p.id, error).catch((err: unknown) => {
+          this.logger.warn(
+            { err, agentId: p.id },
+            "Detached launch failure reporting failed"
+          );
+        });
       });
       void launchContextWrite;
       return (await this.getAgent(p.id)) as AgentRecord;

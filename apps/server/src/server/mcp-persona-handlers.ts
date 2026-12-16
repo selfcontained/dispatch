@@ -41,6 +41,12 @@ const CODEX_FULL_ACCESS_ARG = "--dangerously-bypass-approvals-and-sandbox";
 const CLAUDE_FULL_ACCESS_ARG = "--dangerously-skip-permissions";
 
 export type CreatePersonaHandlersDeps = {
+  ownerReviewWait?: (ms: number) => Promise<unknown>;
+  reportReviewerFailure?: (
+    reviewerId: string,
+    launcherId: string,
+    text: string
+  ) => Promise<void>;
   pool: Pool;
   agentManager: AgentManager;
   publishUiEvent: PublishUiEvent;
@@ -179,7 +185,8 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
 
   async function launchReviewer(
     parent: AgentRecord,
-    opts: PersonaLaunchOptions
+    opts: PersonaLaunchOptions,
+    reportLateFailure = false
   ): Promise<{
     agentId: string;
     name: string;
@@ -198,28 +205,49 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
         );
     }
     const prepared = await preparePersonaLaunch(parent, opts);
-    const agent = await agentManager.createAgent(
-      {
-        name: opts.name ?? `${opts.persona}-${parentId.slice(-6)}`,
-        type: prepared.agentType,
-        cwd: prepared.cwd,
-        model: prepared.model,
-        effort: prepared.effort,
-        speed: prepared.speed,
-        agentArgs: prepared.agentArgs,
-        fullAccess: parent.fullAccess,
-        useWorktree: false,
-        persona: opts.persona,
-        role: "review",
-        parentAgentId: displayParentId,
-        launchedByAgentId: parentId,
-        projectId: parent.projectId,
-        personaContext: opts.context,
-        initialPrompt: buildPersonaKickoffPrompt(parentId),
-        launchContext: { prompt: opts.context },
-      },
-      { detachLaunch: true, useWorktreeOf: parentId }
-    );
+    const input: Parameters<AgentManager["createAgent"]>[0] = {
+      name: opts.name ?? `${opts.persona}-${parentId.slice(-6)}`,
+      type: prepared.agentType,
+      cwd: prepared.cwd,
+      model: prepared.model,
+      effort: prepared.effort,
+      speed: prepared.speed,
+      agentArgs: prepared.agentArgs,
+      fullAccess: parent.fullAccess,
+      useWorktree: false,
+      persona: opts.persona,
+      role: "review",
+      parentAgentId: displayParentId,
+      launchedByAgentId: parentId,
+      projectId: parent.projectId,
+      personaContext: opts.context,
+      initialPrompt: buildPersonaKickoffPrompt(parentId),
+      launchContext: { prompt: opts.context },
+    };
+    const agent = await agentManager.createAgent(input, {
+      detachLaunch: true,
+      useWorktreeOf: parentId,
+      ...(reportLateFailure
+        ? {
+            onLaunchFailure: async (failedId: string, error: unknown) => {
+              let outcome: string;
+              try {
+                const replacement = await agentManager.createAgent(input, {
+                  useWorktreeOf: parentId,
+                });
+                outcome = `Retry started as ${replacement.id}.`;
+              } catch (retryError) {
+                outcome = `Retry failed: ${retryError instanceof Error ? retryError.message : String(retryError)}`;
+              }
+              await deps.reportReviewerFailure?.(
+                failedId,
+                parentId,
+                `Reviewer ${opts.persona} (${failedId}) failed to start: ${error instanceof Error ? error.message : String(error)}. One retry was attempted. ${outcome}`
+              );
+            },
+          }
+        : {}),
+    });
     const fresh = await agentManager.getAgent(agent.id);
     publishUiEvent({
       type: "agent.upsert",
@@ -325,15 +353,20 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
       plan,
       opts.context,
       (persona, context) => {
-        return launchReviewer(author, {
-          persona,
-          context,
-          agentType: opts.agentType,
-          model: opts.model,
-          effort: opts.effort,
-          resolvedPersona: selectedPersonas.get(persona)!,
-        });
-      }
+        return launchReviewer(
+          author,
+          {
+            persona,
+            context,
+            agentType: opts.agentType,
+            model: opts.model,
+            effort: opts.effort,
+            resolvedPersona: selectedPersonas.get(persona)!,
+          },
+          true
+        );
+      },
+      deps.ownerReviewWait
     );
     return { ...result, ...selection };
   }

@@ -967,6 +967,13 @@ app.addHook("onClose", async () => {
   taskWatches.dispose();
 });
 const mcpHandlers = createMcpHandlers({
+  reportReviewerFailure: async (reviewerId, launcherId, text) => {
+    await streamService.post(reviewerId, {
+      to: launcherId,
+      text,
+      placement: "home",
+    });
+  },
   pool,
   filesRoot: config.filesRoot,
   agentManager,
