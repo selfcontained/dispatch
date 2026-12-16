@@ -56,7 +56,15 @@ export type PromptSource = {
       answerIn?: string;
     }
   | { source: "agent"; senderId: string; senderName: string; text: string }
-  | { source: "system"; text: string }
+  | {
+      source: "system";
+      text: string;
+      /**
+       * Set only by server-owned notifiers (task, board and usage watches):
+       * the label of a quiet background turn. Absent means a visible turn.
+       */
+      background?: string;
+    }
   /**
    * A turn the engine started on its own between prompts (a background
    * task finished, a goal continued). `after` is the block that answered
@@ -110,7 +118,10 @@ export function isPromptSource(value: unknown): value is PromptSource {
         typeof value.text === "string"
       );
     case "system":
-      return typeof value.text === "string";
+      return (
+        typeof value.text === "string" &&
+        (value.background === undefined || typeof value.background === "string")
+      );
     case "engine":
       return (
         typeof value.text === "string" &&

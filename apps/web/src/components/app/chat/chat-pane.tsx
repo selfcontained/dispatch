@@ -172,10 +172,9 @@ export function filterStreamView(
 /**
  * What the main column shows of the feed. A reply (a block under a thread,
  * a turn's answer to a thread reply included) lives in the drawer's thread
- * page only, except user-directed asks and an agent's post to another agent, which is the one
- * record of that exchange in the column (a parent's post to a child
- * threads under the child's launch post, and folds into the parent's turn
- * as "Sent to").
+ * page only, except user-directed asks and an agent's post to another
+ * agent. The page agent's own sends stay out of its column unless
+ * background turns are shown (see `visibleFeedEntries`).
  */
 export function visibleStreamEntries(
   entries: StreamEntry[],

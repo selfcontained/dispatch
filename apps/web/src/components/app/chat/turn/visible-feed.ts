@@ -78,6 +78,11 @@ export function isEmptySuccessfulTurn(
  * Determine ownership before hiding no-ops. Return the original unfolded rows:
  * the renderer still needs them to fold attachments under their owning turns.
  * The pane uses the same projection for arrivals, landing and scroll targets.
+ *
+ * The page agent's own sends to other agents are agent-to-agent traffic, not
+ * part of its chat: they stay out of its column unless background turns are
+ * shown, or the send (or the turn it folds into) is the one being inspected.
+ * A failed delivery stays visible so it can be retried.
  */
 export function visibleFeedEntries(
   entries: StreamEntry[],
@@ -85,26 +90,44 @@ export function visibleFeedEntries(
   reveal?: string | true | null
 ): StreamEntry[] {
   const fold = foldAttachments(entries, agentId);
-  const hidden = new Set(
+  const ownerOf = new Map<string, string>();
+  for (const [turnId, list] of fold.folded)
+    for (const entry of list) ownerOf.set(entry.id, turnId);
+  const hiddenTurns = new Set(
     fold.entries
-      .filter((entry) =>
-        backgroundLabel(entry)
-          ? reveal !== true && entry.id !== reveal
-          : isEmptySuccessfulTurn(entry, fold.folded.get(entry.id))
-      )
+      .filter((entry) => backgroundLabel(entry))
+      .filter((entry) => reveal !== true && entry.id !== reveal)
       .map((entry) => entry.id)
   );
-  // An internal “Sent to” folded into background work stays with that
-  // work. Files, links and explicit user posts keep their own feed rows.
-  for (const id of hidden) {
-    for (const entry of fold.folded.get(id) ?? []) {
-      if (
-        isSentTo(entry, agentId) &&
-        entry.block.kind === "text" &&
-        !entry.block.delivery?.some((d) => d.state === "failed")
-      )
-        hidden.add(entry.id);
-    }
+  const quietSend = (entry: StreamEntry) => {
+    if (
+      !isSentTo(entry, agentId) ||
+      entry.block.kind !== "text" ||
+      entry.block.delivery?.some((d) => d.state === "failed")
+    )
+      return false;
+    const owner = ownerOf.get(entry.id);
+    // An internal “Sent to” folded into hidden background work stays with
+    // that work, in any view.
+    if (owner && hiddenTurns.has(owner)) return true;
+    return (
+      agentId !== undefined &&
+      reveal !== true &&
+      entry.id !== reveal &&
+      (owner === undefined || owner !== reveal)
+    );
+  };
+  const hidden = new Set(entries.filter(quietSend).map((entry) => entry.id));
+  for (const entry of fold.entries) {
+    if (
+      hiddenTurns.has(entry.id) ||
+      (!backgroundLabel(entry) &&
+        isEmptySuccessfulTurn(
+          entry,
+          fold.folded.get(entry.id)?.filter((item) => !hidden.has(item.id))
+        ))
+    )
+      hidden.add(entry.id);
   }
   return hidden.size > 0
     ? entries.filter((entry) => !hidden.has(entry.id))
