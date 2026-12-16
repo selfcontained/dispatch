@@ -136,6 +136,11 @@ const cases: [string, string[]][] = [
     "apps/web/src/components/app/browser-extension-settings.tsx",
     ["browser-feedback-owner", "frontend-react-review"],
   ],
+  [
+    "apps/web/src/components/app/live-preview/preview-pane.tsx",
+    ["browser-feedback-owner", "frontend-react-review"],
+  ],
+  ["apps/web/vite.config.ts", ["frontend-react-review"]],
   ["apps/web/src/components/ui/button.tsx", ["frontend-react-review"]],
   ["apps/web/index.html", ["frontend-react-review"]],
   ["README.md", ["code-review"]],

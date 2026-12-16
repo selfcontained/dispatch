@@ -2143,7 +2143,9 @@ describe("ChatFeed", () => {
         .getByRole("link", { name: /PR.*github.com\/o\/r\/pull\/1/ })
         .getAttribute("target")
     ).toBe("_blank");
-    const preview = screen.getByRole("link", { name: /Preview Web preview/ });
+    const preview = within(
+      screen.getByRole("group", { name: "Web preview" })
+    ).getByRole("link", { name: "Open site in a new tab · Web preview" });
     expect(preview.getAttribute("href")).toBe("http://192.168.1.2:4321");
     expect(preview.getAttribute("rel")).toBe("noreferrer");
     expect(preview.getAttribute("tabindex")).not.toBe("-1");

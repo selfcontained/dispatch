@@ -29,6 +29,18 @@ function browserExtensionArchivePlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
         const pathname = request.url?.split("?", 1)[0];
+        if (pathname === "/dispatch-preview.js") {
+          response.setHeader("Content-Type", "text/javascript");
+          response.end(
+            readFileSync(
+              path.resolve(
+                __dirname,
+                "../browser-extension/dist/dispatch-preview.js"
+              )
+            )
+          );
+          return;
+        }
         if (pathname !== `/${browserExtensionArchiveName}`) {
           next();
           return;

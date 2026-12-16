@@ -662,6 +662,7 @@ describe("typed inbox resources", () => {
       kind: "preview",
       pr: false,
       blockId: "duplicate",
+      previewAgentId: ROOT,
     });
     const removed = {
       ...resource,

@@ -29,7 +29,14 @@ it.each([
   await waitFor(() =>
     expect(client.getQueryState(["agent-preview", url])?.status).toBe("success")
   );
-  const link = screen.queryByRole("link", { name: "Current preview" });
-  if (visible) expect(link?.getAttribute("href")).toBe(url);
-  else expect(link).toBeNull();
+  const card = screen.queryByRole("group", { name: "Current preview" });
+  if (visible) {
+    expect(card).not.toBeNull();
+    expect(
+      screen
+        .getByRole("link", { name: "Open site in a new tab · Current preview" })
+        .getAttribute("href")
+    ).toBe(url);
+    screen.getByRole("button", { name: "Copy link" });
+  } else expect(card).toBeNull();
 });

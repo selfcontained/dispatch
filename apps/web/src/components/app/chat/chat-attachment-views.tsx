@@ -19,9 +19,9 @@ import {
   ExternalLink,
   FileText,
   GitPullRequest,
-  Monitor,
 } from "lucide-react";
 
+import { PreviewLink } from "../live-preview/preview-link";
 import type { FeedContext } from "@/components/app/chat/chat-entries";
 import { FeedImage } from "@/components/app/chat/feed-image";
 import { stripTimestamp } from "@/components/app/file-utils";
@@ -126,31 +126,41 @@ export function LinkAttachment({
   icon,
   testId,
   resourceKind,
+  previewAgentId,
   fullWidth = false,
 }: {
+  previewAgentId?: string;
   resourceKind?: "pr" | "preview";
   /** Sidebar cards fill their column at every breakpoint. */
   fullWidth?: boolean;
   href: string;
   title: string | undefined;
-  icon: JSX.Element;
+  icon?: JSX.Element;
   testId: string;
 }): JSX.Element {
+  const cardClass = cn(
+    "w-full md:w-fit md:max-w-xs",
+    fullWidth && "md:w-full md:max-w-none"
+  );
+  if (resourceKind === "preview") {
+    return (
+      <PreviewLink
+        agentId={previewAgentId}
+        href={href}
+        title={title}
+        testId={testId}
+        placement={fullWidth ? "resources" : "chat"}
+      />
+    );
+  }
   const host = hostOf(href);
   const reference =
     resourceKind === "pr" || isPullRequestUrl(href)
       ? pullRequestReference(href)
       : null;
   const inApp = href.startsWith("/") && !href.startsWith("//");
-  const resourceLabel =
-    resourceKind === "pr"
-      ? "PR"
-      : resourceKind === "preview"
-        ? "Preview"
-        : undefined;
-  const accessibleLabel = resourceLabel
-    ? `${resourceLabel} ${title ?? href}`
-    : undefined;
+  const accessibleLabel =
+    resourceKind === "pr" ? `PR ${title ?? href}` : undefined;
   const content = (
     <>
       <span
@@ -176,13 +186,7 @@ export function LinkAttachment({
     </>
   );
   return (
-    <AttachmentBlock
-      data-testid={testId}
-      className={cn(
-        "w-full md:w-fit md:max-w-xs",
-        fullWidth && "md:w-full md:max-w-none"
-      )}
-    >
+    <AttachmentBlock data-testid={testId} className={cardClass}>
       {inApp ? (
         <Link
           to={href}
@@ -406,11 +410,12 @@ function AttachmentView({
           icon={
             attachment.type === "pr" ? (
               <GitPullRequest className="h-3.5 w-3.5" />
-            ) : (
-              <Monitor className="h-3.5 w-3.5" />
-            )
+            ) : undefined
           }
           resourceKind={attachment.type}
+          previewAgentId={
+            block.author.kind === "agent" ? block.author.agentId : undefined
+          }
           testId={`chat-attachment-${attachment.type}`}
         />
       );
