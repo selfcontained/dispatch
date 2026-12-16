@@ -13,13 +13,17 @@ import {
   INBOX_RESOURCE_POSTS_MAX,
   INBOX_RESOURCES_MAX,
   isInboxResource,
+  resourceKey,
   resourcesOf,
   isInboxChecklist,
   reviewFindings,
   reviewStatus,
 } from "@dispatch/shared";
 
+import { useClosedPreviewIds } from "@/hooks/use-previews";
 import { useStreamFeedSelect } from "@/hooks/use-stream";
+
+const NO_PREVIEWS: ReadonlySet<string> = new Set();
 
 /** A question or form the user has not answered yet. */
 export type InboxInput = Extract<
@@ -34,6 +38,8 @@ export type InboxLink = {
   /** A pull request link, from a `pr` attachment or a PR-shaped URL. */
   pr: boolean;
   kind: "pr" | "preview";
+  /** Managed previews: the identity links are deduplicated by. */
+  previewId?: string;
   previewAgentId?: string;
   /** The block it came from, for a key and a way back to the feed. */
   blockId: string;
@@ -93,7 +99,9 @@ export function deriveInbox(
   openInputs: readonly Block[] = [],
   threadLinks: readonly Block[] = [],
   acrossChecklists: readonly Block[] = [],
-  _showChildAgents = true
+  _showChildAgents = true,
+  /** Previews this tab knows are closed: they hold no resource slot. */
+  closedPreviewIds: ReadonlySet<string> = NO_PREVIEWS
 ): Pick<Inbox, "inputs" | "links" | "reviews" | "checklists"> {
   const inputs: InboxInput[] = [];
   const links: InboxLink[] = [];
@@ -164,8 +172,11 @@ export function deriveInbox(
     .slice(0, INBOX_RESOURCE_POSTS_MAX);
   for (const block of recent) {
     for (const resource of resourcesOf(block)) {
-      if (seen.has(resource.url)) continue;
-      seen.add(resource.url);
+      if (resource.previewId && closedPreviewIds.has(resource.previewId))
+        continue;
+      const key = resourceKey(resource);
+      if (seen.has(key)) continue;
+      seen.add(key);
       links.push({
         ...resource,
         ...(resource.kind === "preview" && block.author.kind === "agent"
@@ -216,6 +227,8 @@ export function useInbox(agentId: string | null): Inbox {
       ),
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
+  // Cards read live preview status; a closed one gives up its slot.
+  const closedPreviewIds = useClosedPreviewIds();
   // Selected, not read whole: the page that holds the Inbox re-renders only
   // when the Inbox changes, not on every step of every turn in the stream.
   const select = useCallback(
@@ -234,11 +247,13 @@ export function useInbox(agentId: string | null): Inbox {
         rootId,
         across.openInputs,
         across.threadLinks,
-        across.checklists
+        across.checklists,
+        true,
+        closedPreviewIds
       ),
       agentNames: across.agentNames,
     }),
-    [agentId, rootId]
+    [agentId, rootId, closedPreviewIds]
   );
   const feed = useStreamFeedSelect(rootId, select, false);
   const derived = rootId === null ? EMPTY : (feed.data ?? EMPTY);

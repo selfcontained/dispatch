@@ -1531,6 +1531,8 @@ describe("useSSE message handling", () => {
       ["scheduled-messages-upcoming"],
       ["agent-pull-requests"],
       ["agent-preview"],
+      ["preview"],
+      ["preview-session"],
       ["jobs"],
       ["templates"],
       ["projects"],
@@ -2316,6 +2318,114 @@ describe("useSSE message handling", () => {
     expect(invalidatedKeys(invalidateQueries)).not.toContainEqual([
       "runner-engine-catalog",
     ]);
+  });
+
+  const previewFixture = {
+    id: "prv_fixture0001",
+    agentId: "a1",
+    runnerId: "rnr_fixture",
+    runnerLabel: "devbox",
+    title: "Shop",
+    port: 3000,
+    path: "/",
+    status: "open" as const,
+    openUrl: "/api/v1/previews/prv_fixture0001/open",
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    closedAt: null,
+  };
+
+  it("writes preview.updated into the metadata and a live session", () => {
+    const { queryClient, emit, invalidateQueries } = renderMessages();
+    queryClient.setQueryData(["preview-session", previewFixture.id], {
+      status: "ready",
+      frameUrl: "http://127.0.0.1:41234/",
+      frameOrigin: "http://127.0.0.1:41234",
+      preview: previewFixture,
+    });
+    const renamed = { ...previewFixture, title: "Store" };
+    emit({ type: "preview.updated", preview: renamed });
+    expect(queryClient.getQueryData(["preview", previewFixture.id])).toEqual(
+      renamed
+    );
+    expect(
+      queryClient.getQueryData(["preview-session", previewFixture.id])
+    ).toMatchObject({ status: "ready", preview: { title: "Store" } });
+    expect(invalidatedKeys(invalidateQueries)).toEqual([
+      ["agent-preview", "a1"],
+    ]);
+
+    emit({
+      type: "preview.updated",
+      preview: { ...renamed, status: "closed" },
+    });
+    expect(
+      queryClient.getQueryData(["preview-session", previewFixture.id])
+    ).toMatchObject({ status: "closed" });
+  });
+
+  it("marks a preview closed everywhere on preview.closed", () => {
+    const { queryClient, emit, invalidateQueries } = renderMessages();
+    queryClient.setQueryData(["preview", previewFixture.id], previewFixture);
+    queryClient.setQueryData(["preview-session", previewFixture.id], {
+      status: "ready",
+      frameUrl: "http://127.0.0.1:41234/",
+      frameOrigin: "http://127.0.0.1:41234",
+      preview: previewFixture,
+    });
+    emit({
+      type: "preview.closed",
+      previewId: previewFixture.id,
+      agentId: "a1",
+    });
+    expect(
+      queryClient.getQueryData(["preview", previewFixture.id])
+    ).toMatchObject({ status: "closed" });
+    expect(
+      queryClient.getQueryData(["preview-session", previewFixture.id])
+    ).toMatchObject({ status: "closed", preview: { status: "closed" } });
+    expect(invalidatedKeys(invalidateQueries)).toEqual([
+      ["agent-preview", "a1"],
+    ]);
+    // Never seen here: read it fresh rather than invent its metadata.
+    emit({
+      type: "preview.closed",
+      previewId: "prv_unknown0001",
+      agentId: "a2",
+    });
+    expect(queryClient.getQueryData(["preview", "prv_unknown0001"])).toBe(
+      undefined
+    );
+    expect(invalidatedKeys(invalidateQueries)).toContainEqual([
+      "preview",
+      "prv_unknown0001",
+    ]);
+  });
+
+  it("wakes a pane waiting on its runner when runners change, leaving ready frames alone", () => {
+    const { queryClient, emit, invalidateQueries } = renderMessages();
+    queryClient.setQueryData(["preview-session", "prv_offline0001"], {
+      status: "runner_offline",
+      preview: previewFixture,
+    });
+    queryClient.setQueryData(["preview-session", "prv_ready00001"], {
+      status: "ready",
+      frameUrl: "http://127.0.0.1:41234/",
+      frameOrigin: "http://127.0.0.1:41234",
+      preview: previewFixture,
+    });
+    emit({ type: "runners.changed" });
+    expect(invalidatedKeys(invalidateQueries)).toEqual(
+      expect.arrayContaining([["preview"], ["preview-session"]])
+    );
+    expect(
+      queryClient.getQueryState(["preview-session", "prv_offline0001"])
+        ?.isInvalidated
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(["preview-session", "prv_ready00001"])
+        ?.isInvalidated
+    ).toBe(false);
   });
 
   it("rereads only the runner list on a runner's load sample", () => {

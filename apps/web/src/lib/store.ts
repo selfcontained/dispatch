@@ -751,11 +751,15 @@ export const chatScrollPositionAtomFamily = atomFamily((agentId: string) =>
   )
 );
 
-/** Sidebar-only dismissals; a newly shared URL remains visible. */
+/** Sidebar-only dismissals by `previewId`; a newly opened preview remains visible. */
 export const hiddenAgentPreviewsAtomFamily = atomFamily((agentId: string) =>
   atomWithLocalStorage<string[]>(
-    `dispatch:hidden-agent-previews:${agentId}`,
-    []
+    `dispatch:hidden-agent-previews:v2:${agentId}`,
+    [],
+    {
+      validate: (value): value is string[] =>
+        Array.isArray(value) && value.every((id) => typeof id === "string"),
+    }
   )
 );
 

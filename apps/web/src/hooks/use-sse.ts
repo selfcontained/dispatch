@@ -1,3 +1,8 @@
+import {
+  applyPreviewEvent,
+  broadcastPreviewEvent,
+  refreshPreviews,
+} from "@/hooks/use-previews";
 import { UI_STREAM_CONNECTION_QUERY_KEY } from "./use-ui-stream-connection";
 import { refreshRunnerQueries } from "@/lib/runner-cache";
 import { liveIdentityFields } from "./use-agent-tree";
@@ -656,6 +661,9 @@ export function useSSE(authState: AuthState): void {
           // down. Prefix match: one key per agent.
           void queryClient.invalidateQueries({ queryKey: STREAM_QUERY_PREFIX });
           void queryClient.invalidateQueries({ queryKey: ["agent-preview"] });
+          // Preview events are not replayed either: re-read metadata, and
+          // wake again any pane that was waiting on its runner.
+          refreshPreviews(queryClient);
           // The sidebar's running-step labels missed the same steps.
           refreshTurnLabels(queryClient);
           void queryClient.invalidateQueries({
@@ -943,6 +951,17 @@ export function useSSE(authState: AuthState): void {
 
         if (payload.type === "runners.changed") {
           refreshRunnerQueries(queryClient, payload.snapshot);
+          // A connection or update (not a report) changes preview
+          // availability and labels for every card and pane.
+          if (payload.snapshot === undefined) refreshPreviews(queryClient);
+          return;
+        }
+        if (
+          payload.type === "preview.updated" ||
+          payload.type === "preview.closed"
+        ) {
+          applyPreviewEvent(queryClient, payload);
+          broadcastPreviewEvent(payload);
           return;
         }
         if (payload.type === "engine_action.changed") {

@@ -541,11 +541,12 @@ export function InboxPanel({
           >
             {links.map((link) => (
               <LinkAttachment
-                key={`${link.blockId}:${link.url}`}
+                key={`${link.blockId}:${link.previewId ?? link.url}`}
                 href={link.url}
                 title={link.title}
                 resourceKind={link.kind}
                 previewAgentId={link.previewAgentId}
+                previewId={link.previewId}
                 fullWidth
                 icon={
                   link.pr ? (

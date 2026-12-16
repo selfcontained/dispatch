@@ -1,8 +1,11 @@
 import { createContext, useContext } from "react";
+import { isPreviewId, type PreviewMetadata } from "@dispatch/shared";
 
+/** A Dispatch-managed preview, identified by its `previewId`. */
 export type PreviewTarget = {
   agentId: string;
-  url: string;
+  previewId: string;
+  /** A display snapshot; live metadata replaces it. */
   title: string;
 };
 
@@ -55,12 +58,21 @@ export function isMixedContentUrl(
   );
 }
 
+/** Where a preview runs, without the proxy's ephemeral port. */
+export function previewLocation(
+  preview: Pick<PreviewMetadata, "port" | "runnerLabel">
+): string {
+  return preview.runnerLabel
+    ? `${preview.runnerLabel}:${preview.port}`
+    : `port ${preview.port}`;
+}
+
 export function useOpenPreview(
   agentId: string | undefined,
-  url: string,
+  previewId: string | undefined,
   title?: string
 ) {
   const open = useContext(OpenPreview);
-  if (!open || !agentId || !previewUrl(url)) return null;
-  return () => open({ agentId, url, title: title || "Preview" });
+  if (!open || !agentId || !isPreviewId(previewId)) return null;
+  return () => open({ agentId, previewId, title: title || "Preview" });
 }

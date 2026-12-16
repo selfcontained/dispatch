@@ -12,6 +12,10 @@ export type {
   Inspection,
 } from "@dispatch/browser-extension/src/lib/preview-inspector";
 
+export function logicalPath(url: URL): string {
+  return redactUrl(`${url.pathname}${url.search}${url.hash}`);
+}
+
 const finite = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value);
 const bounded = (value: unknown, max: number) =>
@@ -32,8 +36,10 @@ export function readInspection(
     return null;
   const url = previewUrl(raw.url);
   if (!url || url.origin !== origin) return null;
+  // Keep the logical path only: the proxy's origin and ephemeral port mean
+  // nothing to the agent and must not end up in posted feedback.
   const result: Inspection = {
-    url: redactUrl(url.href).slice(0, 4096),
+    url: logicalPath(url).slice(0, 4096),
     scroll: { x: raw.scroll.x, y: raw.scroll.y },
   };
   const box = raw.rect;

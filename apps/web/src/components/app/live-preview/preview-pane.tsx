@@ -1,14 +1,27 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  CircleSlash,
+  CloudOff,
   ExternalLink,
+  KeyRound,
   MessageCircle,
   MonitorOff,
   Pencil,
   RotateCw,
   Send,
+  ServerCrash,
+  ShieldAlert,
   Trash2,
   X,
+  type LucideIcon,
 } from "lucide-react";
+import {
+  isPreviewId,
+  previewOpenUrl,
+  type PreviewMetadata,
+  type PreviewSessionResponse,
+  type PreviewUnavailableStatus,
+} from "@dispatch/shared";
 import { redactUrl } from "@dispatch/browser-extension/src/lib/element-context";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -22,33 +35,149 @@ import {
 import { RowButton } from "@/components/ui/row-button";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
+import { usePreview, usePreviewSession } from "@/hooks/use-previews";
 import { seatClasses } from "@/lib/agent-seat";
 import { cn } from "@/lib/utils";
-import { useSendFeedback, type PreviewNote } from "./feedback";
+import {
+  useSendFeedback,
+  type FeedbackSource,
+  type PreviewNote,
+} from "./feedback";
 import { PreviewToolbar } from "./preview-toolbar";
 import { openPreviewWindow } from "./window";
 import { PreviewMarkup } from "./markup";
-import { isMixedContentUrl, previewUrl, type PreviewTarget } from "./target";
+import {
+  isMixedContentUrl,
+  previewLocation,
+  previewUrl,
+  type PreviewTarget,
+} from "./target";
 
 export const PREVIEW_LOAD_TIMEOUT_MS = 10_000;
 
-type FailureReason = "mixed-content" | "failed";
+type PaneStatus = "waking" | "ready" | "error" | PreviewUnavailableStatus;
 
-const FAILURE_TITLES: Record<FailureReason, string> = {
-  "mixed-content": "Preview requires HTTPS",
-  failed: "Couldn’t load preview",
+type Failure = {
+  title: string;
+  icon: LucideIcon;
+  retry: boolean;
+  /** Offer `openUrl` (when the preview is still open and the proxy works). */
+  open: boolean;
 };
+
+const FAILURES = {
+  mixedContent: {
+    title: "Preview requires HTTPS",
+    icon: MonitorOff,
+    retry: false,
+    open: true,
+  },
+  frame: {
+    title: "Couldn’t load preview",
+    icon: MonitorOff,
+    retry: true,
+    open: true,
+  },
+} satisfies Record<string, Failure>;
+
+const UNAVAILABLE: Record<Exclude<PaneStatus, "waking" | "ready">, Failure> = {
+  closed: {
+    title: "Preview closed",
+    icon: CircleSlash,
+    retry: false,
+    open: false,
+  },
+  runner_offline: {
+    title: "Runner offline",
+    icon: CloudOff,
+    retry: true,
+    open: false,
+  },
+  runner_upgrade_required: {
+    title: "Runner needs an update",
+    icon: CloudOff,
+    retry: false,
+    open: false,
+  },
+  proxy_unavailable: {
+    title: "Previews unavailable",
+    icon: ShieldAlert,
+    retry: true,
+    open: false,
+  },
+  unreachable: {
+    title: "Dev server not reachable",
+    icon: ServerCrash,
+    retry: true,
+    open: true,
+  },
+  blocked: {
+    title: "Preview blocked",
+    icon: ShieldAlert,
+    retry: true,
+    open: true,
+  },
+  error: {
+    title: "Couldn’t open preview",
+    icon: MonitorOff,
+    retry: true,
+    open: true,
+  },
+};
+
+const REASONS: Record<string, Pick<Failure, "title" | "icon">> = {
+  password_required: {
+    title: "Set a password to use previews",
+    icon: KeyRound,
+  },
+  external_tls: {
+    title: "Previews need Dispatch’s own HTTPS",
+    icon: ShieldAlert,
+  },
+  proxy_disabled: { title: "Previews are turned off", icon: ShieldAlert },
+  agent_moved: { title: "Agent moved to another runner", icon: CloudOff },
+};
+
+function unavailableFailure(
+  status: Exclude<PaneStatus, "waking" | "ready">,
+  data: PreviewSessionResponse | undefined
+): Failure {
+  const base = UNAVAILABLE[status];
+  const reason =
+    data && data.status !== "ready" && data.reason
+      ? REASONS[data.reason]
+      : undefined;
+  return reason ? { ...base, ...reason } : base;
+}
+
+function paneStatus(
+  previewId: string,
+  live: PreviewMetadata | null | undefined,
+  session: {
+    data?: PreviewSessionResponse;
+    isError: boolean;
+    isFetching: boolean;
+  }
+): PaneStatus {
+  // Unknown or pruned ids read back as null: there is nothing left to show.
+  if (!isPreviewId(previewId) || live === null || live?.status === "closed")
+    return "closed";
+  if (session.data?.status === "closed") return "closed";
+  if (session.isFetching) return "waking";
+  if (session.isError) return "error";
+  return session.data?.status ?? "waking";
+}
 
 function NoteEditor({
   draft,
-  previewUrl,
+  preview,
   saved,
   onSave,
   onDelete,
   onCancel,
 }: {
   draft: PreviewNote;
-  previewUrl: string;
+  preview: FeedbackSource;
   saved: boolean;
   onSave: (note: PreviewNote) => void;
   onDelete: () => void;
@@ -122,7 +251,7 @@ function NoteEditor({
         <pre className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-all">
           {JSON.stringify(
             {
-              previewUrl,
+              preview,
               viewport: draft.viewport,
               region: {
                 x: draft.x,
@@ -179,8 +308,18 @@ export function PreviewPane({
   onCollapse?: () => void;
   onPopOut?: () => void;
 }) {
-  const url = previewUrl(target.url)!;
-  const blockedMixedContent = isMixedContentUrl(url, pageProtocol);
+  const session = usePreviewSession(target.previewId);
+  const { data: live } = usePreview(target.previewId);
+  const preview = live ?? session.data?.preview ?? null;
+  const status = paneStatus(target.previewId, live, session);
+  const ready = session.data?.status === "ready" ? session.data : null;
+  const frameUrl =
+    status === "ready" && ready ? previewUrl(ready.frameUrl) : null;
+  // postMessage is pinned to the origin the server says the frame is on.
+  const frameOrigin =
+    frameUrl && ready?.frameOrigin === frameUrl.origin ? frameUrl.origin : null;
+  const blockedMixedContent =
+    !!frameUrl && isMixedContentUrl(frameUrl, pageProtocol);
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const [reload, setReload] = useState(0);
   const [frameLoad, setFrameLoad] = useState<{
@@ -202,32 +341,55 @@ export function PreviewPane({
   const restoreToggleFocus = useRef(false);
 
   const currentLoad = frameLoad?.key === reload ? frameLoad.status : null;
-  const state: "loading" | "ready" | "failed" = blockedMixedContent
-    ? "failed"
-    : currentLoad === "ready"
-      ? "ready"
-      : currentLoad === "error" || currentLoad === "timeout"
-        ? "failed"
-        : "loading";
-  const mountFrame = !blockedMixedContent && currentLoad !== "error";
-  const failureReason: FailureReason | null =
-    state === "failed"
-      ? blockedMixedContent
-        ? "mixed-content"
-        : "failed"
-      : null;
+  const state: "loading" | "ready" | "failed" | "unavailable" =
+    status === "waking"
+      ? "loading"
+      : status !== "ready"
+        ? "unavailable"
+        : !frameUrl || blockedMixedContent
+          ? "failed"
+          : currentLoad === "ready"
+            ? "ready"
+            : currentLoad === "error" || currentLoad === "timeout"
+              ? "failed"
+              : "loading";
+  const mountFrame =
+    !!frameUrl && !blockedMixedContent && currentLoad !== "error";
+  const failure: Failure | null =
+    state === "unavailable"
+      ? unavailableFailure(
+          status as Exclude<PaneStatus, "waking" | "ready">,
+          session.data
+        )
+      : state === "failed"
+        ? blockedMixedContent
+          ? FAILURES.mixedContent
+          : FAILURES.frame
+        : null;
+  // Opening a new tab only helps when /open could get further than this pane.
+  const canOpen =
+    status !== "closed" && status !== "proxy_unavailable" && !!preview;
+  const openUrl = preview?.openUrl ?? previewOpenUrl(target.previewId);
+  const runsOn = preview ? previewLocation(preview) : "";
+  const title = preview?.title ?? target.title;
 
-  const send = useSendFeedback(
-    target.agentId,
-    redactUrl(url.href),
-    (status) => {
-      setNotes([]);
-      setMessage("");
-      setReceipt(status);
-      setMarkup(false);
-    }
-  );
+  const source: FeedbackSource = {
+    previewId: target.previewId,
+    title,
+    port: preview?.port ?? 0,
+    path: redactUrl(preview?.path ?? "/"),
+  };
+  const send = useSendFeedback(target.agentId, source, (status) => {
+    setNotes([]);
+    setMessage("");
+    setReceipt(status);
+    setMarkup(false);
+  });
   const busy = send.isPending;
+
+  useEffect(() => {
+    if (state !== "ready") setMarkup(false);
+  }, [state]);
 
   useEffect(() => {
     if (!frame) return;
@@ -237,13 +399,13 @@ export function PreviewPane({
   }, [frame, reload]);
 
   useEffect(() => {
-    if (state !== "loading") return;
+    if (state !== "loading" || status !== "ready") return;
     const timer = window.setTimeout(
       () => setFrameLoad({ key: reload, status: "timeout" }),
       PREVIEW_LOAD_TIMEOUT_MS
     );
     return () => window.clearTimeout(timer);
-  }, [reload, state]);
+  }, [reload, state, status]);
 
   // Markers belong to a particular viewport. Keep earlier notes in the
   // review list, without painting them over a reflow or a different page.
@@ -316,7 +478,7 @@ export function PreviewPane({
       size="sm"
       aria-label="Markup"
       pressed={markup}
-      disabled={busy || !!editor || state !== "ready"}
+      disabled={busy || !!editor || state !== "ready" || !frameOrigin}
       onClick={() => {
         setReceipt("");
         setMarkup(!markup);
@@ -334,18 +496,22 @@ export function PreviewPane({
       </span>
     </Button>
   );
+  // The listener may have gone idle or moved: wake it again, then remount.
   function handleReload() {
     setMarkup(false);
     setBlocked(false);
     setFrameLoad(null);
     setReload((n) => n + 1);
+    if (status !== "closed") void session.refetch();
   }
 
   return (
     <>
       <PreviewToolbar
-        target={target}
-        host={url.host}
+        title={title}
+        host={runsOn}
+        openUrl={canOpen ? openUrl : null}
+        canReload={status !== "closed"}
         viewControl={viewControl}
         markupControl={mobileToolbar && markupControl}
         fullScreen={fullScreen}
@@ -353,12 +519,13 @@ export function PreviewPane({
         compactActions={compactActions}
         onCollapse={onCollapse}
         onPopOut={
-          onPopOut &&
-          (() => {
-            const opened = openPreviewWindow(target);
-            setBlocked(!opened);
-            if (opened) onPopOut();
-          })
+          !onPopOut || status === "closed"
+            ? undefined
+            : () => {
+                const opened = openPreviewWindow(target);
+                setBlocked(!opened);
+                if (opened) onPopOut();
+              }
         }
         onClose={() => (notes.length || editor ? setDiscard(true) : onClose())}
         onReload={handleReload}
@@ -387,12 +554,12 @@ export function PreviewPane({
           collapsed && "hidden"
         )}
       >
-        {mountFrame && (
+        {mountFrame && frameUrl && (
           <iframe
             ref={setFrame}
             key={reload}
-            src={target.url}
-            title={`Live preview of ${target.title}`}
+            src={frameUrl.href}
+            title={`Live preview of ${title}`}
             referrerPolicy="no-referrer"
             sandbox="allow-scripts allow-same-origin allow-forms"
             tabIndex={markup || state === "failed" ? -1 : 0}
@@ -415,48 +582,58 @@ export function PreviewPane({
             Loading preview…
           </div>
         )}
-        {failureReason && (
+        {failure && (
           <div
             role="alert"
             className="absolute inset-0 flex overflow-y-auto bg-background p-4 text-center"
           >
             <div className="m-auto flex w-full max-w-full flex-col items-center gap-3">
-              <MonitorOff
+              <failure.icon
                 aria-hidden="true"
                 className="size-6 shrink-0 text-muted-foreground"
               />
               <div className="min-w-0 max-w-full space-y-0.5">
                 <p className="text-body-sm font-medium text-foreground">
-                  {FAILURE_TITLES[failureReason]}
+                  {failure.title}
                 </p>
-                <p className="truncate font-mono text-label-sm text-muted-foreground">
-                  {url.host}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <Button size="sm" variant="primary" asChild>
-                  <a
-                    href={target.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <ExternalLink /> Open in a new tab
-                  </a>
-                </Button>
-                {!blockedMixedContent && (
-                  <Button size="sm" variant="ghost" onClick={handleReload}>
-                    <RotateCw /> Retry
-                  </Button>
+                {runsOn && (
+                  <p className="truncate font-mono text-label-sm text-muted-foreground">
+                    {runsOn}
+                  </p>
                 )}
               </div>
+              {((failure.open && canOpen) || failure.retry) && (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {failure.open && canOpen && (
+                    <Button size="sm" variant="primary" asChild>
+                      <a
+                        href={openUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <ExternalLink /> Open in a new tab
+                      </a>
+                    </Button>
+                  )}
+                  {failure.retry && (
+                    <Button
+                      size="sm"
+                      variant={failure.open && canOpen ? "ghost" : "primary"}
+                      onClick={handleReload}
+                    >
+                      <RotateCw /> Retry
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}
-        {frame && markup && (
+        {frame && markup && frameOrigin && (
           <PreviewMarkup
             key={view}
             frame={frame}
-            origin={url.origin}
+            origin={frameOrigin}
             view={view}
             notes={notes}
             editor={editor}
@@ -598,7 +775,7 @@ export function PreviewPane({
           <NoteEditor
             key={editor.id}
             draft={editor}
-            previewUrl={redactUrl(url.href)}
+            preview={source}
             saved={notes.some((n) => n.id === editor.id)}
             onSave={(note) =>
               finish(
