@@ -8,6 +8,10 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { initPWAUpdate } from "./lib/pwa-update";
 import { installPreviewInspector } from "@dispatch/browser-extension/src/lib/preview-inspector";
 import "./index.css";
+import { installIPadKeyboardReset } from "./lib/ipad-keyboard-reset";
+
+const disposeKeyboardReset = installIPadKeyboardReset();
+import.meta.hot?.dispose(disposeKeyboardReset);
 
 if (
   import.meta.env.DEV &&
