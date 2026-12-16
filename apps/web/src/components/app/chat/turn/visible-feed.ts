@@ -75,19 +75,35 @@ export function isEmptySuccessfulTurn(
 }
 
 /**
+ * A send the page agent's column keeps quiet: its own successful post to
+ * another agent. A failed delivery stays so it can be retried, and a send a
+ * person has replied under stays as the way into that thread. Revealing
+ * one is never a new arrival.
+ */
+export function isQuietSend(entry: StreamEntry, agentId?: string): boolean {
+  return (
+    isSentTo(entry, agentId) &&
+    entry.block.kind === "text" &&
+    !entry.block.delivery?.some((d) => d.state === "failed") &&
+    !entry.block.repliers?.some((r) => r.kind === "user")
+  );
+}
+
+/**
  * Determine ownership before hiding no-ops. Return the original unfolded rows:
  * the renderer still needs them to fold attachments under their owning turns.
  * The pane uses the same projection for arrivals, landing and scroll targets.
  *
  * The page agent's own sends to other agents are agent-to-agent traffic, not
  * part of its chat: they stay out of its column unless background turns are
- * shown, or the send (or the turn it folds into) is the one being inspected.
- * A failed delivery stays visible so it can be retried.
+ * shown, the send (or the turn it folds into) is the one being inspected,
+ * or it is in `keep` (a send retried here keeps showing its receipt).
  */
 export function visibleFeedEntries(
   entries: StreamEntry[],
   agentId?: string,
-  reveal?: string | true | null
+  reveal?: string | true | null,
+  keep?: ReadonlySet<string>
 ): StreamEntry[] {
   const fold = foldAttachments(entries, agentId);
   const ownerOf = new Map<string, string>();
@@ -101,11 +117,10 @@ export function visibleFeedEntries(
   );
   const quietSend = (entry: StreamEntry) => {
     if (
-      !isSentTo(entry, agentId) ||
-      entry.block.kind !== "text" ||
-      entry.block.delivery?.some((d) => d.state === "failed") ||
+      !isQuietSend(entry, agentId) ||
       reveal === true ||
-      entry.id === reveal
+      entry.id === reveal ||
+      keep?.has(entry.id)
     )
       return false;
     const owner = ownerOf.get(entry.id);

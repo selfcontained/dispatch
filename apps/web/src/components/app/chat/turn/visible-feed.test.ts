@@ -85,6 +85,28 @@ describe("visibleFeedEntries", () => {
     expect(visibleFeedEntries([turn, send], undefined)).toEqual([]);
     expect(visibleFeedEntries([turn, send], "agt_1", "send")).toEqual([send]);
   });
+  it("keeps a retried send and a send a person replied under", () => {
+    const retried = blockEntry(
+      block({
+        id: "retried",
+        toAgentId: "agt_2",
+        delivery: [{ agentId: "agt_2", state: "pending" }],
+      })
+    );
+    const joined = blockEntry(
+      block({
+        id: "joined",
+        toAgentId: "agt_2",
+        createdAt: "2026-09-02T10:01:00.000Z",
+        repliers: [{ kind: "user" }],
+      })
+    );
+    const feed = [retried, joined];
+    expect(visibleFeedEntries(feed, "agt_1")).toEqual([joined]);
+    expect(
+      visibleFeedEntries(feed, "agt_1", null, new Set(["retried"]))
+    ).toEqual(feed);
+  });
   it("drops an otherwise empty turn whose only output was a hidden send", () => {
     const turn = turnEntry({ id: "turn", text: "", createdAt: at });
     const send = blockEntry(block({ createdAt: at, toAgentId: "agt_2" }));
