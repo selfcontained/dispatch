@@ -30,6 +30,31 @@ export function previewUrl(url: string): URL | null {
   }
 }
 
+export function isLoopbackHost(hostname: string): boolean {
+  const bare = (
+    hostname.startsWith("[") && hostname.endsWith("]")
+      ? hostname.slice(1, -1)
+      : hostname
+  ).toLowerCase();
+  if (bare === "localhost" || bare.endsWith(".localhost")) return true;
+  if (bare === "::1" || bare === "0:0:0:0:0:0:0:1") return true;
+  const ipv4 = bare.startsWith("::ffff:") ? bare.slice(7) : bare;
+  return /^127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(
+    ipv4
+  );
+}
+
+export function isMixedContentUrl(
+  url: URL,
+  pageProtocol = window.location.protocol
+): boolean {
+  return (
+    pageProtocol === "https:" &&
+    url.protocol === "http:" &&
+    !isLoopbackHost(url.hostname)
+  );
+}
+
 export function useOpenPreview(
   agentId: string | undefined,
   url: string,
