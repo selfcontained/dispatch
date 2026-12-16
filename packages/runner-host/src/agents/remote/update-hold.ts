@@ -64,6 +64,16 @@ const heldLaunch = z
     /** What only the create promise knew: its first turn. */
     create: z
       .object({
+        ownerReview: z
+          .object({
+            launcherId: z.string().regex(/^agt_[A-Za-z0-9_-]{1,64}$/),
+            persona: z.string().min(1),
+            expectedWorkspace: z.string().min(1),
+            attempt: z.union([z.literal(0), z.literal(1)]),
+            replaces: z.string().optional(),
+          })
+          .strict()
+          .optional(),
         initialPrompt: z.string().optional(),
         initialFiles: z.array(seededFile).max(1000),
         chatLaunchPost: z

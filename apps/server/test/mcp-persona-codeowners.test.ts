@@ -96,6 +96,7 @@ function setup(parentChanges: Record<string, unknown> = {}) {
     ]),
   };
   const agentManager = {
+    setOwnerReviewFailureHandler: vi.fn(),
     getAgent: vi.fn(async (_id?: string) => parent),
     comparisonBase: vi.fn(async (agent: typeof parent) =>
       agentComparisonBase(agent, "review")
@@ -662,9 +663,15 @@ describe("code owner launches through the checkout boundary", () => {
         agentManager.createAgent.mockRejectedValueOnce(
           new Error("still unavailable")
         );
-      await options.onLaunchFailure(
+      agentManager.getAgent.mockResolvedValue({
+        ...agentManager.createAgent.mock.calls[0][0],
+        id: "failed-reviewer",
+        status: "error",
+      } as any);
+      await agentManager.setOwnerReviewFailureHandler.mock.calls[0][0](
         "failed-reviewer",
-        new Error("handshake timed out")
+        new Error("handshake timed out"),
+        (options as any).ownerReview
       );
       expect(agentManager.createAgent).toHaveBeenCalledTimes(2);
       expect(agentManager.createAgent.mock.calls[1]).toEqual([
@@ -673,7 +680,7 @@ describe("code owner launches through the checkout boundary", () => {
           detachLaunch: true,
           useWorktreeOf: "parent",
           expectedWorkspace: "/checkout",
-          onLaunchFailure: expect.any(Function),
+          ownerReview: expect.objectContaining({ attempt: 1 }),
         }),
       ]);
       expect(reportReviewerFailure).toHaveBeenCalledWith(
@@ -707,7 +714,16 @@ describe("code owner launches through the checkout boundary", () => {
               cause: new RunnerAcknowledgementLost("secret-original"),
             })
           : new Error("secret-original");
-      await options.onLaunchFailure("failed-reviewer", error);
+      agentManager.getAgent.mockResolvedValue({
+        ...agentManager.createAgent.mock.calls[0][0],
+        id: "failed-reviewer",
+        status: "error",
+      } as any);
+      await agentManager.setOwnerReviewFailureHandler.mock.calls[0][0](
+        "failed-reviewer",
+        error,
+        options.ownerReview
+      );
       expect(agentManager.createAgent).toHaveBeenCalledTimes(
         ["disabled", "uncertain"].includes(scenario) ? 1 : 2
       );
@@ -715,9 +731,10 @@ describe("code owner launches through the checkout boundary", () => {
         const replacementOptions = (
           agentManager.createAgent.mock.calls[1] as any
         )[1];
-        await replacementOptions.onLaunchFailure(
+        await agentManager.setOwnerReviewFailureHandler.mock.calls[0][0](
           "replacement",
-          new Error("secret-retry")
+          new Error("secret-retry"),
+          replacementOptions.ownerReview
         );
         expect(agentManager.createAgent).toHaveBeenCalledTimes(2);
         expect(reportReviewerFailure.mock.calls[0][2]).toContain(

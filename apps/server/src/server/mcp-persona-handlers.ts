@@ -4,7 +4,11 @@ import { validateAgentEffort } from "../shared/agent-effort.js";
 import { validateAgentSpeed } from "../shared/agent-speed.js";
 import type { Pool } from "pg";
 
-import type { AgentManager, AgentRecord } from "../agents/manager.js";
+import type {
+  AgentManager,
+  AgentRecord,
+  OwnerReviewAttempt,
+} from "../agents/manager.js";
 import { sessionLaunchTarget } from "../runners/host.js";
 import {
   CLI_AGENT_TYPES,
@@ -184,6 +188,81 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
     return launchReviewer(parent, opts);
   }
 
+  async function handleOwnerReviewFailure(
+    failedId: string,
+    error: unknown,
+    attempt: OwnerReviewAttempt
+  ): Promise<void> {
+    const report = (text: string) =>
+      deps.reportReviewerFailure?.(
+        failedId,
+        attempt.launcherId,
+        `Reviewer ${attempt.persona} (${failedId}): ${text}`
+      );
+    const unknown = launchOutcomeUncertain(error);
+    if (attempt.attempt === 1) {
+      await report(
+        `${unknown ? "Startup outcome unknown" : "Startup failed"}. One retry was attempted. No further retry.`
+      );
+      return;
+    }
+    if (unknown) {
+      await report(
+        "Startup outcome unknown. Retry skipped until the original host is confirmed absent."
+      );
+      return;
+    }
+    const failed = await agentManager.getAgent(failedId);
+    if (
+      !failed ||
+      failed.status !== "error" ||
+      failed.role !== "review" ||
+      failed.launchedByAgentId !== attempt.launcherId ||
+      failed.persona !== attempt.persona
+    ) {
+      await report("Startup failed. Retry skipped: reviewer identity changed.");
+      return;
+    }
+    if (!(await getEnabledAgentTypes(pool)).includes(failed.type)) {
+      await report("Startup failed. Retry skipped: engine disabled.");
+      return;
+    }
+    let outcome: string;
+    try {
+      const replacement = await agentManager.createAgent(
+        {
+          name: failed.name,
+          type: failed.type,
+          cwd: attempt.expectedWorkspace,
+          model: failed.model ?? undefined,
+          effort: failed.effort ?? null,
+          speed: failed.speed ?? null,
+          agentArgs: failed.agentArgs,
+          fullAccess: failed.fullAccess,
+          useWorktree: false,
+          persona: attempt.persona,
+          role: "review",
+          parentAgentId: failed.parentAgentId ?? attempt.launcherId,
+          launchedByAgentId: attempt.launcherId,
+          projectId: failed.projectId,
+          personaContext: failed.personaContext ?? "",
+          initialPrompt: buildPersonaKickoffPrompt(attempt.launcherId),
+          launchContext: { prompt: failed.personaContext ?? "" },
+        },
+        {
+          detachLaunch: true,
+          useWorktreeOf: attempt.launcherId,
+          expectedWorkspace: attempt.expectedWorkspace,
+          ownerReview: { ...attempt, attempt: 1, replaces: failedId },
+        }
+      );
+      outcome = `Retry ${replacement.status === "running" ? "started" : replacement.status === "error" ? "failed" : "queued"} as ${replacement.id}.`;
+    } catch {
+      outcome = "Retry could not be queued.";
+    }
+    await report(`Startup failed. One retry was attempted. ${outcome}`);
+  }
+
   async function launchReviewer(
     parent: AgentRecord,
     opts: PersonaLaunchOptions,
@@ -230,55 +309,11 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
       useWorktreeOf: parentId,
       ...(reportLateFailure
         ? {
-            onLaunchFailure: async (failedId: string, error: unknown) => {
-              const report = (text: string) =>
-                deps.reportReviewerFailure?.(
-                  failedId,
-                  parentId,
-                  `Reviewer ${opts.persona} (${failedId}): ${text}`
-                );
-              if (launchOutcomeUncertain(error)) {
-                await report(
-                  "Startup outcome unknown. Retry skipped until the original host is confirmed absent."
-                );
-                return;
-              }
-              if (
-                !(await getEnabledAgentTypes(pool)).includes(prepared.agentType)
-              ) {
-                await report("Startup failed. Retry skipped: engine disabled.");
-                return;
-              }
-              let announced!: () => void;
-              const announcement = new Promise<void>((resolve) => {
-                announced = resolve;
-              });
-              let outcome: string;
-              try {
-                const replacement = await agentManager.createAgent(input, {
-                  detachLaunch: true,
-                  useWorktreeOf: parentId,
-                  expectedWorkspace: prepared.cwd,
-                  onLaunchFailure: async (replacementId, retryError) => {
-                    await announcement;
-                    await deps.reportReviewerFailure?.(
-                      replacementId,
-                      parentId,
-                      `Reviewer ${opts.persona} (${replacementId}), replacing ${failedId}: ${launchOutcomeUncertain(retryError) ? "Startup outcome unknown" : "Startup failed"}. One retry was attempted. No further retry.`
-                    );
-                  },
-                });
-                outcome = `Retry ${replacement.status === "running" ? "started" : "queued"} as ${replacement.id}.`;
-              } catch {
-                outcome = "Retry could not be queued.";
-              }
-              try {
-                await report(
-                  `Startup failed. One retry was attempted. ${outcome}`
-                );
-              } finally {
-                announced();
-              }
+            ownerReview: {
+              launcherId: parentId,
+              persona: opts.persona,
+              expectedWorkspace: prepared.cwd,
+              attempt: 0 as const,
             },
           }
         : {}),
@@ -436,6 +471,9 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
     }));
     return { personas, warnings };
   }
+
+  if (deps.reportReviewerFailure)
+    agentManager.setOwnerReviewFailureHandler(handleOwnerReviewFailure);
 
   return {
     preparePersonaLaunch,

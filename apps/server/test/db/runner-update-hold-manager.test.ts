@@ -82,6 +82,12 @@ const testConfig = (root: string) =>
 const ATTEMPT = "11111111-1111-4111-8111-111111111111";
 const HELD = enrolledTarget("r1");
 const OTHER = enrolledTarget("r2");
+const OWNER_REVIEW = {
+  launcherId: "agt_launcher",
+  persona: "runtime-owner",
+  expectedWorkspace: "/workspace",
+  attempt: 0 as const,
+};
 
 let pool: Pool;
 let dir: string;
@@ -235,10 +241,13 @@ describe("launches on a runner held for an update", () => {
       runtime.launch.mockRejectedValueOnce(new Error("handshake failed"));
       const manager = managerOn(holds, runtime);
       const launch = vi.spyOn(manager as any, "launchAgent");
-      const onLaunchFailure = vi.fn(async () => {});
+      const onLaunchFailure = vi.fn(async (_id: string, _error: unknown) => {});
+      manager.setOwnerReviewFailureHandler((id, error) =>
+        onLaunchFailure(id, error)
+      );
       const agent = await manager.createAgent(
         { ...HELD },
-        { detachLaunch: true, onLaunchFailure }
+        { detachLaunch: true, ownerReview: OWNER_REVIEW }
       );
       await launch.mock.results[0].value;
       expect(holds.counts("r1").launches).toBe(1);
@@ -267,10 +276,13 @@ describe("launches on a runner held for an update", () => {
     });
     const manager = managerOn(holds, runtime);
     const launch = vi.spyOn(manager as any, "launchAgent");
-    const onLaunchFailure = vi.fn(async () => {});
+    const onLaunchFailure = vi.fn(async (_id: string, _error: unknown) => {});
+    manager.setOwnerReviewFailureHandler((id, error) =>
+      onLaunchFailure(id, error)
+    );
     const agent = await manager.createAgent(
       { ...HELD },
-      { detachLaunch: true, onLaunchFailure }
+      { detachLaunch: true, ownerReview: OWNER_REVIEW }
     );
     await entered.promise;
     await manager.stopAgent(agent.id);
@@ -293,18 +305,21 @@ describe("launches on a runner held for an update", () => {
       })
       .mockRejectedValueOnce(new Error("replacement handshake failed"));
     const replacementQueued = Promise.withResolvers<string>();
-    const terminal = vi.fn(async () => {});
-    const firstFailure = vi.fn(async () => {
+    const terminal = vi.fn(async (_id: string, _error: unknown) => {});
+    const firstFailure = vi.fn(async (_id: string, _error: unknown) => {
       const replacement = await manager.createAgent(
         { ...HELD },
-        { detachLaunch: true, onLaunchFailure: terminal }
+        { detachLaunch: true, ownerReview: { ...OWNER_REVIEW, attempt: 1 } }
       );
       replacementQueued.resolve(replacement.id);
     });
+    manager.setOwnerReviewFailureHandler((id, error, attempt) =>
+      attempt.attempt === 0 ? firstFailure(id, error) : terminal(id, error)
+    );
     const launch = vi.spyOn(manager as any, "launchAgent");
     await manager.createAgent(
       { ...HELD },
-      { detachLaunch: true, onLaunchFailure: firstFailure }
+      { detachLaunch: true, ownerReview: OWNER_REVIEW }
     );
     await launch.mock.results[0].value;
     await holds.release("r1", ATTEMPT, "committed");
@@ -331,14 +346,12 @@ describe("launches on a runner held for an update", () => {
     );
     const manager = managerOn(holds, runtime);
     const failure = Promise.withResolvers<unknown>();
+    manager.setOwnerReviewFailureHandler(async (_id, error) => {
+      failure.resolve(error);
+    });
     await manager.createAgent(
       { ...HELD },
-      {
-        detachLaunch: true,
-        onLaunchFailure: async (_id, error) => {
-          failure.resolve(error);
-        },
-      }
+      { detachLaunch: true, ownerReview: OWNER_REVIEW }
     );
     expect(launchOutcomeUncertain(await failure.promise)).toBe(true);
     expect(runtime.launch).toHaveBeenCalledTimes(1);
@@ -405,6 +418,79 @@ describe("launches on a runner held for an update", () => {
     expect(
       promptsFor(runtime, held.id).filter((p) => p.includes("survives restart"))
     ).toHaveLength(1);
+  });
+
+  it("restores owner attempts across restarts without a third create", async () => {
+    const first = await openHolds();
+    const firstManager = managerOn(first, spyRuntime());
+    await first.begin("r1", ATTEMPT);
+    const launcherId = "agt_owner_launcher";
+    const original = await firstManager.createAgent(
+      { ...HELD },
+      {
+        ownerReview: {
+          launcherId,
+          persona: "runtime-owner",
+          expectedWorkspace: "/workload/original",
+          attempt: 0,
+        },
+      }
+    );
+    first.close();
+
+    const second = await openHolds();
+    const runtime = spyRuntime();
+    const manager = managerOn(second, runtime);
+    const replacementAttempt = "33333333-3333-4333-8333-333333333333";
+    runtime.launch.mockImplementationOnce(async () => {
+      await second.begin("r1", replacementAttempt);
+      throw new Error("recovered original failed");
+    });
+    const replacementQueued = Promise.withResolvers<string>();
+    manager.setOwnerReviewFailureHandler(async (_id, _error, attempt) => {
+      expect(attempt).toMatchObject({ launcherId, attempt: 0 });
+      const replacement = await manager.createAgent(
+        { ...HELD },
+        { ownerReview: { ...attempt, attempt: 1, replaces: original.id } }
+      );
+      replacementQueued.resolve(replacement.id);
+    });
+    await second.release("r1", ATTEMPT, "committed");
+    const replacementId = await replacementQueued.promise;
+    await work.get(second)!.settled();
+    expect(await statusOf(replacementId)).toBe("creating");
+    second.close();
+
+    const third = await openHolds();
+    const finalRuntime = spyRuntime();
+    finalRuntime.launch.mockRejectedValueOnce(
+      new Error("recovered replacement failed")
+    );
+    const recovered = managerOn(third, finalRuntime);
+    const reported = Promise.withResolvers<void>();
+    const settled = vi.fn(
+      async (
+        id: string,
+        _error: unknown,
+        attempt: import("../../src/agents/manager.js").OwnerReviewAttempt
+      ) => {
+        expect(id).toBe(replacementId);
+        expect(attempt).toMatchObject({
+          launcherId,
+          attempt: 1,
+          replaces: original.id,
+        });
+        reported.resolve();
+      }
+    );
+    recovered.setOwnerReviewFailureHandler(settled);
+    const create = vi.spyOn(recovered, "createAgent");
+    await third.release("r1", replacementAttempt, "committed");
+    await work.get(third)!.settled();
+    await reported.promise;
+    expect(settled).toHaveBeenCalledTimes(1);
+    expect(create).not.toHaveBeenCalled();
+    expect(finalRuntime.launch).toHaveBeenCalledTimes(1);
   });
 
   it("lets a stop during the hold cancel the launch", async () => {

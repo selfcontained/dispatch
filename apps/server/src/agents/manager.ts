@@ -340,9 +340,12 @@ type CreateAgentInput = {
 /** A file on this machine that a launch's first turn names by path. */
 export type StartupReference = { source: string; name: string };
 
+export type OwnerReviewAttempt = NonNullable<
+  NonNullable<HeldLaunch["create"]>["ownerReview"]
+>;
+
 type CreateAgentOptions = {
-  /** Observe a detached startup failure after its error state is recorded. */
-  onLaunchFailure?: (agentId: string, error: unknown) => Promise<void>;
+  ownerReview?: OwnerReviewAttempt;
   detachLaunch?: boolean;
   /** Trusted shared-checkout launch, never accepted from an HTTP payload. */
   useWorktreeOf?: string;
@@ -534,7 +537,7 @@ export class AgentManager {
     action: () => Promise<T>,
     serialize = true
   ): Promise<T> {
-    this.createFailureHandlers.delete(id);
+    this.ownerReviewAttempts.delete(id);
     this.stoppingOrArchiving.set(
       id,
       (this.stoppingOrArchiving.get(id) ?? 0) + 1
@@ -556,10 +559,18 @@ export class AgentManager {
     }
   }
 
-  private readonly createFailureHandlers = new Map<
-    string,
-    NonNullable<CreateAgentOptions["onLaunchFailure"]>
-  >();
+  private readonly ownerReviewAttempts = new Map<string, OwnerReviewAttempt>();
+  private ownerReviewFailureHandler?: (
+    agentId: string,
+    error: unknown,
+    attempt: OwnerReviewAttempt
+  ) => Promise<void>;
+  setOwnerReviewFailureHandler(
+    handler: NonNullable<AgentManager["ownerReviewFailureHandler"]>
+  ): void {
+    this.ownerReviewFailureHandler = handler;
+  }
+
   private readonly lifecycleOperations = new Map<string, Promise<void>>();
   private async serializeLifecycle<T>(
     id: string,
@@ -908,6 +919,8 @@ export class AgentManager {
         if (launch.kind === "start" || !launch.create)
           return void (await this.startAgentClaimed(agentId, launchId));
         const create = launch.create;
+        if (create.ownerReview)
+          this.ownerReviewAttempts.set(agentId, create.ownerReview);
         await this.continueLaunch(agentId, {
           workspace: null,
           originalCwd: agent.cwd,
@@ -2553,8 +2566,8 @@ export class AgentManager {
       return null;
     };
 
-    if (options.onLaunchFailure)
-      this.createFailureHandlers.set(p.id, options.onLaunchFailure);
+    if (options.ownerReview)
+      this.ownerReviewAttempts.set(p.id, options.ownerReview);
     const launch = this.launchAgent({
       id: p.id,
       type: p.type,
@@ -3655,7 +3668,7 @@ export class AgentManager {
         },
         { jobRunId: opts.jobRunId }
       );
-      this.createFailureHandlers.delete(id);
+      this.ownerReviewAttempts.delete(id);
       if (firstTurn)
         await this.sendPromptDetached(
           id,
@@ -3716,6 +3729,9 @@ export class AgentManager {
       ...(kind === "create" && create
         ? {
             create: {
+              ...(this.ownerReviewAttempts.has(agent.id) && {
+                ownerReview: this.ownerReviewAttempts.get(agent.id)!,
+              }),
               ...(create.initialPrompt !== undefined && {
                 initialPrompt: create.initialPrompt,
               }),
@@ -4157,7 +4173,7 @@ export class AgentManager {
       this.stoppingOrArchiving.has(id) ||
       !(await this.setAgentStatus(id, "error", message, undefined, "creating"))
     ) {
-      this.createFailureHandlers.delete(id);
+      this.ownerReviewAttempts.delete(id);
       throw new LifecycleSuperseded("Agent startup was cancelled.");
     }
     // A workspace that never came up says so where it was being watched.
@@ -4178,8 +4194,13 @@ export class AgentManager {
     const failure = new AgentError(`Failed to create agent: ${message}`, 500, {
       cause: error,
     });
-    const handler = this.createFailureHandlers.get(id);
-    this.createFailureHandlers.delete(id);
+    const ownerReview = this.ownerReviewAttempts.get(id);
+    this.ownerReviewAttempts.delete(id);
+    const handler =
+      ownerReview && this.ownerReviewFailureHandler
+        ? (failedId: string, failure: unknown) =>
+            this.ownerReviewFailureHandler!(failedId, failure, ownerReview)
+        : undefined;
     if (
       handler &&
       !this.stoppingOrArchiving.has(id) &&
