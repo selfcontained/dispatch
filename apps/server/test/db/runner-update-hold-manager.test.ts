@@ -1,3 +1,5 @@
+import { launchOutcomeUncertain } from "../../src/agents/launch-failure.js";
+import { RunnerAcknowledgementLost } from "@dispatch/runner-host";
 import { hostPrivateState } from "../helpers/runner-host-ports.js";
 import { defaultRunnerId } from "../helpers/runner-host-public.js";
 import {
@@ -217,6 +219,156 @@ describe("launches on a runner held for an update", () => {
       promptsFor(runtime, held.id).filter((p) => p.includes("held work"))
     ).toHaveLength(1);
     expect(holds.counts("r1").launches).toBe(0);
+  });
+
+  it.each([false, true])(
+    "settles a failed held create once after release (fence race: %s)",
+    async (fenceRace) => {
+      const holds = await openHolds();
+      const runtime = spyRuntime();
+      if (fenceRace)
+        runtime.launch.mockImplementationOnce(async () => {
+          await holds.begin("r1", ATTEMPT);
+          throw new RunnerUpdateFenced("updating");
+        });
+      else await holds.begin("r1", ATTEMPT);
+      runtime.launch.mockRejectedValueOnce(new Error("handshake failed"));
+      const manager = managerOn(holds, runtime);
+      const launch = vi.spyOn(manager as any, "launchAgent");
+      const onLaunchFailure = vi.fn(async () => {});
+      const agent = await manager.createAgent(
+        { ...HELD },
+        { detachLaunch: true, onLaunchFailure }
+      );
+      await launch.mock.results[0].value;
+      expect(holds.counts("r1").launches).toBe(1);
+      expect(onLaunchFailure).not.toHaveBeenCalled();
+      await holds.release("r1", ATTEMPT, "committed");
+      await work.get(holds)!.settled();
+      expect(await statusOf(agent.id)).toBe("error");
+      expect(onLaunchFailure).toHaveBeenCalledExactlyOnceWith(
+        agent.id,
+        expect.any(Error)
+      );
+    }
+  );
+
+  it("does not retry a create explicitly stopped during startup", async () => {
+    const holds = await openHolds();
+    const runtime = spyRuntime();
+    const entered = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<{
+      sessionId: string;
+      resumed: boolean;
+    }>();
+    runtime.launch.mockImplementationOnce(async () => {
+      entered.resolve();
+      return pending.promise;
+    });
+    const manager = managerOn(holds, runtime);
+    const launch = vi.spyOn(manager as any, "launchAgent");
+    const onLaunchFailure = vi.fn(async () => {});
+    const agent = await manager.createAgent(
+      { ...HELD },
+      { detachLaunch: true, onLaunchFailure }
+    );
+    await entered.promise;
+    await manager.stopAgent(agent.id);
+    pending.reject(new Error("engine terminated during handshake"));
+    await expect(launch.mock.results[0].value).rejects.toThrow();
+    expect(await statusOf(agent.id)).toBe("stopped");
+    expect(onLaunchFailure).not.toHaveBeenCalled();
+  });
+
+  it("keeps the replacement failure handler when the replacement is held", async () => {
+    const holds = await openHolds();
+    const runtime = spyRuntime();
+    const manager = managerOn(holds, runtime);
+    const secondAttempt = "22222222-2222-4222-8222-222222222222";
+    await holds.begin("r1", ATTEMPT);
+    runtime.launch
+      .mockImplementationOnce(async () => {
+        await holds.begin("r1", secondAttempt);
+        throw new Error("original handshake failed");
+      })
+      .mockRejectedValueOnce(new Error("replacement handshake failed"));
+    const replacementQueued = Promise.withResolvers<string>();
+    const terminal = vi.fn(async () => {});
+    const firstFailure = vi.fn(async () => {
+      const replacement = await manager.createAgent(
+        { ...HELD },
+        { detachLaunch: true, onLaunchFailure: terminal }
+      );
+      replacementQueued.resolve(replacement.id);
+    });
+    const launch = vi.spyOn(manager as any, "launchAgent");
+    await manager.createAgent(
+      { ...HELD },
+      { detachLaunch: true, onLaunchFailure: firstFailure }
+    );
+    await launch.mock.results[0].value;
+    await holds.release("r1", ATTEMPT, "committed");
+    const replacementId = await replacementQueued.promise;
+    await launch.mock.results[1].value;
+    expect(await statusOf(replacementId)).toBe("creating");
+    expect(terminal).not.toHaveBeenCalled();
+    await holds.release("r1", secondAttempt, "committed");
+    await work.get(holds)!.settled();
+    expect(firstFailure).toHaveBeenCalledTimes(1);
+    expect(terminal).toHaveBeenCalledExactlyOnceWith(
+      replacementId,
+      expect.any(Error)
+    );
+    expect(runtime.launch).toHaveBeenCalledTimes(2);
+  });
+
+  it("preserves an uncertain launch outcome with the original host still alive", async () => {
+    const holds = await openHolds();
+    const runtime = spyRuntime();
+    runtime.isAlive.mockResolvedValue(true);
+    runtime.launch.mockRejectedValueOnce(
+      new RunnerAcknowledgementLost("ack lost")
+    );
+    const manager = managerOn(holds, runtime);
+    const failure = Promise.withResolvers<unknown>();
+    await manager.createAgent(
+      { ...HELD },
+      {
+        detachLaunch: true,
+        onLaunchFailure: async (_id, error) => {
+          failure.resolve(error);
+        },
+      }
+    );
+    expect(launchOutcomeUncertain(await failure.promise)).toBe(true);
+    expect(runtime.launch).toHaveBeenCalledTimes(1);
+    expect(runtime.stop).not.toHaveBeenCalled();
+  });
+
+  it("rejects a delayed local replacement after the owner changes workspace", async () => {
+    const holds = await openHolds();
+    const runtime = spyRuntime();
+    const manager = managerOn(holds, runtime);
+    const owner = await manager.createAgent({ cwd: dir, useWorktree: false });
+    const other = path.join(dir, "other-checkout");
+    await mkdir(other);
+    await pool.query("UPDATE agents SET workspace_path = $2 WHERE id = $1", [
+      owner.id,
+      other,
+    ]);
+    const launched = runtime.launch.mock.calls.length;
+    await expect(
+      manager.createAgent(
+        {
+          cwd: owner.cwd,
+          parentAgentId: owner.id,
+          role: "review",
+          useWorktree: false,
+        },
+        { useWorktreeOf: owner.id, expectedWorkspace: dir }
+      )
+    ).rejects.toThrow("workspace changed");
+    expect(runtime.launch).toHaveBeenCalledTimes(launched);
   });
 
   it("keeps a held launch across a controller restart and runs it once", async () => {

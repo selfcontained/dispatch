@@ -346,6 +346,7 @@ type CreateAgentOptions = {
   detachLaunch?: boolean;
   /** Trusted shared-checkout launch, never accepted from an HTTP payload. */
   useWorktreeOf?: string;
+  expectedWorkspace?: string;
   taskPersonaBody?: string;
   /** Commit owner state before the engine can discover tools or run a turn. */
   beforeLaunch?: (agentId: string) => Promise<void>;
@@ -533,6 +534,7 @@ export class AgentManager {
     action: () => Promise<T>,
     serialize = true
   ): Promise<T> {
+    this.createFailureHandlers.delete(id);
     this.stoppingOrArchiving.set(
       id,
       (this.stoppingOrArchiving.get(id) ?? 0) + 1
@@ -554,6 +556,10 @@ export class AgentManager {
     }
   }
 
+  private readonly createFailureHandlers = new Map<
+    string,
+    NonNullable<CreateAgentOptions["onLaunchFailure"]>
+  >();
   private readonly lifecycleOperations = new Map<string, Promise<void>>();
   private async serializeLifecycle<T>(
     id: string,
@@ -2547,6 +2553,8 @@ export class AgentManager {
       return null;
     };
 
+    if (options.onLaunchFailure)
+      this.createFailureHandlers.set(p.id, options.onLaunchFailure);
     const launch = this.launchAgent({
       id: p.id,
       type: p.type,
@@ -2582,12 +2590,6 @@ export class AgentManager {
       // has nowhere else to go.
       launch.catch((error: unknown) => {
         this.logger.warn({ err: error, agentId: p.id }, "Agent launch failed");
-        void options.onLaunchFailure?.(p.id, error).catch((err: unknown) => {
-          this.logger.warn(
-            { err, agentId: p.id },
-            "Detached launch failure reporting failed"
-          );
-        });
       });
       void launchContextWrite;
       return (await this.getAgent(p.id)) as AgentRecord;
@@ -2737,6 +2739,14 @@ export class AgentManager {
     if (useWorktreeOf !== undefined) {
       const candidate = await this.getAgent(useWorktreeOf);
       const ownerWorkdir = candidate ? reviewerWorkspace(candidate) : undefined;
+      if (
+        options.expectedWorkspace !== undefined &&
+        options.expectedWorkspace !== ownerWorkdir
+      )
+        throw new AgentError(
+          "The reviewer workspace changed before retry.",
+          409
+        );
       const decision = admitLaunch({
         phase: "sharedBinding",
         input,
@@ -3645,6 +3655,7 @@ export class AgentManager {
         },
         { jobRunId: opts.jobRunId }
       );
+      this.createFailureHandlers.delete(id);
       if (firstTurn)
         await this.sendPromptDetached(
           id,
@@ -4142,7 +4153,13 @@ export class AgentManager {
         "Launch failed on a stale runner report"
       );
     const message = stale?.message ?? errorMessage(error);
-    await this.setAgentStatus(id, "error", message);
+    if (
+      this.stoppingOrArchiving.has(id) ||
+      !(await this.setAgentStatus(id, "error", message, undefined, "creating"))
+    ) {
+      this.createFailureHandlers.delete(id);
+      throw new LifecycleSuperseded("Agent startup was cancelled.");
+    }
     // A workspace that never came up says so where it was being watched.
     await this.recordStartup(() =>
       this.launchContextRecorder?.recordStartupDone?.({
@@ -4158,7 +4175,24 @@ export class AgentManager {
       `Failed to create agent: ${message}`
     );
 
-    throw new AgentError(`Failed to create agent: ${message}`, 500);
+    const failure = new AgentError(`Failed to create agent: ${message}`, 500, {
+      cause: error,
+    });
+    const handler = this.createFailureHandlers.get(id);
+    this.createFailureHandlers.delete(id);
+    if (
+      handler &&
+      !this.stoppingOrArchiving.has(id) &&
+      (await this.getAgent(id))?.status === "error"
+    ) {
+      void handler(id, failure).catch((err: unknown) => {
+        this.logger.warn(
+          { err, agentId: id },
+          "Detached launch failure reporting failed"
+        );
+      });
+    }
+    throw failure;
   }
 
   async updateSetupPhase(id: string, phase: SetupPhase): Promise<void> {

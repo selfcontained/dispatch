@@ -11,6 +11,9 @@ afterEach(() => {
   for (const fixture of validationFixtures.splice(0)) fixture.close();
   forgetLearnedAgentModels();
 });
+import { getEnabledAgentTypes } from "../src/agent-type-settings.js";
+import { AgentError } from "../src/agents/errors.js";
+import { RunnerAcknowledgementLost } from "@dispatch/runner-host";
 import { access, readFile, readdir } from "node:fs/promises";
 import Fastify from "fastify";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -666,7 +669,12 @@ describe("code owner launches through the checkout boundary", () => {
       expect(agentManager.createAgent).toHaveBeenCalledTimes(2);
       expect(agentManager.createAgent.mock.calls[1]).toEqual([
         agentManager.createAgent.mock.calls[0][0],
-        { useWorktreeOf: "parent" },
+        expect.objectContaining({
+          detachLaunch: true,
+          useWorktreeOf: "parent",
+          expectedWorkspace: "/checkout",
+          onLaunchFailure: expect.any(Function),
+        }),
       ]);
       expect(reportReviewerFailure).toHaveBeenCalledWith(
         "failed-reviewer",
@@ -677,8 +685,54 @@ describe("code owner launches through the checkout boundary", () => {
         "One retry was attempted"
       );
       expect(reportReviewerFailure.mock.calls[0][2]).toContain(
-        retryFails ? "Retry failed: still unavailable" : "Retry started as"
+        retryFails ? "Retry could not be queued" : "Retry queued as"
       );
+    }
+  );
+
+  it.each(["disabled", "uncertain", "secret", "held-retry"])(
+    "handles late startup safely (%s)",
+    async (scenario) => {
+      const { handlers, checkout, agentManager, reportReviewerFailure } =
+        setup();
+      checkout.content.set(modernOwnersPath, ownersMap("owner-one"));
+      checkout.content.set(personaFile("owner-one"), "Review changed paths");
+      await handlers.launchOwnerReviews("parent", { context: "Review" });
+      const options = (agentManager.createAgent.mock.calls[0] as any)[1];
+      if (scenario === "disabled")
+        vi.mocked(getEnabledAgentTypes).mockResolvedValueOnce([]);
+      const error =
+        scenario === "uncertain"
+          ? new AgentError("launch failed", 500, {
+              cause: new RunnerAcknowledgementLost("secret-original"),
+            })
+          : new Error("secret-original");
+      await options.onLaunchFailure("failed-reviewer", error);
+      expect(agentManager.createAgent).toHaveBeenCalledTimes(
+        ["disabled", "uncertain"].includes(scenario) ? 1 : 2
+      );
+      if (["secret", "held-retry"].includes(scenario)) {
+        const replacementOptions = (
+          agentManager.createAgent.mock.calls[1] as any
+        )[1];
+        await replacementOptions.onLaunchFailure(
+          "replacement",
+          new Error("secret-retry")
+        );
+        expect(agentManager.createAgent).toHaveBeenCalledTimes(2);
+        expect(reportReviewerFailure.mock.calls[0][2]).toContain(
+          "Retry queued"
+        );
+        expect(reportReviewerFailure.mock.calls[1][2]).toContain(
+          "No further retry"
+        );
+      }
+      const reports = JSON.stringify(reportReviewerFailure.mock.calls);
+      expect(reports).not.toContain("secret-original");
+      expect(reports).not.toContain("secret-retry");
+      if (scenario === "disabled") expect(reports).toContain("engine disabled");
+      if (scenario === "uncertain")
+        expect(reports).toContain("outcome unknown");
     }
   );
 

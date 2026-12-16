@@ -1,8 +1,8 @@
 export class AgentError extends Error {
   statusCode: number;
 
-  constructor(message: string, statusCode: number) {
-    super(message);
+  constructor(message: string, statusCode: number, options?: ErrorOptions) {
+    super(message, options);
     this.statusCode = statusCode;
   }
 }
@@ -14,3 +14,6 @@ export class CheckoutStatusUnavailable extends AgentError {
 }
 
 export class LifecycleSuperseded extends Error {}
+
+/** Startup may have succeeded; a different host must not be launched. */
+export class LaunchOutcomeUncertain extends Error {}
