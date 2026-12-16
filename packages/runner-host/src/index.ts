@@ -84,6 +84,12 @@ export {
   RunnerRequestError,
 } from "./runners/errors.js";
 export type { CheckoutCommandRunners } from "./runners/directory.js";
+export type {
+  PortConnectInput,
+  PortConnection,
+  PortConnector,
+  PortLease,
+} from "./runners/ports.js";
 export type { CheckoutDirectory } from "./runners/directory.js";
 export type { CheckoutSession } from "./runners/directory.js";
 export type { ConfirmedRunnerUpdate } from "./agents/remote/host-recycler.js";

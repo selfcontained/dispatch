@@ -85,3 +85,6 @@ export const WITH_CONTROLLER_MODE = "with-dispatch";
 /** Wire identity for the enrolled runner carrier. */
 export const RUNNER_TUNNEL_PROTOCOL = "dispatch-runner";
 export const RUNNER_TUNNEL_SIGNATURE = "dispatch-runner-tunnel";
+/** The enrolled runner's outbound preview data carrier: route and subprotocol. */
+export const RUNNER_PORT_TUNNEL_PATH = "/runner/v1/preview-tunnel";
+export const RUNNER_PORT_TUNNEL_PROTOCOL = `${RUNNER_TUNNEL_PROTOCOL}.preview-tunnel.1`;

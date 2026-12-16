@@ -1,4 +1,8 @@
-import { RUNNER_TUNNEL_PROTOCOL } from "@dispatch/runner-protocol/distribution";
+import {
+  RUNNER_PORT_TUNNEL_PATH as PORT_TUNNEL_PATH,
+  RUNNER_PORT_TUNNEL_PROTOCOL as portTunnelProtocol,
+  RUNNER_TUNNEL_PROTOCOL,
+} from "@dispatch/runner-protocol/distribution";
 import Fastify, { type FastifyInstance } from "fastify";
 import { SUPPORTED_CONTRACT_VERSIONS } from "@dispatch/runner-protocol/contract";
 import websocket from "@fastify/websocket";
@@ -20,6 +24,7 @@ export const RUNNER_PORT_ROUTES = [
   ["GET", "/runner/v1/ca"],
   ["POST", "/runner/v1/pair"],
   ["GET", "/runner/v1/tunnel"],
+  ["GET", "/runner/v1/preview-tunnel"],
   ["POST", "/api/runners/connect"],
   ["GET", "/api/runners/connect/:id"],
   ["POST", "/api/v1/runners/connect"],
@@ -40,7 +45,7 @@ export function runnerHttpsListener(deps: {
   clock?: RunnerTunnelClock;
   log?: Pick<Console, "warn">;
 }): RunnerListenerFactory {
-  return async (context, service, tunnel) => {
+  return async (context, service, tunnel, portTunnel) => {
     let desired = context;
     let served = context;
     let address = 0;
@@ -51,6 +56,8 @@ export function runnerHttpsListener(deps: {
     const connections = new Set<{ destroy(): void }>();
     const httpSockets = new WeakSet<object>();
     const tunnels = new Set<{ terminate(): void }>();
+    // Port carriers end with the listener that accepted them.
+    const portTunnels = new Set<{ terminate(): void }>();
     // No registration identity is available before HTTP and the signed hello.
     // Deduplicate those anonymous attempts by peer address across rebuilds.
     const legacyPeers = new Set<string>();
@@ -86,7 +93,10 @@ export function runnerHttpsListener(deps: {
       await app.register(websocket, {
         options: {
           maxPayload: 2 * 1024 * 1024,
+          // Port frames are already bounded; never compress either carrier.
+          perMessageDeflate: false,
           handleProtocols: (protocols) => {
+            if (protocols.has(portTunnelProtocol)) return portTunnelProtocol;
             for (
               let contract = SUPPORTED_CONTRACT_VERSIONS.max;
               contract >= SUPPORTED_CONTRACT_VERSIONS.updateOnlyMin;
@@ -170,6 +180,34 @@ export function runnerHttpsListener(deps: {
           `https://${request.headers.host}`
         );
       });
+      app.get(PORT_TUNNEL_PATH, { websocket: true }, (socket, request) => {
+        if (!portTunnel || socket.protocol !== portTunnelProtocol)
+          return socket.close(4400);
+        portTunnels.add(socket);
+        socket.once("close", () => portTunnels.delete(socket));
+        portTunnel(
+          {
+            send: (bytes) => socket.send(bytes),
+            close: (code) => socket.close(code),
+            terminate: () => socket.terminate(),
+            get bufferedAmount() {
+              return socket.bufferedAmount;
+            },
+            onMessage: (receive) => {
+              socket.on("message", (bytes) =>
+                receive(Array.isArray(bytes) ? Buffer.concat(bytes) : bytes)
+              );
+            },
+            onClose: (receive) => {
+              socket.on("close", receive);
+            },
+            onError: (receive) => {
+              socket.on("error", receive);
+            },
+          },
+          `https://${request.headers.host}`
+        );
+      });
       app.server.on("connection", (socket) => {
         socket.prependOnceListener("timeout", () => {
           if (!httpSockets.has(socket)) legacyAttempt(peerAddress(socket));
@@ -194,6 +232,7 @@ export function runnerHttpsListener(deps: {
     let app = await create(context);
     const close = async () => {
       for (const tunnel of tunnels) tunnel.terminate();
+      for (const tunnel of portTunnels) tunnel.terminate();
       for (const socket of connections) socket.destroy();
       await app.close();
     };

@@ -34,7 +34,7 @@ export interface OperationSpec<Req = unknown, Res = unknown> {
   errors: readonly DeclarableError[];
   retry: Retry;
   timeout: Timeout;
-  capability: "baseline" | "selfUpdate";
+  capability: "baseline" | "selfUpdate" | "previewTunnel";
   /** Events a `call` reports while it runs (progress, samples). */
   events?: Schema<unknown>;
   /** The channel an `open` returns. */

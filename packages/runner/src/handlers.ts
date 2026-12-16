@@ -18,6 +18,8 @@ export type ConnectionContext = {
   ): Promise<{ head: AgentMcpHead; finished: Promise<void> }>;
   /** An enrolled caller cancelled its command, or its authenticated connection closed. */
   signal?: AbortSignal;
+  /** Aborted once the connection this request arrived on closes. */
+  closed?: AbortSignal;
   /** Close this enrolled terminal at its protected update deadline. */
   endTerminal?(notice: Buffer): void;
   /** Forward a checkout process stream on the enrolled command's connection. */

@@ -53,6 +53,12 @@ import { repositoryClone, workspaceHandlers } from "../core/workspace.js";
 import { githubHandlers } from "../core/github.js";
 import { engineHandlers } from "../core/engines.js";
 import type { Platform } from "../platform/types.js";
+import { PortService } from "../core/ports/service.js";
+import {
+  platformPortOwnership,
+  type PortOwnership,
+} from "../core/ports/ownership.js";
+import { PORT_FRAME_VERSION } from "@dispatch/runner-client/transport/port-stream";
 
 export type Build = { version: string; revision?: string };
 
@@ -135,6 +141,8 @@ export async function runLocalRunner(
         | ((origin: () => Promise<string>) => PosixHostEntry);
       createSessions?: SessionCoreFactory;
     };
+    /** How socket owners are read; the platform's own by default. */
+    portOwnership?: PortOwnership;
   } = {}
 ): Promise<void> {
   let start: LauncherStart | undefined;
@@ -274,6 +282,9 @@ export async function runLocalRunner(
       rename: false,
       ideOpen: true,
       updateMode: "with-controller",
+      ...(options.sessions && {
+        previewTunnel: { version: PORT_FRAME_VERSION },
+      }),
     },
   };
   const extra = options.handlers?.(message, fence!);
@@ -364,6 +375,18 @@ export async function runLocalRunner(
     }
   );
   toolsEndpoint.start();
+  const ports = sessions
+    ? new PortService({
+        ownership: options.portOwnership ?? platformPortOwnership(),
+        sessionProcesses: (session) => sessions.sessionProcesses(session),
+        // The runner's own agent tools endpoint, wherever it is now.
+        deniedPorts: () => {
+          const origin = mcpEndpoint?.origin;
+          return origin ? [Number(new URL(origin).port)] : [];
+        },
+        log,
+      })
+    : undefined;
   const socket = await serveSocket(
     socketPath,
     message.nonce,
@@ -374,6 +397,7 @@ export async function runLocalRunner(
         ...github,
         ...engines,
         ...sessions?.calls,
+        ...ports?.calls,
         ...extra?.calls,
         "runner.describe": () => description,
         // `sessions` counts the live hosts this runner tracks.
@@ -408,11 +432,14 @@ export async function runLocalRunner(
           disconnectMcp = undefined;
         }
       };
-    }
+    },
+    ports &&
+      ((carrier, token, initial) => ports.acceptLocal(carrier, token, initial))
   );
 
   const shutdown = async () => {
     githubLifetime.abort();
+    ports?.close();
     socket.close();
     await toolsEndpoint.stop();
     // A sign-in's CLI waits on its own process group; end it with the runner.
