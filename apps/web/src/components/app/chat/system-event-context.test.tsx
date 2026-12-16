@@ -8,6 +8,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, it, expect, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { formatDayTime } from "@/lib/format";
+import { scheduleTimezone } from "../scheduled-messages";
 import { Post } from "./chat-entries";
 import { DeliveryIndicator } from "./chat-delivery-meta";
 import { block } from "@/test-utils/blocks";
@@ -17,14 +19,9 @@ vi.mock("../scheduled-messages", async (original) => ({
   ...(await original<object>()),
   useScheduledMessages: () => ({ data: live.data }),
 }));
-function renderSchedule(entry: React.ReactElement) {
-  const client = new QueryClient();
-  return render(entry, {
-    wrapper: ({ children }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
-    ),
-  });
-}
+vi.mock("../scheduled-messages-button", () => ({
+  ScheduledMessagesButton: () => <button>Manage</button>,
+}));
 afterEach(() => {
   vi.useRealTimers();
   cleanup();
@@ -58,7 +55,7 @@ it("retains recipient, live receipt and context when a system event owns its hea
   expect(screen.queryByTestId("chat-post-time")).toBeNull();
 });
 it("keeps uncertain schedule recovery and Manage visible even with details collapsed", () => {
-  renderSchedule(
+  render(
     <ScheduledMessageEntry
       agentId="a"
       scheduleId="s"
@@ -72,13 +69,13 @@ it("keeps uncertain schedule recovery and Manage visible even with details colla
       }}
     />
   );
-  const details = screen.getByRole("button", { name: "Scheduled delivery" });
+  const details = screen.getByRole("button", { name: "Details" });
   expect(details.getAttribute("aria-expanded")).toBe("true");
   fireEvent.click(details);
   expect(
     screen.getByText("Acceptance unconfirmed · schedule suspended")
   ).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Manage schedule" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Manage" })).toBeTruthy();
   fireEvent.click(details);
   expect(screen.queryByText("Observation details")).toBeNull();
   expect(screen.queryByText(/Not merge approval/)).toBeNull();
@@ -95,7 +92,7 @@ const snapshot = {
   status: "active" as const,
 };
 const reminder = () =>
-  renderSchedule(
+  render(
     <ScheduledMessageEntry
       agentId="a"
       scheduleId="s"
@@ -114,19 +111,21 @@ it("shows the live next delivery time on an active reminder", () => {
   live.data = [{ ...snapshot, id: "s", nextDueAt: next }];
   const view = reminder();
   const time = view.container.querySelector(`time[datetime="${next}"]`);
-  expect(time?.closest("span")?.textContent).toMatch(/^Next /);
+  expect(time?.textContent).toBe(
+    `${formatDayTime(next)} ${scheduleTimezone(new Date(next))}`
+  );
   expect(time?.getAttribute("title")).toBe(new Date(next).toLocaleString());
   expect(screen.queryByText("Active")).toBeNull();
 });
 it("never presents a frozen snapshot or past time as the next delivery", () => {
   reminder();
   expect(screen.getByText("Active")).toBeTruthy();
-  expect(screen.queryByText(/^Next/)).toBeNull();
+  expect(document.querySelector("time")).toBeNull();
   cleanup();
   live.data = [{ ...snapshot, id: "s" }];
   reminder();
   expect(screen.getByText("Active")).toBeTruthy();
-  expect(screen.queryByText(/Next/)).toBeNull();
+  expect(document.querySelector("time")).toBeNull();
 });
 it("follows the live status once a reminder is cancelled", () => {
   live.data = [
@@ -139,117 +138,69 @@ it("follows the live status once a reminder is cancelled", () => {
   ];
   reminder();
   expect(screen.getAllByText("Cancelled").length).toBeGreaterThan(0);
-  expect(screen.queryByText(/Next/)).toBeNull();
+  expect(document.querySelector("time")).toBeNull();
 });
-it("drops Next once the due time passes on an idle tab, without a query update", () => {
+it("drops the time once the due time passes on an idle tab, without a query update", () => {
   vi.useFakeTimers();
   const next = new Date(Date.now() + 60_000).toISOString();
   live.data = [{ ...snapshot, id: "s", nextDueAt: next }];
   reminder();
-  expect(screen.getByText(/^Next/)).toBeTruthy();
+  expect(document.querySelector("time")).toBeTruthy();
   act(() => {
     vi.advanceTimersByTime(59_000);
   });
-  expect(screen.getByText(/^Next/)).toBeTruthy();
+  expect(document.querySelector("time")).toBeTruthy();
   act(() => {
     vi.advanceTimersByTime(1_000);
   });
-  expect(screen.queryByText(/Next/)).toBeNull();
+  expect(document.querySelector("time")).toBeNull();
   expect(screen.getByText("Active")).toBeTruthy();
   expect(vi.getTimerCount()).toBe(0);
 });
 
-const at = "2026-12-16T15:01:00.000Z";
-function delivery(intervalSeconds: number | null) {
-  return renderSchedule(
-    <ScheduledMessageEntry
-      agentId="a"
-      scheduleId="s"
-      delivery
-      deliveryStatus="accepted"
-      fallbackText="Delivery envelope"
-      presentation={{ ...snapshot, intervalSeconds }}
-      systemEvent={{
-        category: "info",
-        summary: "Scheduled delivery",
-        details: "",
-        at,
-      }}
-    />
-  );
-}
-
-it("shows the one-off message and delivery time before opening schedule actions", () => {
-  const view = delivery(null);
-  const trigger = screen.getByRole("button", { name: /Check CI/ });
-  expect(trigger.getAttribute("aria-expanded")).toBe("false");
-  expect(view.container.querySelector("time")?.dateTime).toBe(at);
-  expect(screen.getByText("Look at CI")).toBeTruthy();
-  expect(screen.queryByText(/Every|Next/)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Manage schedule" })).toBeNull();
-  fireEvent.click(trigger);
-  expect(trigger.getAttribute("aria-expanded")).toBe("true");
-  expect(screen.getByText("Check CI")).toBeTruthy();
-  expect(screen.getByText("Look at CI")).toBeTruthy();
-  expect(screen.getByText("Accepted by agent")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Manage schedule" })).toBeTruthy();
-});
-
-it("keeps delivered text while showing the live next run until it passes", () => {
-  vi.useFakeTimers();
-  const nextDueAt = new Date(Date.now() + 60000).toISOString();
-  live.data = [{ ...snapshot, id: "s", message: "Updated", nextDueAt }];
-  const view = delivery(3600);
-  expect(screen.getByText("Look at CI")).toBeTruthy();
-  expect(screen.getByText(/Every 1 hour · Next/)).toBeTruthy();
-  expect(view.container.querySelectorAll("time")[1]?.dateTime).toBe(nextDueAt);
-  act(() => {
-    vi.advanceTimersByTime(60000);
+it("previews one line and expands for the full message and management", () => {
+  const message = "Review open pull requests.\nFlag missing approvals.";
+  live.data = [
+    { ...snapshot, id: "s", message, intervalSeconds: 1800, maxDeliveries: 6 },
+  ];
+  reminder();
+  const trigger = screen.getByRole("button", {
+    name: /Scheduled reminder Check CI/,
   });
-  expect(screen.getByText("Every 1 hour")).toBeTruthy();
-  expect(screen.queryByText(/Next/)).toBeNull();
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getByText("Every 30 min · Up to 6 runs")).toBeTruthy();
+  expect(screen.getByText(/Review open/).classList.contains("truncate")).toBe(
+    true
+  );
+  expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
+  fireEvent.click(trigger);
+  expect(screen.getByText(/Review open/).textContent).toBe(message);
+  expect(screen.getByRole("button", { name: "Manage" })).toBeTruthy();
+  fireEvent.click(trigger);
+  expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
 });
 
-it("keeps cadence without advertising a next run from a snapshot or ended schedule", () => {
-  delivery(3600);
-  expect(screen.getByText("Every 1 hour")).toBeTruthy();
-  cleanup();
+it("updates a one-off from Tomorrow to Today at local midnight without showing cadence", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 16, 23, 59, 59));
+  const nextDueAt = new Date(2026, 11, 17, 9).toISOString();
   live.data = [
     {
       ...snapshot,
       id: "s",
-      status: "cancelled",
-      nextDueAt: new Date(Date.now() + 60000).toISOString(),
+      intervalSeconds: null,
+      maxDeliveries: 1,
+      nextDueAt,
     },
   ];
-  delivery(3600);
-  expect(screen.getByText("Every 1 hour · Cancelled")).toBeTruthy();
-  expect(screen.queryByText(/Next/)).toBeNull();
+  reminder();
+  expect(screen.getByText(/^Tomorrow at/)).toBeTruthy();
+  expect(screen.queryByText(/Every|Up to/)).toBeNull();
+  act(() => {
+    vi.advanceTimersByTime(1000);
+  });
+  expect(screen.getByText(/^Today at/)).toBeTruthy();
 });
-
-it.each([false, true])(
-  "keeps Manage open through acceptance (expanded %s)",
-  (expanded) => {
-    live.data = [{ ...snapshot, id: "s" }];
-    const entry = (status: string) => (
-      <ScheduledMessageEntry
-        agentId="a"
-        scheduleId="s"
-        delivery
-        deliveryStatus={status}
-        fallbackText="Delivery envelope"
-        presentation={snapshot}
-      />
-    );
-    const view = renderSchedule(entry("waiting"));
-    if (expanded)
-      fireEvent.click(screen.getByRole("button", { name: /Check CI/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Manage schedule" }));
-    const dialog = screen.getByRole("dialog");
-    view.rerender(entry("accepted"));
-    expect(screen.getByRole("dialog")).toBe(dialog);
-  }
-);
 
 it.each([
   ["pending", 0, 1, false],
@@ -257,7 +208,7 @@ it.each([
   ["pending", 0, 2, true],
   ["accepted", 1, 2, true],
 ] as const)(
-  "shows a next run only with capacity after %s (%i of %i accepted)",
+  "only shows an eligible next run with %s and %i of %i accepted",
   (phase, deliveredCount, maxDeliveries, hasNext) => {
     live.data = [
       {
@@ -269,7 +220,7 @@ it.each([
         nextDueAt: new Date(Date.now() + 60000).toISOString(),
       },
     ];
-    delivery(3600);
-    expect(Boolean(screen.queryByText(/Next/))).toBe(hasNext);
+    const view = reminder();
+    expect(Boolean(view.container.querySelector("time"))).toBe(hasNext);
   }
 );

@@ -33,9 +33,9 @@ export function sidebarScheduleTime(value: string, today = new Date()) {
     ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
     : scheduleTime(value, today);
 }
-export const scheduleTimezone = () =>
+export const scheduleTimezone = (date = new Date()) =>
   new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
-    .formatToParts(new Date())
+    .formatToParts(date)
     .find((p) => p.type === "timeZoneName")?.value ?? "your local timezone";
 export const cadence = (s: Pick<ScheduledMessage, "intervalSeconds">) =>
   scheduledMessageCadence(s.intervalSeconds);
