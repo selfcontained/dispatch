@@ -103,19 +103,16 @@ export function visibleFeedEntries(
     if (
       !isSentTo(entry, agentId) ||
       entry.block.kind !== "text" ||
-      entry.block.delivery?.some((d) => d.state === "failed")
+      entry.block.delivery?.some((d) => d.state === "failed") ||
+      reveal === true ||
+      entry.id === reveal
     )
       return false;
     const owner = ownerOf.get(entry.id);
     // An internal “Sent to” folded into hidden background work stays with
     // that work, in any view.
     if (owner && hiddenTurns.has(owner)) return true;
-    return (
-      agentId !== undefined &&
-      reveal !== true &&
-      entry.id !== reveal &&
-      (owner === undefined || owner !== reveal)
-    );
+    return agentId !== undefined && (owner === undefined || owner !== reveal);
   };
   const hidden = new Set(entries.filter(quietSend).map((entry) => entry.id));
   for (const entry of fold.entries) {

@@ -75,6 +75,16 @@ describe("visibleFeedEntries", () => {
       failed,
     ]);
   });
+  it("reveals a send folded into a hidden background turn when it is the jump target", () => {
+    const turn = turnEntry({ id: "turn", text: "Quiet", createdAt: at });
+    Object.assign(turn.block, { data: { backgroundTurn: "Task update" } });
+    const send = blockEntry(
+      block({ id: "send", createdAt: at, toAgentId: "agt_2" })
+    );
+    expect(visibleFeedEntries([turn, send], "agt_1")).toEqual([]);
+    expect(visibleFeedEntries([turn, send], undefined)).toEqual([]);
+    expect(visibleFeedEntries([turn, send], "agt_1", "send")).toEqual([send]);
+  });
   it("drops an otherwise empty turn whose only output was a hidden send", () => {
     const turn = turnEntry({ id: "turn", text: "", createdAt: at });
     const send = blockEntry(block({ createdAt: at, toAgentId: "agt_2" }));
