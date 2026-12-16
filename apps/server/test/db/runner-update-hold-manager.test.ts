@@ -19,14 +19,7 @@ import { withTestWorkspaceRunner } from "../helpers/test-workspace-runner.js";
  * Agents on other runners and local agents are untouched.
  */
 import { createHash } from "node:crypto";
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -558,148 +551,37 @@ describe("launches on a runner held for an update", () => {
     ).toHaveLength(1);
   });
 
-  it("restores owner attempts across restarts without a third create", async () => {
-    const first = await openHolds();
-    const firstManager = managerOn(first, spyRuntime());
-    await first.begin("r1", ATTEMPT);
-    const launcherId = "agt_owner_launcher";
-    const original = await firstManager.createAgent(
-      { ...HELD },
-      {
-        ownerReview: {
-          launcherId,
-          persona: "runtime-owner",
-          expectedWorkspace: "/workload/original",
-          attempt: 0,
-        },
-      }
-    );
-    first.close();
-
-    const second = await openHolds();
-    const runtime = spyRuntime();
-    const manager = managerOn(second, runtime);
-    const replacementAttempt = "33333333-3333-4333-8333-333333333333";
-    runtime.launch.mockImplementationOnce(async () => {
-      await second.begin("r1", replacementAttempt);
-      throw new Error("recovered original failed");
-    });
-    const replacementQueued = Promise.withResolvers<string>();
-    manager.setOwnerReviewFailureHandler(async (_id, _error, attempt) => {
-      expect(attempt).toMatchObject({ launcherId, attempt: 0 });
-      const replacement = await manager.createAgent(
-        { ...HELD },
-        { ownerReview: { ...attempt, attempt: 1, replaces: original.id } }
-      );
-      replacementQueued.resolve(replacement.id);
-    });
-    await second.release("r1", ATTEMPT, "committed");
-    const replacementId = await replacementQueued.promise;
-    await work.get(second)!.settled();
-    expect(await statusOf(replacementId)).toBe("creating");
-    second.close();
-
-    const third = await openHolds();
-    const finalRuntime = spyRuntime();
-    finalRuntime.launch.mockRejectedValueOnce(
-      new Error("recovered replacement failed")
-    );
-    const recovered = managerOn(third, finalRuntime);
-    const reported = Promise.withResolvers<void>();
-    const settled = vi.fn(
-      async (
-        id: string,
-        _error: unknown,
-        attempt: import("../../src/agents/manager.js").OwnerReviewAttempt
-      ) => {
-        expect(id).toBe(replacementId);
-        expect(attempt).toMatchObject({
-          launcherId,
-          attempt: 1,
-          replaces: original.id,
-        });
-        reported.resolve();
-      }
-    );
-    recovered.setOwnerReviewFailureHandler(settled);
-    const create = vi.spyOn(recovered, "createAgent");
-    await third.release("r1", replacementAttempt, "committed");
-    await work.get(third)!.settled();
-    await reported.promise;
-    expect(settled).toHaveBeenCalledTimes(1);
-    expect(create).not.toHaveBeenCalled();
-    expect(finalRuntime.launch).toHaveBeenCalledTimes(1);
-  });
-
-  it.each([
-    { damaged: "missing", fails: false },
-    { damaged: "missing", fails: true },
-    { damaged: "json", fails: false },
-    { damaged: "permissions", fails: false },
-    { damaged: "json", fails: true },
-    { damaged: "permissions", fails: true },
-  ])(
-    "continues a valid held assignment after restart with $damaged receipt (startup fails: $fails)",
-    async ({ damaged, fails }) => {
+  it.each([0, 1] as const)(
+    "does not auto-retry a recovered held owner attempt %s after controller restart",
+    async (attempt) => {
       const first = await openHolds();
       const before = managerOn(first, spyRuntime());
-      const launcher = await before.createAgent({ ...OTHER });
       await first.begin("r1", ATTEMPT);
-      const original = await before.createAgent(
-        { ...HELD, initialPrompt: "preserved assignment" },
-        { ownerReview: { ...OWNER_REVIEW, launcherId: launcher.id } }
-      );
-      await pool.query(
-        "UPDATE agents SET role = 'review', persona = 'runtime-owner', launched_by_agent_id = $2 WHERE id = $1",
-        [original.id, launcher.id]
+      const held = await before.createAgent(
+        { ...HELD, initialPrompt: "owner assignment" },
+        { ownerReview: { ...OWNER_REVIEW, attempt } }
       );
       first.close();
-      const receipt = path.join(
-        testConfig(dir).agentStateRoot,
-        "owner-review-attempts",
-        `${original.id}.json`
-      );
-      if (damaged === "missing") await rm(receipt);
-      else if (damaged === "json") await writeFile(receipt, "{ malformed");
-      else await chmod(receipt, 0o644);
       const holds = await openHolds();
       const runtime = spyRuntime();
-      if (fails)
-        runtime.launch.mockRejectedValueOnce(new Error("startup failed"));
-      const recovered = managerOn(holds, runtime);
-      const reported =
-        Promise.withResolvers<
-          import("../../src/agents/manager.js").OwnerReviewAttempt
-        >();
-      const report = vi.fn(
-        async (
-          _id: string,
-          _error: unknown,
-          attempt: import("../../src/agents/manager.js").OwnerReviewAttempt
-        ) => {
-          reported.resolve(attempt);
-        }
+      runtime.launch.mockRejectedValueOnce(
+        new Error("recovered startup failed")
       );
+      const recovered = managerOn(holds, runtime);
+      const report = vi.fn(async () => {});
       recovered.setOwnerReviewFailureHandler(report);
       const create = vi.spyOn(recovered, "createAgent");
       await holds.release("r1", ATTEMPT, "committed");
       await work.get(holds)!.settled();
+      expect(await recovered.getAgent(held.id)).toMatchObject({
+        status: "error",
+        lastError: "recovered startup failed",
+        setupPhase: null,
+      });
       expect(runtime.launch).toHaveBeenCalledTimes(1);
+      expect(runtime.prompt).not.toHaveBeenCalled();
       expect(create).not.toHaveBeenCalled();
-      if (fails) {
-        expect(await statusOf(original.id)).toBe("error");
-        expect(await reported.promise).toMatchObject({
-          launcherId: launcher.id,
-          recoveryReceiptUnavailable: true,
-        });
-        expect(runtime.prompt).not.toHaveBeenCalled();
-      } else {
-        expect(await statusOf(original.id)).toBe("running");
-        expect(promptsFor(runtime, original.id)).toEqual([
-          "preserved assignment",
-        ]);
-        expect(report).not.toHaveBeenCalled();
-      }
+      expect(report).not.toHaveBeenCalled();
     }
   );
 
