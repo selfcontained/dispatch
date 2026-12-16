@@ -43,11 +43,15 @@ export function ScheduledMessageEntry({
   const cached = query.data?.find((s) => s.id === scheduleId);
   const schedule = cached ?? presentation;
   // Only the live query's nextDueAt is current; the block snapshot is frozen.
+  // Pending and submitting occurrences reserve one slot until acceptance
+  // increments deliveredCount, even when several ticks have coalesced.
+  const reserved =
+    cached?.outstanding && cached.outstanding.phase !== "accepted" ? 1 : 0;
   const liveDue =
     cached?.status === "active" &&
     (!delivery ||
       (cached.intervalSeconds &&
-        cached.deliveredCount < cached.maxDeliveries &&
+        cached.deliveredCount + reserved < cached.maxDeliveries &&
         Date.parse(cached.nextDueAt) < Date.parse(cached.expiresAt)))
       ? cached.nextDueAt
       : null;
@@ -217,24 +221,6 @@ function ScheduledDelivery({
   ended: boolean;
 }) {
   const [open, setOpen] = useState(deliveryStatus === "uncertain");
-  const footer = (
-    <div className="flex flex-wrap items-center justify-between gap-x-2 text-body-sm text-muted-foreground">
-      <span>
-        {deliveryStatus === "accepted"
-          ? "Accepted by agent"
-          : deliveryStatus === "discarded"
-            ? "Discarded by schedule"
-            : deliveryStatus === "uncertain"
-              ? "Acceptance unconfirmed · schedule suspended"
-              : "Waiting for agent"}
-      </span>
-      <ScheduledMessagesButton
-        agentId={agentId}
-        scheduleId={scheduleId}
-        ended={ended}
-      />
-    </div>
-  );
   return (
     <Collapsible
       data-testid="scheduled-message-entry"
@@ -297,9 +283,26 @@ function ScheduledDelivery({
           <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
             {message}
           </p>
-          {deliveryStatus === "accepted" && footer}
         </CollapsibleContent>
-        {deliveryStatus !== "accepted" && footer}
+        {/* Keep the portaled dialog mounted while acceptance hides its trigger. */}
+        <div hidden={!open && deliveryStatus === "accepted"}>
+          <div className="flex flex-wrap items-center justify-between gap-x-2 text-body-sm text-muted-foreground">
+            <span>
+              {deliveryStatus === "accepted"
+                ? "Accepted by agent"
+                : deliveryStatus === "discarded"
+                  ? "Discarded by schedule"
+                  : deliveryStatus === "uncertain"
+                    ? "Acceptance unconfirmed · schedule suspended"
+                    : "Waiting for agent"}
+            </span>
+            <ScheduledMessagesButton
+              agentId={agentId}
+              scheduleId={scheduleId}
+              ended={ended}
+            />
+          </div>
+        </div>
       </div>
     </Collapsible>
   );

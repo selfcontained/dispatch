@@ -17,9 +17,14 @@ vi.mock("../scheduled-messages", async (original) => ({
   ...(await original<object>()),
   useScheduledMessages: () => ({ data: live.data }),
 }));
-vi.mock("../scheduled-messages-button", () => ({
-  ScheduledMessagesButton: () => <button>Manage</button>,
-}));
+function renderSchedule(entry: React.ReactElement) {
+  const client = new QueryClient();
+  return render(entry, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+}
 afterEach(() => {
   vi.useRealTimers();
   cleanup();
@@ -53,7 +58,7 @@ it("retains recipient, live receipt and context when a system event owns its hea
   expect(screen.queryByTestId("chat-post-time")).toBeNull();
 });
 it("keeps uncertain schedule recovery and Manage visible even with details collapsed", () => {
-  render(
+  renderSchedule(
     <ScheduledMessageEntry
       agentId="a"
       scheduleId="s"
@@ -73,7 +78,7 @@ it("keeps uncertain schedule recovery and Manage visible even with details colla
   expect(
     screen.getByText("Acceptance unconfirmed · schedule suspended")
   ).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Manage" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Manage schedule" })).toBeTruthy();
   fireEvent.click(details);
   expect(screen.queryByText("Observation details")).toBeNull();
   expect(screen.queryByText(/Not merge approval/)).toBeNull();
@@ -90,7 +95,7 @@ const snapshot = {
   status: "active" as const,
 };
 const reminder = () =>
-  render(
+  renderSchedule(
     <ScheduledMessageEntry
       agentId="a"
       scheduleId="s"
@@ -156,7 +161,7 @@ it("drops Next once the due time passes on an idle tab, without a query update",
 
 const at = "2026-12-16T15:01:00.000Z";
 function delivery(intervalSeconds: number | null) {
-  return render(
+  return renderSchedule(
     <ScheduledMessageEntry
       agentId="a"
       scheduleId="s"
@@ -180,13 +185,14 @@ it("shows the one-off message and delivery time before opening schedule actions"
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
   expect(view.container.querySelector("time")?.dateTime).toBe(at);
   expect(screen.getByText("Look at CI")).toBeTruthy();
-  expect(screen.queryByText(/Every|Next|Manage/)).toBeNull();
+  expect(screen.queryByText(/Every|Next/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Manage schedule" })).toBeNull();
   fireEvent.click(trigger);
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByText("Check CI")).toBeTruthy();
   expect(screen.getByText("Look at CI")).toBeTruthy();
   expect(screen.getByText("Accepted by agent")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Manage" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Manage schedule" })).toBeTruthy();
 });
 
 it("keeps delivered text while showing the live next run until it passes", () => {
@@ -220,3 +226,50 @@ it("keeps cadence without advertising a next run from a snapshot or ended schedu
   expect(screen.getByText("Every 1 hour · Cancelled")).toBeTruthy();
   expect(screen.queryByText(/Next/)).toBeNull();
 });
+
+it.each([false, true])(
+  "keeps Manage open through acceptance (expanded %s)",
+  (expanded) => {
+    live.data = [{ ...snapshot, id: "s" }];
+    const entry = (status: string) => (
+      <ScheduledMessageEntry
+        agentId="a"
+        scheduleId="s"
+        delivery
+        deliveryStatus={status}
+        fallbackText="Delivery envelope"
+        presentation={snapshot}
+      />
+    );
+    const view = renderSchedule(entry("waiting"));
+    if (expanded)
+      fireEvent.click(screen.getByRole("button", { name: /Check CI/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Manage schedule" }));
+    const dialog = screen.getByRole("dialog");
+    view.rerender(entry("accepted"));
+    expect(screen.getByRole("dialog")).toBe(dialog);
+  }
+);
+
+it.each([
+  ["pending", 0, 1, false],
+  ["submitting", 0, 1, false],
+  ["pending", 0, 2, true],
+  ["accepted", 1, 2, true],
+] as const)(
+  "shows a next run only with capacity after %s (%i of %i accepted)",
+  (phase, deliveredCount, maxDeliveries, hasNext) => {
+    live.data = [
+      {
+        ...snapshot,
+        id: "s",
+        deliveredCount,
+        maxDeliveries,
+        outstanding: { phase },
+        nextDueAt: new Date(Date.now() + 60000).toISOString(),
+      },
+    ];
+    delivery(3600);
+    expect(Boolean(screen.queryByText(/Next/))).toBe(hasNext);
+  }
+);
