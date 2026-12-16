@@ -329,6 +329,30 @@ describe("ChatComposer", () => {
     expect(input.value).toBe("日本");
   });
 
+  it.each([{}, { shiftKey: true, ctrlKey: true }])(
+    "keeps the entire draft when composition confirmation reports keyCode 229: %j",
+    async (modifiers) => {
+      const { onSend, input } = renderComposer();
+      const text = "Entire unsent message composed on the keyboard";
+      fireEvent.change(input, { target: { value: text } });
+      await act(async () => {
+        fireEvent.keyDown(input, {
+          key: "Enter",
+          keyCode: 229,
+          isComposing: false,
+          ...modifiers,
+        });
+      });
+      expect(onSend).not.toHaveBeenCalled();
+      expect(input.value).toBe(text);
+      await act(async () => {
+        fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+      });
+      expect(onSend).toHaveBeenCalledWith(text, []);
+      expect(input.value).toBe("");
+    }
+  );
+
   it("sends from the button too", async () => {
     const { onSend, input } = renderComposer();
     fireEvent.change(input, { target: { value: "go" } });

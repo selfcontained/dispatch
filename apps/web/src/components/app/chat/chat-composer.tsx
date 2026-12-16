@@ -1266,7 +1266,10 @@ export function ChatComposer({
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      if (event.nativeEvent.isComposing) return;
+      // Safari can report composition confirmation as Enter after
+      // isComposing turns false. The IME's 229 sentinel still owns that key.
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+        return;
       if (
         event.key === "Enter" &&
         event.shiftKey &&
