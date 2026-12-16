@@ -4466,6 +4466,9 @@ export class StreamService {
     agentId: string,
     prompt: PromptSource
   ): Promise<string | undefined> {
+    // Server-owned watch notices name their own quiet label.
+    if (prompt.source === "system")
+      return prompt.background?.trim().slice(0, 80) || undefined;
     if (
       prompt.source !== "chat" ||
       prompt.userMessage ||

@@ -28,6 +28,7 @@ import {
 import { isTurnEntry } from "@/components/app/chat/turn/trace";
 import {
   backgroundLabel,
+  isQuietSend,
   isEmptySuccessfulTurn,
 } from "@/components/app/chat/turn/visible-feed";
 
@@ -149,6 +150,7 @@ export function useEnteringEntries(
       // jump highlight would otherwise restart the fade when it ends.
       if (
         !backgroundLabel(entry) &&
+        !isQuietSend(entry, ownerId) &&
         (entry.at >= newestAtRef.current || afterSeen)
       ) {
         entering.set(id, version);

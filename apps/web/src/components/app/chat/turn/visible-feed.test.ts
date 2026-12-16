@@ -32,6 +32,86 @@ describe("visibleFeedEntries", () => {
     first.block.turn!.error = "Failed";
     expect(visibleFeedEntries(feed)).toEqual([first, file, result]);
   });
+  it("keeps the page agent's own agent-to-agent sends out of its column", () => {
+    const turn = turnEntry({ id: "turn", text: "Done", createdAt: at });
+    const send = (id: string, extra: Partial<Block> = {}) =>
+      blockEntry(
+        block({ id, createdAt: at, toAgentId: "agt_2", text: id, ...extra })
+      );
+    const folded = send("folded");
+    const later = send("later", { createdAt: "2026-09-02T10:05:00.000Z" });
+    const failed = send("failed", {
+      createdAt: "2026-09-02T10:06:00.000Z",
+      delivery: [{ agentId: "agt_2", state: "failed" }],
+    });
+    const inbound = blockEntry(
+      block({
+        id: "inbound",
+        createdAt: "2026-09-02T10:07:00.000Z",
+        author: { kind: "agent", agentId: "agt_2" },
+        toAgentId: "agt_1",
+      })
+    );
+    const feed = [turn, folded, later, failed, inbound];
+    expect(visibleFeedEntries(feed, "agt_1")).toEqual([turn, failed, inbound]);
+    expect(visibleFeedEntries(feed, "agt_1", true)).toEqual(feed);
+    expect(visibleFeedEntries(feed, "agt_1", "later")).toEqual([
+      turn,
+      later,
+      failed,
+      inbound,
+    ]);
+    expect(visibleFeedEntries(feed, "agt_1", "turn")).toEqual([
+      turn,
+      folded,
+      failed,
+      inbound,
+    ]);
+    // The receiving agent's page still shows what it was sent.
+    expect(visibleFeedEntries(feed, "agt_2")).toEqual([
+      turn,
+      folded,
+      later,
+      failed,
+    ]);
+  });
+  it("reveals a send folded into a hidden background turn when it is the jump target", () => {
+    const turn = turnEntry({ id: "turn", text: "Quiet", createdAt: at });
+    Object.assign(turn.block, { data: { backgroundTurn: "Task update" } });
+    const send = blockEntry(
+      block({ id: "send", createdAt: at, toAgentId: "agt_2" })
+    );
+    expect(visibleFeedEntries([turn, send], "agt_1")).toEqual([]);
+    expect(visibleFeedEntries([turn, send], undefined)).toEqual([]);
+    expect(visibleFeedEntries([turn, send], "agt_1", "send")).toEqual([send]);
+  });
+  it("keeps a retried send and a send a person replied under", () => {
+    const retried = blockEntry(
+      block({
+        id: "retried",
+        toAgentId: "agt_2",
+        delivery: [{ agentId: "agt_2", state: "pending" }],
+      })
+    );
+    const joined = blockEntry(
+      block({
+        id: "joined",
+        toAgentId: "agt_2",
+        createdAt: "2026-09-02T10:01:00.000Z",
+        repliers: [{ kind: "user" }],
+      })
+    );
+    const feed = [retried, joined];
+    expect(visibleFeedEntries(feed, "agt_1")).toEqual([joined]);
+    expect(
+      visibleFeedEntries(feed, "agt_1", null, new Set(["retried"]))
+    ).toEqual(feed);
+  });
+  it("drops an otherwise empty turn whose only output was a hidden send", () => {
+    const turn = turnEntry({ id: "turn", text: "", createdAt: at });
+    const send = blockEntry(block({ createdAt: at, toAgentId: "agt_2" }));
+    expect(visibleFeedEntries([turn, send], "agt_1")).toEqual([]);
+  });
   it("omits only empty successful turns without mutating persisted records", () => {
     const turn = empty();
     const post = blockEntry(block({ text: "" }));

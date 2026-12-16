@@ -937,7 +937,11 @@ const taskWatches = new TaskWatchNotifier({
   deliver: async (agentId, text, options) => {
     await (
       await enqueueAgentPrompt(agentId, text, {
-        source: { source: "system", text: "Task watch activity" },
+        source: {
+          source: "system",
+          text: "Task watch activity",
+          background: "Task update",
+        },
         signal: options.signal,
         beforeSubmit: options.beforeSubmit,
       })
@@ -1378,7 +1382,11 @@ async function registerRoutes() {
     deliver: async (agentId, text, options) => {
       await (
         await enqueueAgentPrompt(agentId, text, {
-          source: { source: "system", text: "Usage watch" },
+          source: {
+            source: "system",
+            text: "Usage watch",
+            background: "Usage watch",
+          },
           signal: options.signal,
           beforeSubmit: options.beforeSubmit,
         })

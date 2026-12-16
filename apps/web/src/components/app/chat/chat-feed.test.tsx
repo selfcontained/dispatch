@@ -2920,6 +2920,26 @@ describe("turn entries", () => {
     expect(result.current.has("turn:12")).toBe(false);
   });
 
+  it("does not fade in an own send that a reveal brings back", () => {
+    const seen = blockEntry(
+      block({ id: "seen", createdAt: "2026-09-04T10:00:00.000Z" })
+    );
+    const send = blockEntry(
+      block({
+        id: "send",
+        toAgentId: "agt_2",
+        createdAt: "2026-09-04T10:00:10.000Z",
+      })
+    );
+    const { result, rerender } = renderHook(
+      ({ entries }: { entries: StreamEntry[] }) =>
+        useEnteringEntries(entries, "agt_1"),
+      { initialProps: { entries: [seen] } }
+    );
+    rerender({ entries: [seen, send] });
+    expect(result.current.has("send")).toBe(false);
+  });
+
   it("takes a turn's word for a question its own chat row has not caught up on", () => {
     const question = block({
       id: "q1",

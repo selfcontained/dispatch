@@ -75,36 +75,71 @@ export function isEmptySuccessfulTurn(
 }
 
 /**
+ * A send the page agent's column keeps quiet: its own successful post to
+ * another agent. A failed delivery stays so it can be retried, and a send a
+ * person has replied under stays as the way into that thread. Revealing
+ * one is never a new arrival.
+ */
+export function isQuietSend(entry: StreamEntry, agentId?: string): boolean {
+  return (
+    isSentTo(entry, agentId) &&
+    entry.block.kind === "text" &&
+    !entry.block.delivery?.some((d) => d.state === "failed") &&
+    !entry.block.repliers?.some((r) => r.kind === "user")
+  );
+}
+
+/**
  * Determine ownership before hiding no-ops. Return the original unfolded rows:
  * the renderer still needs them to fold attachments under their owning turns.
  * The pane uses the same projection for arrivals, landing and scroll targets.
+ *
+ * The page agent's own sends to other agents are agent-to-agent traffic, not
+ * part of its chat: they stay out of its column unless background turns are
+ * shown, the send (or the turn it folds into) is the one being inspected,
+ * or it is in `keep` (a send retried here keeps showing its receipt).
  */
 export function visibleFeedEntries(
   entries: StreamEntry[],
   agentId?: string,
-  reveal?: string | true | null
+  reveal?: string | true | null,
+  keep?: ReadonlySet<string>
 ): StreamEntry[] {
   const fold = foldAttachments(entries, agentId);
-  const hidden = new Set(
+  const ownerOf = new Map<string, string>();
+  for (const [turnId, list] of fold.folded)
+    for (const entry of list) ownerOf.set(entry.id, turnId);
+  const hiddenTurns = new Set(
     fold.entries
-      .filter((entry) =>
-        backgroundLabel(entry)
-          ? reveal !== true && entry.id !== reveal
-          : isEmptySuccessfulTurn(entry, fold.folded.get(entry.id))
-      )
+      .filter((entry) => backgroundLabel(entry))
+      .filter((entry) => reveal !== true && entry.id !== reveal)
       .map((entry) => entry.id)
   );
-  // An internal “Sent to” folded into background work stays with that
-  // work. Files, links and explicit user posts keep their own feed rows.
-  for (const id of hidden) {
-    for (const entry of fold.folded.get(id) ?? []) {
-      if (
-        isSentTo(entry, agentId) &&
-        entry.block.kind === "text" &&
-        !entry.block.delivery?.some((d) => d.state === "failed")
-      )
-        hidden.add(entry.id);
-    }
+  const quietSend = (entry: StreamEntry) => {
+    if (
+      !isQuietSend(entry, agentId) ||
+      reveal === true ||
+      entry.id === reveal ||
+      keep?.has(entry.id)
+    )
+      return false;
+    const owner = ownerOf.get(entry.id);
+    // An internal “Sent to” folded into hidden background work stays with
+    // that work, in any view.
+    if (owner && hiddenTurns.has(owner)) return true;
+    return agentId !== undefined && (owner === undefined || owner !== reveal);
+  };
+  const hidden = new Set(entries.filter(quietSend).map((entry) => entry.id));
+  for (const entry of fold.entries) {
+    if (
+      hiddenTurns.has(entry.id) ||
+      (!backgroundLabel(entry) &&
+        isEmptySuccessfulTurn(
+          entry,
+          fold.folded.get(entry.id)?.filter((item) => !hidden.has(item.id))
+        ))
+    )
+      hidden.add(entry.id);
   }
   return hidden.size > 0
     ? entries.filter((entry) => !hidden.has(entry.id))

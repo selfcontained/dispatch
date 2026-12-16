@@ -47,6 +47,7 @@ import { turnAnswerText } from "@/components/app/chat/turn/answer-text";
 import { BackgroundActivity } from "./turn/background-activity";
 import {
   backgroundLabel,
+  isQuietSend,
   visibleFeedEntries,
 } from "@/components/app/chat/turn/visible-feed";
 import { TasksStrip } from "@/components/app/chat/turn/tasks-strip";
@@ -172,16 +173,16 @@ export function filterStreamView(
 /**
  * What the main column shows of the feed. A reply (a block under a thread,
  * a turn's answer to a thread reply included) lives in the drawer's thread
- * page only, except user-directed asks and an agent's post to another agent, which is the one
- * record of that exchange in the column (a parent's post to a child
- * threads under the child's launch post, and folds into the parent's turn
- * as "Sent to").
+ * page only, except user-directed asks and an agent's post to another
+ * agent. The page agent's own sends stay out of its column unless
+ * background turns are shown (see `visibleFeedEntries`).
  */
 export function visibleStreamEntries(
   entries: StreamEntry[],
   view: StreamView | null,
   showChildAgents: boolean,
-  reveal?: string | true | null
+  reveal?: string | true | null,
+  keep?: ReadonlySet<string>
 ): StreamEntry[] {
   const filtered = (
     view ? filterStreamView(entries, view, showChildAgents) : entries
@@ -212,7 +213,8 @@ export function visibleStreamEntries(
   return visibleFeedEntries(
     filtered.filter((entry) => !attachedReviews.has(entry.id)),
     view?.agentId,
-    reveal
+    reveal,
+    keep
   );
 }
 
@@ -569,9 +571,11 @@ export function ChatPane({
           (entry) => entry.id === jumpBlockId && backgroundLabel(entry)
         )
       : undefined;
+  // Sends retried in this pane keep their row while the receipt settles.
+  const [retried, setRetried] = useState<ReadonlySet<string>>(() => new Set());
   const visibleEntries = useMemo(
-    () => visibleStreamEntries(entries, view, true, reveal),
-    [entries, view, reveal]
+    () => visibleStreamEntries(entries, view, true, reveal, retried),
+    [entries, view, reveal, retried]
   );
   // The page agent's own rows: what its composer answers, what its Stop
   // button stops, whose plan sits above the composer.
@@ -973,12 +977,14 @@ export function ChatPane({
     // A live row is not always the last one: a block can arrive
     // late and land by time below the newest row. Any unseen row sitting
     // under a seen one is an arrival; only "Load older" adds rows above.
-    const arrivals = visibleEntries.filter((entry) => !backgroundLabel(entry));
+    // Revealing a quiet row (a background turn or an own send) is not news.
+    const quiet = (entry: StreamEntry | undefined) =>
+      !!entry &&
+      (!!backgroundLabel(entry) || (!!agentId && isQuietSend(entry, agentId)));
+    const arrivals = visibleEntries.filter((entry) => !quiet(entry));
     const arrived = arrivedEntryIds(seenEntryIdsRef.current, arrivals);
     const newTail =
-      lastId !== null &&
-      !backgroundLabel(last) &&
-      !seenEntryIdsRef.current.has(lastId);
+      lastId !== null && !quiet(last) && !seenEntryIdsRef.current.has(lastId);
     seenEntryIdsRef.current = new Set(visibleEntries.map((e) => e.id));
     // Removing an empty settled tail exposes an existing row; it is not an arrival.
     const appended =
@@ -1354,6 +1360,7 @@ export function ChatPane({
   const onRetryDelivery = useCallback(
     (blockId: string) => {
       setSendError(null);
+      setRetried((ids) => (ids.has(blockId) ? ids : new Set(ids).add(blockId)));
       retryNow(blockId, {
         onError: (err) =>
           setSendError(`Couldn't send that message again: ${err.message}`),

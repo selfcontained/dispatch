@@ -7671,6 +7671,69 @@ describe("steering response boundaries", () => {
       expect(feed.unreadCount).toBe(quiet ? 0 : 1);
     }
   );
+  it.each([
+    ["task and board watch", "Task watch activity", "Task update"],
+    ["usage watch", "Usage watch", "Usage watch"],
+    ["unlabelled system prompt", "Retry", undefined],
+  ] as const)(
+    "classifies a %s turn by its server-owned label",
+    async (_name, text, background) => {
+      const rec = recorder();
+      await rec.handle({
+        origin: "prompt",
+        type: "turn",
+        agentId: A,
+        state: "started",
+        text,
+        source: {
+          source: "system",
+          text,
+          ...(background ? { background } : {}),
+          conversation: { streamId: A, threadId: null },
+        },
+      });
+      await say(rec, "Looking.");
+      const row = (await service.turnEntry(A))!;
+      await rec.handle({
+        type: "turn",
+        agentId: A,
+        state: "settled",
+        stopReason: "end_turn",
+      });
+      const saved = await service.store.getById(row.id);
+      if (background)
+        expect(saved?.data).toMatchObject({ backgroundTurn: background });
+      else expect(saved?.data).not.toHaveProperty("backgroundTurn");
+      expect((await service.feed(A)).unreadCount).toBe(background ? 0 : 1);
+    }
+  );
+  it("keeps a quiet turn quiet when a watch notice steers into it", async () => {
+    const rec = recorder();
+    const row = await beginBackground(rec, "agent");
+    await rec.handle({
+      type: "steered",
+      agentId: A,
+      source: {
+        source: "system",
+        text: "Task watch activity",
+        background: "Task update",
+        conversation: { streamId: A, threadId: null },
+      },
+      text: "TASK WATCH",
+      receiptId: "watch",
+    });
+    await say(rec, "Noted.");
+    await rec.handle({
+      type: "turn",
+      agentId: A,
+      state: "settled",
+      stopReason: "end_turn",
+    });
+    expect((await service.store.getById(row.id))?.data).toMatchObject({
+      backgroundTurn: "Agent message",
+    });
+    expect((await service.feed(A)).unreadCount).toBe(0);
+  });
   it("keeps risk notices and mixed batches visible", async () => {
     const rec = recorder();
     expect((await beginBackground(rec, "risk")).block.data).not.toHaveProperty(
