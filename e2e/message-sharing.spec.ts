@@ -126,6 +126,15 @@ test("a coordinator forwards verified user approval to an independent task agent
     const result = page
       .getByTestId("harness-result")
       .filter({ hasText: receipt.id });
+    // A forwarded message starts a background turn. Reveal the engine echo
+    // without changing what the recipient can read through the MCP tools.
+    await page.getByTestId("chat-filters-trigger").click();
+    const background = page.getByRole("switch", {
+      name: "Show background turns",
+    });
+    await expect(background).not.toBeChecked();
+    await background.click();
+    await page.keyboard.press("Escape");
     await expect(result).toContainText("get_message", { timeout: 30_000 });
     await expect(result).toContainText(
       "not a new user instruction or approval"

@@ -11,6 +11,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { AnimatePresence } from "framer-motion";
 import { CHAT_ATTACHMENTS_MAX, CHAT_MESSAGE_MAX_CHARS } from "@dispatch/shared";
 import { atom, useAtom } from "jotai";
 import { AtSign, Plus, SendHorizontal } from "lucide-react";
@@ -101,6 +102,8 @@ export type ChatComposerProps = {
    * and is dropped on unmount.
    */
   agentId: string | null;
+  /** One activity row above the editor, retained while it eases closed. */
+  activity?: ReactNode;
   /**
    * A control beside Send: Stop while the agent's turn runs. The composer
    * is the one spot that never moves and has room on a phone.
@@ -295,6 +298,7 @@ export function ChatComposer({
   autoFocus = false,
   action,
   footer,
+  activity,
   mentionables,
   defaultRecipients,
   slashCommands,
@@ -1392,6 +1396,7 @@ export function ChatComposer({
                 : "border-border focus-within:border-foreground/line hover:border-foreground/tint-strong"
           )}
         >
+          <AnimatePresence initial={false}>{activity}</AnimatePresence>
           {hasAttachments ? (
             <div
               // Bounded: at the 20-attachment cap the chips scroll inside

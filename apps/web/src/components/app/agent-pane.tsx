@@ -5,7 +5,11 @@ import { useProjects } from "@/hooks/use-projects";
 import { ProjectIcon } from "./project-location";
 import { ScheduledMessagesButton } from "./scheduled-messages-button";
 import { useAtom } from "jotai";
-import { chatShowLastMessageAtom, chatShowProgressTextAtom } from "@/lib/store";
+import {
+  chatShowBackgroundTurnsAtom,
+  chatShowLastMessageAtom,
+  chatShowProgressTextAtom,
+} from "@/lib/store";
 import { useEffect, useState } from "react";
 import { Hash, Settings } from "lucide-react";
 
@@ -28,6 +32,9 @@ export function ChatFiltersButton(): JSX.Element {
   );
   const [showProgressText, setShowProgressText] = useAtom(
     chatShowProgressTextAtom
+  );
+  const [showBackground, setShowBackground] = useAtom(
+    chatShowBackgroundTurnsAtom
   );
   const filtersLabel = "Chat options";
   return (
@@ -88,6 +95,16 @@ export function ChatFiltersButton(): JSX.Element {
             checked={showProgressText}
             onCheckedChange={setShowProgressText}
             aria-label="Show progress text"
+          />
+        </label>
+        <label className="flex cursor-pointer items-center justify-between gap-4 rounded-md px-1 py-1.5">
+          <span className="text-body-md font-medium">
+            Show background turns
+          </span>
+          <Switch
+            checked={showBackground}
+            onCheckedChange={setShowBackground}
+            aria-label="Show background turns"
           />
         </label>
       </PopoverContent>

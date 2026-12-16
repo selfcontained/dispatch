@@ -1766,7 +1766,8 @@ html[data-hidden] .animate-sidebar-nav-pulse {
 /* The mobile reading state keeps the actual editor mounted, so the first
    tap focuses it directly and opens the software keyboard. Drafts, questions,
    attachments and errors retain the full composer. Portaled menus keep their
-   trigger open, which also keeps the controls visible while using them. */
+   trigger open, which also keeps the controls visible while using them.
+   Inspecting activity is still reading. Keep that row under the finger. */
 @media (max-width: 767px) {
   .chat-composer {
     gap: 0;
@@ -1793,8 +1794,8 @@ html[data-hidden] .animate-sidebar-nav-pulse {
       padding 180ms ease;
   }
 
-  .chat-composer[data-mobile-idle="true"]:not(:focus-within):not(
-      :has([data-state="open"])
+  .chat-composer[data-mobile-idle="true"]:not(
+      :has(:focus:not([data-background-activity]), [data-state="open"])
     ) {
     .chat-composer-details {
       grid-template-rows: 0fr;
@@ -1851,8 +1852,8 @@ html[data-hidden] .animate-sidebar-nav-pulse {
   }
 
   /* Collapsed at rest, the row's padding would hold 8px open below the box. */
-  .chat-composer[data-mobile-idle="true"]:not(:focus-within):not(
-      :has([data-state="open"])
+  .chat-composer[data-mobile-idle="true"]:not(
+      :has(:focus:not([data-background-activity]), [data-state="open"])
     )
     .chat-composer-footer-layout {
     padding-top: 0;

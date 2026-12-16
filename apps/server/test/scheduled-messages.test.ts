@@ -395,6 +395,7 @@ describe("scheduled messages", () => {
     const due = Date.parse(s.deliverAt);
     await service.tick(due);
     expect(prompt).toHaveBeenCalledTimes(1);
+    expect(prompt.mock.calls[0]![1]).toContain("In background, use post");
     expect(await options.beforeSubmit!()).toBe(true);
     accept();
     await flush();

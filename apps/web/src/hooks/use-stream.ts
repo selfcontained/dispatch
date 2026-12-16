@@ -1059,7 +1059,16 @@ export function upsertFeedEntry(
     entries[index] = shared;
     const pages = cache.pages.slice();
     pages[p] = { ...page, entries };
-    // A replacement never moves the count: read state only ever changes
+    // An unsplit correction or failed execution can surface a previously
+    // quiet row without inserting a new block.
+    if (
+      previous.block.kind === "text" &&
+      previous.block.data?.backgroundTurn &&
+      isUnreadAgentBlock(entry)
+    ) {
+      pages[0] = { ...pages[0]!, unreadCount: newest.unreadCount + 1 };
+    }
+    // Otherwise a replacement never moves the count: read state changes
     // through mark-read, which announces its own count (`stream.read`), and
     // a cached row's `readAt` can lag it.
     return { cache: { ...cache, pages }, placed: true };
@@ -1096,6 +1105,7 @@ export function isUnreadAgentBlock(entry: StreamEntry): boolean {
     entry.type === "block" &&
     entry.block.author.kind === "agent" &&
     entry.block.toAgentId === null &&
+    !(entry.block.kind === "text" && entry.block.data?.backgroundTurn) &&
     entry.block.readAt === null
   );
 }

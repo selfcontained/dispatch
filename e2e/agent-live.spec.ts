@@ -1,10 +1,11 @@
-import { expect, test, type Page, type Response } from "./fixtures";
+import { expect, test, type Page } from "./fixtures";
 
 import {
   authHeaders,
   cleanupE2EAgents,
   createAgentViaAPI,
   loadApp,
+  stopTurn,
   trackAgent,
 } from "./helpers";
 
@@ -27,51 +28,6 @@ async function sendChat(page: Page, text: string): Promise<void> {
   await input.fill(text);
   await page.getByTestId("chat-composer-send").click();
   await expect(input).toHaveText("");
-}
-
-// Other journeys can have active turns. The shared Stop control then opens a
-// picker; select this test's agent instead of assuming the app is otherwise idle.
-async function stopTurn(
-  page: Page,
-  agent: { id: string; name: string }
-): Promise<void> {
-  let cancelled: Response | undefined;
-  const observeCancellation = (response: Response) => {
-    if (
-      new URL(response.url()).pathname ===
-        `/api/v1/agents/${agent.id}/runtime/cancel` &&
-      response.request().method() === "POST"
-    )
-      cancelled = response;
-  };
-  const trigger = page.getByTestId("chat-stop-turn");
-  const action = page
-    .getByTestId(`chat-stop-agent-${agent.id}`)
-    .or(
-      page.getByRole("button", {
-        name: `Stop ${agent.name}'s turn`,
-        exact: true,
-      })
-    )
-    .or(
-      trigger.and(page.locator('[aria-haspopup="menu"][aria-expanded="false"]'))
-    )
-    .first();
-  page.on("response", observeCancellation);
-  try {
-    // Other journeys can finish between opening the picker and selecting its
-    // row. Re-resolve the target's current control instead of waiting for a
-    // request that an unmounted picker never sent. Each click is awaited, so
-    // no losing race can leave a pending action that cancels a later turn.
-    await expect(async () => {
-      if (cancelled) return;
-      await action.click({ timeout: 1000 });
-      expect(cancelled).toBeDefined();
-    }).toPass({ timeout: TURN_TIMEOUT });
-    expect(cancelled!.ok()).toBeTruthy();
-  } finally {
-    page.off("response", observeCancellation);
-  }
 }
 
 test.describe("Live agent", () => {
@@ -339,6 +295,13 @@ test.describe("Live agent", () => {
     // A long turn shows Stop while it runs; Stop ends it as interrupted.
     await sendChat(page, "sleep:20000");
     await expect(turns).toHaveCount(3, { timeout: TURN_TIMEOUT });
+    // Compact progress renders the turn before the engine starts the delay.
+    await expect(turns.nth(2)).toContainText(
+      "Waiting for the requested delay",
+      {
+        timeout: TURN_TIMEOUT,
+      }
+    );
     const stop = page.getByTestId("chat-stop-turn");
     await expect(stop).toBeVisible({ timeout: TURN_TIMEOUT });
     await stopTurn(page, agent);

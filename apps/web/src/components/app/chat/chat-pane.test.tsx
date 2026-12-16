@@ -16,6 +16,8 @@ import {
 } from "@testing-library/react";
 import { type ReactNode, useState } from "react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import { getDefaultStore } from "jotai";
+import { chatShowProgressTextAtom } from "@/lib/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Agent } from "@/components/app/types";
@@ -330,6 +332,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   cleanup();
+  getDefaultStore().set(chatShowProgressTextAtom, false);
 });
 
 describe("entryOwner / filterStreamView", () => {
@@ -1917,6 +1920,7 @@ describe("ChatPane jump to a block", () => {
   ];
 
   it("scrolls to a running turn's status line and marks it", () => {
+    getDefaultStore().set(chatShowProgressTextAtom, true);
     H.entries = [
       ...older,
       pendingTurn("t1", "agt_1", "2026-09-02T10:01:00.000Z"),
@@ -2077,6 +2081,88 @@ describe("empty turn pane projection", () => {
     owner.block.replyCount = 1;
     expect(visibleStreamEntries([owner], null, false)).toEqual([owner]);
   });
+});
+
+it("keeps a reader's place during background work and supports temporary inspection", async () => {
+  const first = blockEntry(block({ id: "first", text: "Earlier answer" }));
+  const quiet = turnRow({
+    id: "quiet",
+    text: "Background output",
+    turn: { settled: false },
+  });
+  Object.assign(quiet.block, { data: { backgroundTurn: "PR #42" } });
+  H.entries = [first];
+  const props = {
+    agentId: "agt_1",
+    agent,
+    active: true,
+    openLightbox: vi.fn(),
+    isMobile: false,
+  };
+  const { rerender } = renderPane(props);
+  const scroll = screen.getByTestId("chat-scroll");
+  Object.defineProperties(scroll, {
+    scrollHeight: { configurable: true, value: 1000 },
+    clientHeight: { configurable: true, value: 200 },
+    scrollTop: { configurable: true, value: 200, writable: true },
+  });
+  fireEvent.scroll(scroll);
+  H.entries = [first, quiet];
+  rerender(<ChatPane {...props} />);
+  expect(scroll.scrollTop).toBe(200);
+  expect(
+    screen.getByTestId("chat-jump-to-bottom").getAttribute("data-pending")
+  ).toBeNull();
+  expect(document.querySelector('[data-chat-entry-id="quiet"]')).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Inspect background turn" })
+  );
+  const revealed = document.querySelector('[data-chat-entry-id="quiet"]');
+  expect(revealed?.hasAttribute("data-jump-flash")).toBe(true);
+  expect(revealed?.classList.contains("animate-chat-enter")).toBe(false);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Close background turn" })
+  );
+  expect(document.querySelector('[data-chat-entry-id="quiet"]')).toBeNull();
+  expect(scroll.scrollTop).toBe(200);
+});
+
+it("keeps the inspected response closable through settlement and a new background turn", () => {
+  function background(id: string, label: string, settled: boolean) {
+    const entry = turnRow({ id, text: "Checking", turn: { settled } });
+    Object.assign(entry.block, { data: { backgroundTurn: label } });
+    return entry;
+  }
+  const props = {
+    agentId: "agt_1",
+    agent,
+    active: true,
+    openLightbox: vi.fn(),
+    isMobile: false,
+  };
+  H.entries = [background("first", "Scheduled message", false)];
+  const { rerender } = renderPane(props);
+  const inspect = () =>
+    screen.getByRole("button", { name: "Inspect background turn" });
+  const close = () =>
+    screen.getByRole("button", { name: "Close background turn" });
+  const glyph = '[data-testid="harness-turn-live"]';
+  expect(inspect().querySelector(glyph)).toBeTruthy();
+  fireEvent.click(inspect());
+  const settled = background("first", "Scheduled message", true);
+  H.entries = [settled];
+  rerender(<ChatPane {...props} />);
+  expect(close().textContent).toContain("Close activity");
+  expect(close().querySelector(glyph)).toBeNull();
+  H.entries = [settled, background("next", "PR #42", false)];
+  rerender(<ChatPane {...props} />);
+  expect(close().textContent).toContain("Scheduled message");
+  expect(document.querySelector('[data-chat-entry-id="first"]')).toBeTruthy();
+  expect(document.querySelector('[data-chat-entry-id="next"]')).toBeNull();
+  fireEvent.click(close());
+  expect(document.querySelector('[data-chat-entry-id="first"]')).toBeNull();
+  expect(inspect().textContent).toContain("PR #42");
+  expect(inspect().querySelector(glyph)).toBeTruthy();
 });
 
 it("does not report a new message when an empty settled tail disappears", () => {

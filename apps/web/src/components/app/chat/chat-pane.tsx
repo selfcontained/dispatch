@@ -13,7 +13,10 @@ import type {
   StreamEntry,
 } from "@dispatch/shared";
 import { AnimatePresence, motion, MotionConfig } from "framer-motion";
-import { chatShowLastMessageAtom } from "@/lib/store";
+import {
+  chatShowBackgroundTurnsAtom,
+  chatShowLastMessageAtom,
+} from "@/lib/store";
 import { getDefaultStore, useAtomValue } from "jotai";
 import { useSearchParams } from "react-router-dom";
 import { ArrowDown, MessageSquare } from "lucide-react";
@@ -41,7 +44,11 @@ import {
   composerWaitReason,
 } from "@/components/app/chat/composer-disabled";
 import { turnAnswerText } from "@/components/app/chat/turn/answer-text";
-import { visibleFeedEntries } from "@/components/app/chat/turn/visible-feed";
+import { BackgroundActivity } from "./turn/background-activity";
+import {
+  backgroundLabel,
+  visibleFeedEntries,
+} from "@/components/app/chat/turn/visible-feed";
 import { TasksStrip } from "@/components/app/chat/turn/tasks-strip";
 import {
   agentDisplayName,
@@ -171,7 +178,8 @@ export function filterStreamView(
 export function visibleStreamEntries(
   entries: StreamEntry[],
   view: StreamView | null,
-  showChildAgents: boolean
+  showChildAgents: boolean,
+  reveal?: string | true | null
 ): StreamEntry[] {
   const filtered = (
     view ? filterStreamView(entries, view, showChildAgents) : entries
@@ -201,7 +209,8 @@ export function visibleStreamEntries(
   );
   return visibleFeedEntries(
     filtered.filter((entry) => !attachedReviews.has(entry.id)),
-    view?.agentId
+    view?.agentId,
+    reveal
   );
 }
 
@@ -546,9 +555,20 @@ export function ChatPane({
     () => (agentId && rootId ? { agentId, rootId, descendants } : null),
     [agentId, descendants, rootId]
   );
+  const [searchParams, setSearchParams] = useSearchParams();
+  const jumpToRequest = useJumpToTurn();
+  const jumpBlockId = searchParams.get(BLOCK_PARAM);
+  const showBackground = useAtomValue(chatShowBackgroundTurnsAtom);
+  const reveal = showBackground || jumpBlockId;
+  const inspecting =
+    !showBackground && jumpBlockId
+      ? entries.find(
+          (entry) => entry.id === jumpBlockId && backgroundLabel(entry)
+        )
+      : undefined;
   const visibleEntries = useMemo(
-    () => visibleStreamEntries(entries, view, true),
-    [entries, view]
+    () => visibleStreamEntries(entries, view, true, reveal),
+    [entries, view, reveal]
   );
   // The page agent's own rows: what its composer answers, what its Stop
   // button stops, whose plan sits above the composer.
@@ -950,8 +970,12 @@ export function ChatPane({
     // A live row is not always the last one: a block can arrive
     // late and land by time below the newest row. Any unseen row sitting
     // under a seen one is an arrival; only "Load older" adds rows above.
-    const arrived = arrivedEntryIds(seenEntryIdsRef.current, visibleEntries);
-    const newTail = lastId !== null && !seenEntryIdsRef.current.has(lastId);
+    const arrivals = visibleEntries.filter((entry) => !backgroundLabel(entry));
+    const arrived = arrivedEntryIds(seenEntryIdsRef.current, arrivals);
+    const newTail =
+      lastId !== null &&
+      !backgroundLabel(last) &&
+      !seenEntryIdsRef.current.has(lastId);
     seenEntryIdsRef.current = new Set(visibleEntries.map((e) => e.id));
     // Removing an empty settled tail exposes an existing row; it is not an arrival.
     const appended =
@@ -1087,9 +1111,6 @@ export function ChatPane({
   // Only the rows near the view render (see useWindowedRows). The rows this
   // pane scrolls to itself must be there wherever they are: a `?block=`
   // jump's target, and the rows a reader is put back against on return.
-  const [searchParams] = useSearchParams();
-  const jumpToRequest = useJumpToTurn();
-  const jumpBlockId = searchParams.get(BLOCK_PARAM);
   // Header shortcuts and deep links can name a block outside loaded pages.
   // Seek until it arrives; useBlockJump will scroll once its pinned row mounts.
   useEffect(() => {
@@ -1148,6 +1169,28 @@ export function ChatPane({
     if (jumpBlockId) ids.add(jumpBlockId);
     return ids;
   }, [jumpBlockId, restoreIds]);
+
+  // Inspecting one turn uses the existing deep link. Return the reader to
+  // their place when closing it, even if the turn finished in the meantime.
+  const beforeInspection = useRef<{
+    top: number;
+    following: boolean;
+    id: string;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const saved = beforeInspection.current;
+    if (!saved || saved.id === jumpBlockId) return;
+    beforeInspection.current = null;
+    if (jumpBlockId || !scrollRef.current) return;
+    cancelTail();
+    anchoredRef.current = 0;
+    if (saved.following) scrollToBottom();
+    else {
+      scrollRef.current.scrollTop = saved.top;
+      updateFollowing(false);
+      placeRef.current?.takeHere();
+    }
+  }, [jumpBlockId, cancelTail, scrollToBottom, updateFollowing]);
 
   // ---- unread: mark read while visible and focused --------------------------
   // markRead itself is a no-op while nothing is unread.
@@ -1397,7 +1440,18 @@ export function ChatPane({
   const mentionables = useMemo(() => mentionablesOf(ctx), [ctx]);
   const newestTurn = useMemo(() => newestTurnEntry(ownEntries), [ownEntries]);
   const turnRunning = Boolean(agent?.currentTurn);
-  const tasks = useMemo(() => latestTurnPlan(ownEntries), [ownEntries]);
+  const liveBackground =
+    !showBackground &&
+    newestTurn?.block.turn &&
+    !newestTurn.block.turn.settled &&
+    backgroundLabel(newestTurn)
+      ? newestTurn
+      : undefined;
+  const activity = inspecting ?? liveBackground;
+  const tasks = useMemo(
+    () => latestTurnPlan(ownEntries.filter((entry) => !backgroundLabel(entry))),
+    [ownEntries]
+  );
   const tasksOpen = tasks.some((t) => t.status !== "completed");
   const [tasksExpanded, setTasksExpanded] = useState(!isMobile);
   // Only a turn still running is live; a settled one, or one older than a
@@ -1601,6 +1655,36 @@ export function ChatPane({
               slashCommands={slashCommands}
               onDispatchCommand={onDispatchCommand}
               canQueue={Boolean(agentId)}
+              activity={
+                activity && agentId ? (
+                  <BackgroundActivity
+                    entry={activity}
+                    open={!!inspecting}
+                    onToggle={() => {
+                      if (inspecting) {
+                        setSearchParams(
+                          (old) => {
+                            const next = new URLSearchParams(old);
+                            next.delete(BLOCK_PARAM);
+                            return next;
+                          },
+                          { replace: true }
+                        );
+                      } else {
+                        beforeInspection.current = {
+                          top: scrollRef.current?.scrollTop ?? 0,
+                          following: isFollowing(),
+                          id: activity.id,
+                        };
+                        jumpToRequest(agentId, {
+                          blockId: activity.id,
+                          threadId: null,
+                        });
+                      }
+                    }}
+                  />
+                ) : null
+              }
               action={
                 <StopTurnButton
                   agents={agents.length ? agents : agent ? [agent] : []}

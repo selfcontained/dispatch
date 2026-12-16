@@ -73,7 +73,7 @@ describe("buildPostEnvelope", () => {
       `--- DISPATCH POST (id: ${ID}, from: Reviewer (agt_reviewer)) ---`,
       "Two findings.",
       "--- END DISPATCH POST ---",
-      `From another agent. Ordinary replies stay at your own home root. Reply with post({ to: "agt_reviewer", replyTo: "${ID}", text: "<answer>" }) only if needed; routine updates need no acknowledgement. This preserves the source discussion anchor without moving future output.`,
+      `From another agent. This can start a background turn. Check get_conversation_context for visibility. In background use post for user-facing results or blockers. Reply with post({ to: "agt_reviewer", replyTo: "${ID}", text: "<answer>" }) only if needed; routine updates need no acknowledgement. This preserves the source discussion anchor without moving future output.`,
     ]);
   });
 
@@ -152,7 +152,7 @@ describe("buildPostEnvelope", () => {
     }).split("\n");
     expect(agent[2]).toBe(`In the thread under ${THREAD}.`);
     expect(agent[4]).toBe(
-      `From another agent. Ordinary replies stay at your own home root. Reply with post({ to: "agt_b", replyTo: "${THREAD}", text: "<answer>" }) only if needed; routine updates need no acknowledgement. This preserves the source discussion anchor without moving future output.`
+      `From another agent. This can start a background turn. Check get_conversation_context for visibility. In background use post for user-facing results or blockers. Reply with post({ to: "agt_b", replyTo: "${THREAD}", text: "<answer>" }) only if needed; routine updates need no acknowledgement. This preserves the source discussion anchor without moving future output.`
     );
   });
 

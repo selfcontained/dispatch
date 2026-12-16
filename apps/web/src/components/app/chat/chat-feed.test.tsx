@@ -19,6 +19,8 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 
+import { getDefaultStore } from "jotai";
+import { chatShowProgressTextAtom } from "@/lib/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -67,6 +69,7 @@ vi.mock("@/components/ui/markdown-mermaid-theme", () => ({
 
 afterEach(() => {
   cleanup();
+  getDefaultStore().set(chatShowProgressTextAtom, false);
   vi.useRealTimers();
   Reflect.deleteProperty(navigator, "clipboard");
 });
@@ -2745,6 +2748,7 @@ describe("turn entries", () => {
   });
 
   it("repaints the same row with the answer once the turn settles", () => {
+    getDefaultStore().set(chatShowProgressTextAtom, true);
     const running = turn(
       {
         settled: false,
@@ -3456,6 +3460,7 @@ describe("empty settled turn visibility", () => {
   });
 
   it("removes a live shell on empty settlement and restores late content and thread access", () => {
+    getDefaultStore().set(chatShowProgressTextAtom, true);
     const active = turnEntry({
       id: "wake",
       text: "",
@@ -3488,6 +3493,7 @@ describe("empty settled turn visibility", () => {
   });
 
   it("removes partial streaming text when settlement has an authoritative empty result", () => {
+    getDefaultStore().set(chatShowProgressTextAtom, true);
     const active = turnEntry({
       id: "partial",
       text: "Stale block snapshot",

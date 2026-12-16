@@ -152,7 +152,8 @@ export type BlockRow = {
 };
 
 /** "An agent said this to the person": what unread means. */
-const SAID_TO_PERSON_SQL = `author_kind = 'agent' AND to_agent_id IS NULL`;
+const SAID_TO_PERSON_SQL = `author_kind = 'agent' AND to_agent_id IS NULL
+  AND data->>'backgroundTurn' IS NULL`;
 
 /**
  * Where each recipient's copy of a post got to, in the order the post
@@ -1186,6 +1187,7 @@ export class BlockStore {
            WHERE bound.id = $2 AND bound.stream_id = $1
              AND b.stream_id = $1 AND b.read_at IS NULL
              AND b.author_kind = 'agent' AND b.to_agent_id IS NULL
+             AND b.data->>'backgroundTurn' IS NULL
              AND b.created_at <= bound.created_at
            RETURNING b.read_at, bound.created_at AS up_to_at`,
           [streamId, upTo]
@@ -1258,6 +1260,7 @@ export class BlockStore {
          LEFT JOIN agents a ON a.id = b.stream_id AND a.deleted_at IS NULL
          LEFT JOIN tasks t ON t.id = b.stream_id
         WHERE b.author_kind = 'agent' AND (b.to_agent_id IS NULL OR ${FAILED_PARENT_INPUT_SQL})
+          AND b.data->>'backgroundTurn' IS NULL
           AND (a.id IS NOT NULL OR t.id IS NOT NULL)
           AND (b.read_at IS NULL OR ${OPEN_INPUT_SQL} OR ${FAILED_PARENT_INPUT_SQL})
         GROUP BY b.stream_id, t.id`

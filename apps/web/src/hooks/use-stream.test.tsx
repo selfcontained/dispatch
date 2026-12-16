@@ -1308,6 +1308,31 @@ describe("upsertFeedEntry", () => {
   const post = (id: string, when: string): StreamEntry =>
     blockEntry(block({ id, authorKind: "user", text: id, createdAt: when }));
 
+  it("keeps background entries out of live counts until a failed or mixed reply surfaces", () => {
+    const cache: FeedCache = { pageParams: [undefined], pages: [page([])] };
+    const row = blockEntry(
+      block({
+        id: "quiet",
+        origin: "turn",
+        body: {
+          kind: "text",
+          data: { backgroundTurn: "PR update" },
+          state: null,
+        },
+      })
+    );
+    const quiet = upsertFeedEntry(cache, row).cache;
+    expect(quiet.pages[0]!.unreadCount).toBe(0);
+    const visible = blockEntry(
+      block({ id: "quiet", origin: "turn", text: "Error" })
+    );
+    const result = upsertFeedEntry(quiet, visible).cache;
+    expect(result.pages[0]!.unreadCount).toBe(1);
+    expect(upsertFeedEntry(result, visible).cache.pages[0]!.unreadCount).toBe(
+      1
+    );
+  });
+
   it("appends a newer entry to the newest page and bumps unread for agent posts", () => {
     const a = blockEntry(block({ id: "a", createdAt: at(1) }));
     const cache: FeedCache = { pageParams: [undefined], pages: [page([a])] };

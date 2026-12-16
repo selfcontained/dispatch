@@ -253,7 +253,7 @@ const deliveryField = z
   );
 
 const POST_DESCRIPTION =
-  "Post a block into a stream. Default/current/home/root all select your own home root, including children. Ordinary output stays at the location frozen when its turn starts: a user-thread origin uses that discussion, other work uses home. Steering never moves it. " +
+  "Post a block into a stream. In background turns use post({ text }) once for a requested result, blocker or changed commitment. Routine handling stays quiet. Default/current/home/root all select your own home root, including children. Ordinary output stays at the location frozen when its turn starts: a user-thread origin uses that discussion, other work uses home. Steering never moves it. " +
   "Use `agentHome: <agentId>` to explicitly select an authorized agent home independently of `to: <agentId>` (recipient/delivery only). Parent-to-child coordination uses agentHome child plus to child; child-to-parent coordination normally stays at child home with to parent. A deliberate parent-home post is allowed when authorized. " +
   "Use post for structured content: `question`, `form`, `link`, `review`, `tasks`, live task cards (`task`), attachments, a scoped answer, or a message to another agent. Metrics and charts go through post_visualization. " +
   "`replyTo` selects the original authorized discussion anchor (use the id from a DISPATCH POST envelope or post result). Use taskId for explicit task chat; task_comment remains available. Neither changes subsequent ordinary output. " +
@@ -390,7 +390,7 @@ export function registerStreamTools(
       "get_conversation_context",
       {
         description:
-          "Inspect home (explicit default-post destination), current (the active turn’s frozen output location), source (input discussion), and activeTurnId. User-thread starts stream ordinary output in that discussion; other work starts at home. Source alone never reroutes an ongoing turn. Read-only.",
+          "Inspect home (explicit default-post destination), current (the active turn’s frozen output location), source (input discussion), activeTurnId and visibility (chat, background or null when idle). Background output is hidden by default. User-thread starts stream ordinary output in that discussion; other work starts at home. Source alone never reroutes an ongoing turn. Read-only.",
         inputSchema: {},
       },
       async () => {

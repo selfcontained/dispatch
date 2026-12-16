@@ -323,6 +323,8 @@ export type BlockTextData = BlockRecipientData & {
   acpCommand?: true;
   /** Turn blocks: the `agent_stream_events` row that opened the turn. */
   turnEventId?: number;
+  /** Default-hidden response, with a server-verified trigger label for inspection. */
+  backgroundTurn?: string;
   /** User messages picked up before this visible response began. */
   responseTo?: string[];
   /** Stored location of the referenced message, including structured answers. */

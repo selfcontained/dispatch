@@ -947,7 +947,10 @@ describe("host metadata and launch boundary", () => {
     expect(
       f.host.calls.find((c) => c.op === "session.launch")?.input
     ).toMatchObject({ systemText: guidance });
-    expect(guidance).toContain("Your replies stream live");
+    expect(guidance).toContain("Your replies stream live in chat turns");
+    expect(guidance).toContain(
+      "In background, ordinary replies are hidden by default"
+    );
     expect(guidance).toContain("DISPATCH_FILES_DIR");
     expect(f.seen.some(({ event }) => event.type === "turn")).toBe(false);
     await f.echo("Begin the review.");
