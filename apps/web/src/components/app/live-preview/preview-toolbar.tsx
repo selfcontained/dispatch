@@ -20,11 +20,11 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { RowButton } from "@/components/ui/row-button";
 import { Hint } from "@/components/ui/tooltip";
-import type { PreviewTarget } from "./target";
-
 export function PreviewToolbar({
-  target,
+  title,
   host,
+  openUrl,
+  canReload,
   viewControl,
   markupControl,
   fullScreen,
@@ -38,8 +38,12 @@ export function PreviewToolbar({
   editing,
   noteCount,
 }: {
-  target: PreviewTarget;
+  title: string;
+  /** Where it runs: runner and target port, never the proxy's port. */
   host: string;
+  /** `/api/v1/previews/<id>/open`; null when it would only fail. */
+  openUrl: string | null;
+  canReload: boolean;
   viewControl?: ReactNode;
   markupControl: ReactNode;
   fullScreen: boolean;
@@ -66,8 +70,8 @@ export function PreviewToolbar({
           ))}
       </span>
       <span className="block truncate text-label-sm" title={host}>
-        {target.title === "Preview" ? host : target.title}
-        {!onCollapse && target.title !== "Preview" && (
+        {title === "Preview" ? host : title}
+        {!onCollapse && title !== "Preview" && host && (
           <span className="text-muted-foreground"> · {host}</span>
         )}
       </span>
@@ -111,22 +115,28 @@ export function PreviewToolbar({
                 <AppWindow /> Pop out with Markup
               </ActionMenuItem>
             )}
-            <ActionMenuItem
-              className="flex items-center gap-2 text-foreground"
-              onSelect={() =>
-                window.open(target.url, "_blank", "noopener,noreferrer")
-              }
-            >
-              <ExternalLink /> Open site in new tab
-            </ActionMenuItem>
-            <ActionMenuSeparator />
-            <ActionMenuItem
-              className="flex items-center gap-2 text-foreground disabled-state"
-              onSelect={onReload}
-              disabled={busy || editing}
-            >
-              <RotateCw /> Reload preview
-            </ActionMenuItem>
+            {openUrl && (
+              <ActionMenuItem
+                className="flex items-center gap-2 text-foreground"
+                onSelect={() =>
+                  window.open(openUrl, "_blank", "noopener,noreferrer")
+                }
+              >
+                <ExternalLink /> Open site in new tab
+              </ActionMenuItem>
+            )}
+            {canReload && (
+              <>
+                <ActionMenuSeparator />
+                <ActionMenuItem
+                  className="flex items-center gap-2 text-foreground disabled-state"
+                  onSelect={onReload}
+                  disabled={busy || editing}
+                >
+                  <RotateCw /> Reload preview
+                </ActionMenuItem>
+              </>
+            )}
             <ActionMenuItem
               className="flex items-center gap-2 disabled-state"
               disabled={busy}
@@ -153,26 +163,30 @@ export function PreviewToolbar({
           )}
           {!collapsed && (
             <>
-              <Hint label="Open site in a new tab">
-                <Button variant="ghost" size="sm" asChild>
-                  <a
-                    href={target.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="Open site in a new tab"
-                  >
-                    <ExternalLink /> Open site
-                  </a>
-                </Button>
-              </Hint>
-              <IconButton
-                size="icon-sm"
-                label="Reload preview"
-                disabled={busy || editing}
-                onClick={onReload}
-              >
-                <RotateCw />
-              </IconButton>
+              {openUrl && (
+                <Hint label="Open site in a new tab">
+                  <Button variant="ghost" size="sm" asChild>
+                    <a
+                      href={openUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Open site in a new tab"
+                    >
+                      <ExternalLink /> Open site
+                    </a>
+                  </Button>
+                </Hint>
+              )}
+              {canReload && (
+                <IconButton
+                  size="icon-sm"
+                  label="Reload preview"
+                  disabled={busy || editing}
+                  onClick={onReload}
+                >
+                  <RotateCw />
+                </IconButton>
+              )}
             </>
           )}
           <IconButton

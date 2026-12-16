@@ -82,7 +82,7 @@ export function PreviewWorkspace({
     >
       {target && (
         <section
-          key={JSON.stringify([target.agentId, target.url])}
+          key={target.previewId}
           aria-label="Live preview"
           className={cn(
             "relative m-2 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-primary/line-strong bg-primary/tint",

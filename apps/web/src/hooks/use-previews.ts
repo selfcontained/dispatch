@@ -1,0 +1,285 @@
+/**
+ * Dispatch-managed previews: authoritative metadata (non-waking, batched),
+ * the waking session a pane loads its frame from, and the cache updates the
+ * event stream applies to both.
+ */
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import {
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
+import {
+  isPreviewId,
+  type PreviewBatchResponse,
+  type PreviewMetadata,
+  type PreviewSessionResponse,
+  type PreviewUiEvent,
+} from "@dispatch/shared";
+import { api } from "@/lib/api";
+
+export const PREVIEW_QUERY_PREFIX = ["preview"] as const;
+export const PREVIEW_SESSION_QUERY_PREFIX = ["preview-session"] as const;
+/** The last proxy answer this tab saw, shared by every preview card. */
+export const PREVIEW_PROXY_QUERY_KEY = ["preview-proxy"] as const;
+
+export const previewQueryKey = (id: string) =>
+  [...PREVIEW_QUERY_PREFIX, id] as const;
+export const previewSessionQueryKey = (id: string) =>
+  [...PREVIEW_SESSION_QUERY_PREFIX, id] as const;
+
+/** The batch route answers at most this many ids. */
+const BATCH_MAX = 50;
+
+type Waiter = {
+  resolve: (preview: PreviewMetadata | null) => void;
+  reject: (error: unknown) => void;
+};
+let pending = new Map<string, Waiter[]>();
+let scheduled = false;
+
+async function flush() {
+  scheduled = false;
+  const batch = pending;
+  pending = new Map();
+  const ids = [...batch.keys()];
+  for (let start = 0; start < ids.length; start += BATCH_MAX) {
+    const chunk = ids.slice(start, start + BATCH_MAX);
+    try {
+      const { previews } = await api<PreviewBatchResponse>(
+        `/api/v1/previews?ids=${chunk.map(encodeURIComponent).join(",")}`
+      );
+      // Unknown, invalid or hidden ids are omitted: none of them can be shown.
+      for (const id of chunk)
+        for (const waiter of batch.get(id)!)
+          waiter.resolve(previews[id] ?? null);
+    } catch (error) {
+      for (const id of chunk)
+        for (const waiter of batch.get(id)!) waiter.reject(error);
+    }
+  }
+}
+
+/** Every card on screen shares one non-waking read per tick. */
+export function loadPreview(id: string): Promise<PreviewMetadata | null> {
+  return new Promise((resolve, reject) => {
+    const waiters = pending.get(id) ?? [];
+    waiters.push({ resolve, reject });
+    pending.set(id, waiters);
+    if (!scheduled) {
+      scheduled = true;
+      queueMicrotask(() => void flush());
+    }
+  });
+}
+
+/** Live metadata for a preview; `null` once it can no longer be shown. */
+export function usePreview(
+  id: string | undefined,
+  options: { refetchInterval?: number } = {}
+) {
+  return useQuery({
+    queryKey: previewQueryKey(id ?? ""),
+    queryFn: () => loadPreview(id!),
+    enabled: isPreviewId(id),
+    staleTime: 30_000,
+    refetchInterval: options.refetchInterval,
+  });
+}
+
+export type PreviewProxyState = {
+  available: boolean;
+  reason?: string;
+};
+
+/**
+ * Wakes the preview and returns where its frame lives. Only explicit
+ * actions (mount, Retry, Reload) and recovery from an offline runner
+ * refetch it, so a loaded frame never reloads behind the user's back.
+ */
+export function usePreviewSession(id: string) {
+  const client = useQueryClient();
+  return useQuery({
+    queryKey: previewSessionQueryKey(id),
+    queryFn: async ({ signal }) => {
+      const session = await api<PreviewSessionResponse>(
+        `/api/v1/previews/${encodeURIComponent(id)}/session`,
+        { method: "POST", signal }
+      );
+      client.setQueryData(previewQueryKey(id), session.preview);
+      if (session.status === "ready")
+        client.setQueryData<PreviewProxyState>(PREVIEW_PROXY_QUERY_KEY, {
+          available: true,
+        });
+      else if (session.status === "proxy_unavailable")
+        client.setQueryData<PreviewProxyState>(PREVIEW_PROXY_QUERY_KEY, {
+          available: false,
+          reason: session.reason,
+        });
+      return session;
+    },
+    enabled: isPreviewId(id),
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+}
+
+/** Whether `openUrl` would only reach the same unavailable proxy. */
+export function usePreviewProxyUnavailable(): boolean {
+  const { data } = useQuery<PreviewProxyState | null>({
+    queryKey: PREVIEW_PROXY_QUERY_KEY,
+    queryFn: () => null,
+    enabled: false,
+    staleTime: Infinity,
+  });
+  return data?.available === false;
+}
+
+function closedMetadata(preview: PreviewMetadata): PreviewMetadata {
+  return preview.status === "closed"
+    ? preview
+    : {
+        ...preview,
+        status: "closed",
+        closedAt: preview.closedAt ?? new Date().toISOString(),
+      };
+}
+
+export function applyPreviewUpdated(
+  client: QueryClient,
+  preview: PreviewMetadata
+): void {
+  client.setQueryData(previewQueryKey(preview.id), preview);
+  client.setQueryData<PreviewSessionResponse>(
+    previewSessionQueryKey(preview.id),
+    (old) =>
+      !old
+        ? old
+        : preview.status === "closed"
+          ? { status: "closed", preview }
+          : { ...old, preview }
+  );
+  void client.invalidateQueries({
+    queryKey: ["agent-preview", preview.agentId],
+  });
+}
+
+export function applyPreviewClosed(
+  client: QueryClient,
+  previewId: string,
+  agentId: string
+): void {
+  const known = client.getQueryData<PreviewMetadata | null>(
+    previewQueryKey(previewId)
+  );
+  if (known)
+    client.setQueryData(previewQueryKey(previewId), closedMetadata(known));
+  else
+    void client.invalidateQueries({
+      queryKey: previewQueryKey(previewId),
+      exact: true,
+    });
+  client.setQueryData<PreviewSessionResponse>(
+    previewSessionQueryKey(previewId),
+    (old) =>
+      old ? { status: "closed", preview: closedMetadata(old.preview) } : old
+  );
+  void client.invalidateQueries({ queryKey: ["agent-preview", agentId] });
+}
+
+export function applyPreviewEvent(
+  client: QueryClient,
+  event: PreviewUiEvent
+): void {
+  if (event.type === "preview.updated")
+    applyPreviewUpdated(client, event.preview);
+  else applyPreviewClosed(client, event.previewId, event.agentId);
+}
+
+const RECOVERABLE: ReadonlySet<string> = new Set([
+  "runner_offline",
+  "runner_upgrade_required",
+]);
+
+/**
+ * After a reconnect or a runner change: re-read metadata, and wake again
+ * any pane waiting on its runner. A ready frame is left alone.
+ */
+export function refreshPreviews(client: QueryClient): void {
+  void client.invalidateQueries({ queryKey: PREVIEW_QUERY_PREFIX });
+  void client.invalidateQueries({
+    queryKey: PREVIEW_SESSION_QUERY_PREFIX,
+    predicate: (query) => {
+      const data = query.state.data as PreviewSessionResponse | undefined;
+      return !!data && RECOVERABLE.has(data.status);
+    },
+  });
+}
+
+// A pop-out window has no event stream of its own; the dashboard relays
+// preview lifecycle events to it.
+const CHANNEL = "dispatch:previews";
+
+export function broadcastPreviewEvent(event: PreviewUiEvent): void {
+  if (typeof BroadcastChannel === "undefined") return;
+  try {
+    const channel = new BroadcastChannel(CHANNEL);
+    channel.postMessage(event);
+    channel.close();
+  } catch {
+    // Relaying is best effort; the window also polls.
+  }
+}
+
+function isPreviewEvent(value: unknown): value is PreviewUiEvent {
+  const event = value as Partial<PreviewUiEvent> | null;
+  if (event?.type === "preview.updated")
+    return isPreviewId((event as { preview?: { id?: unknown } }).preview?.id);
+  if (event?.type === "preview.closed")
+    return (
+      isPreviewId((event as { previewId?: unknown }).previewId) &&
+      typeof (event as { agentId?: unknown }).agentId === "string"
+    );
+  return false;
+}
+
+export function usePreviewEventRelay(): void {
+  const client = useQueryClient();
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(CHANNEL);
+    channel.onmessage = ({ data }) => {
+      if (isPreviewEvent(data)) applyPreviewEvent(client, data);
+    };
+    return () => channel.close();
+  }, [client]);
+}
+
+function closedSignature(client: QueryClient): string {
+  const ids: string[] = [];
+  for (const query of client
+    .getQueryCache()
+    .findAll({ queryKey: PREVIEW_QUERY_PREFIX })) {
+    if (query.state.status !== "success") continue;
+    const data = query.state.data as PreviewMetadata | null;
+    if (data === null || data.status === "closed")
+      ids.push(String(query.queryKey[1]));
+  }
+  return ids.sort().join(",");
+}
+
+/** Preview ids this tab knows are closed or gone. */
+export function useClosedPreviewIds(): ReadonlySet<string> {
+  const client = useQueryClient();
+  const signature = useSyncExternalStore(
+    (onChange) => client.getQueryCache().subscribe(onChange),
+    () => closedSignature(client)
+  );
+  return useMemo(
+    () => new Set(signature ? signature.split(",") : []),
+    [signature]
+  );
+}

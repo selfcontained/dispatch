@@ -738,6 +738,116 @@ describe("typed inbox resources", () => {
   });
 });
 
+describe("managed preview resources", () => {
+  const managed = (
+    id: string,
+    previewId: string,
+    minute: number,
+    extra: Record<string, unknown> = {}
+  ) =>
+    block({
+      id,
+      streamId: ROOT,
+      author: { kind: "agent", agentId: ROOT },
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString(),
+      attachments: [
+        {
+          type: "preview",
+          previewId,
+          port: 3000,
+          path: "/",
+          runnerLabel: null,
+          // Two previews may share a display URL; only the id is identity.
+          openUrl: `/api/v1/previews/${previewId}/open`,
+          url: "/api/v1/previews/shared/open",
+          title: id,
+          ...extra,
+        },
+      ],
+    });
+
+  it("dedups by previewId, not by URL", () => {
+    const inbox = deriveInbox(
+      [],
+      ROOT,
+      ROOT,
+      [],
+      [
+        managed("newer", "prv_fixture0101", 2),
+        managed("older-same", "prv_fixture0101", 1),
+        managed("other", "prv_fixture0102", 0, {
+          openUrl: "/api/v1/previews/prv_fixture0101/open",
+        }),
+      ]
+    );
+    expect(inbox.links.map((link) => [link.blockId, link.previewId])).toEqual([
+      ["newer", "prv_fixture0101"],
+      ["other", "prv_fixture0102"],
+    ]);
+  });
+
+  it("drops snapshot-closed and live-closed previews before the resource limit", () => {
+    const posts = Array.from({ length: 10 }, (_, i) =>
+      managed(`p${i}`, `prv_fixture02${i}0`, i)
+    );
+    posts.push(
+      managed("closed-snapshot", "prv_fixture0299", 20, { status: "closed" })
+    );
+    const closed = new Set(["prv_fixture0290", "prv_fixture0280"]);
+    const inbox = deriveInbox([], ROOT, ROOT, [], posts, [], true, closed);
+    expect(inbox.links.map((link) => link.blockId)).toEqual([
+      "p7",
+      "p6",
+      "p5",
+      "p4",
+      "p3",
+      "p2",
+      "p1",
+      "p0",
+    ]);
+  });
+
+  it("removes a card once the tab learns its preview closed", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => {}))
+    );
+    const client = new QueryClient();
+    client.setQueryData<Agent[]>(
+      ["agents"],
+      [{ id: ROOT, parentAgentId: null } as Agent]
+    );
+    client.setQueryData(["stream", ROOT], {
+      pageParams: [undefined],
+      pages: [
+        {
+          entries: [blockEntry(managed("live", "prv_fixture0301", 0))],
+          hasMore: false,
+          nextCursor: null,
+          unreadCount: 0,
+        },
+      ],
+    });
+    const { result } = renderHook(() => useInbox(ROOT), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client }, children),
+    });
+    expect(result.current.links.map((link) => link.previewId)).toEqual([
+      "prv_fixture0301",
+    ]);
+    await act(async () => {
+      client.setQueryData(["preview", "prv_fixture0301"], {
+        id: "prv_fixture0301",
+        status: "closed",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(result.current.links).toEqual([]);
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+});
+
 describe("review history merging", () => {
   it("retains more than twelve reviews and uses the newest duplicate state", () => {
     const reviews = Array.from({ length: 30 }, (_, i) =>

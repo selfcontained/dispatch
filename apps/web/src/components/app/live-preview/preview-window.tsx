@@ -2,27 +2,36 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Navigate } from "react-router-dom";
 import { agentListQuery } from "@/hooks/use-agents";
+import { usePreview, usePreviewEventRelay } from "@/hooks/use-previews";
 import { useTheme } from "@/hooks/use-theme";
 import { PreviewPane } from "./preview-pane";
 import { windowPreview } from "./window";
 
+// This window is independent of the dashboard's event stream: it polls,
+// and takes preview events the dashboard relays.
+const POLL_MS = 30_000;
+
 export function PreviewWindow() {
   useTheme();
+  usePreviewEventRelay();
   const [target] = useState(windowPreview);
   const { data: agent } = useQuery({
     ...agentListQuery,
     enabled: !!target,
-    // This window is independent of the dashboard's event stream.
-    refetchInterval: 30_000,
+    refetchInterval: POLL_MS,
     select: (agents) => agents.find((a) => a.id === target?.agentId),
   });
+  const { data: preview } = usePreview(target?.previewId, {
+    refetchInterval: POLL_MS,
+  });
+  const title = preview?.title ?? target?.title;
   useEffect(() => {
     const previous = document.title;
-    if (target) document.title = `${target.title} · Dispatch preview`;
+    if (title) document.title = `${title} · Dispatch preview`;
     return () => {
       document.title = previous;
     };
-  }, [target]);
+  }, [title]);
 
   if (!target) return <Navigate to="/agents" replace />;
   return (

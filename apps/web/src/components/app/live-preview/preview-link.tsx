@@ -1,45 +1,63 @@
 import { Check, Copy, ExternalLink, Monitor, X } from "lucide-react";
+import { isPreviewId, previewOpenUrl } from "@dispatch/shared";
+import { Badge } from "@/components/ui/badge";
 import { IconButton } from "@/components/ui/icon-button";
 import { RowButton } from "@/components/ui/row-button";
 import { Hint } from "@/components/ui/tooltip";
 import { useCopyText } from "@/hooks/use-copy";
+import { usePreview, usePreviewProxyUnavailable } from "@/hooks/use-previews";
 import { cn } from "@/lib/utils";
-import { previewUrl, useOpenPreview } from "./target";
+import { useOpenPreview } from "./target";
 
+/** A managed preview's card: live status from the batch read and SSE. */
 export function PreviewLink({
   agentId,
-  href,
+  previewId,
   title,
+  openUrl,
+  status,
   onOpen,
   onDismiss,
   testId,
   placement,
 }: {
   agentId?: string;
-  href: string;
+  previewId: string;
+  /** Snapshot values from the post, until live metadata arrives. */
   title?: string;
+  openUrl?: string;
+  status?: "open" | "closed";
   onOpen?: () => void;
   onDismiss?: () => void;
   testId?: string;
   placement: "sidebar" | "chat" | "resources";
 }) {
-  const open = useOpenPreview(agentId, href, title);
+  const { data: live } = usePreview(previewId);
+  const proxyUnavailable = usePreviewProxyUnavailable();
   const [copied, copy] = useCopyText();
-  const url = previewUrl(href);
-  if (!url) return null;
-  const name = title || url.host;
+  // An id the batch read omits is gone (pruned or never visible).
+  const closed = live === null || (live?.status ?? status) === "closed";
+  const name = live?.title || title || "Preview";
+  const href = live?.openUrl ?? openUrl ?? previewOpenUrl(previewId);
+  const open = useOpenPreview(closed ? undefined : agentId, previewId, name);
+  const canOpenTab = !closed && !proxyUnavailable;
+  if (!isPreviewId(previewId)) return null;
   const sidebar = placement === "sidebar";
   const label = (
     <>
       <Monitor
         aria-hidden="true"
-        className="size-icon-md shrink-0 text-primary"
+        className={cn(
+          "size-icon-md shrink-0",
+          closed ? "text-muted-foreground" : "text-primary"
+        )}
       />
       <span className="truncate">{name}</span>
     </>
   );
   const titleClass = cn(
-    "flex min-w-0 flex-1 items-center text-body-sm text-foreground",
+    "flex min-w-0 flex-1 items-center text-body-sm",
+    closed ? "text-muted-foreground" : "text-foreground",
     sidebar
       ? "min-h-7 gap-3 font-mono text-label-sm"
       : "min-h-9 gap-2 font-medium",
@@ -50,6 +68,7 @@ export function PreviewLink({
     <div
       data-testid={testId}
       data-agent-control="true"
+      data-preview-status={closed ? "closed" : "open"}
       role="group"
       aria-label={name}
       onClick={(event) => event.stopPropagation()}
@@ -76,11 +95,11 @@ export function PreviewLink({
             {label}
           </RowButton>
         </Hint>
-      ) : (
+      ) : canOpenTab ? (
         <a
           href={href}
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
           aria-label={`Open site in a new tab · ${name}`}
           className={cn(
             titleClass,
@@ -90,30 +109,46 @@ export function PreviewLink({
           {label}
           <ExternalLink className="size-icon-sm shrink-0 text-muted-foreground" />
         </a>
+      ) : (
+        <span className={titleClass}>
+          {label}
+          {closed && (
+            <Badge size="sm" className="ml-1">
+              Closed
+            </Badge>
+          )}
+        </span>
       )}
-      {placement === "chat" && (
-        <span aria-hidden="true" className="mr-1 h-4 border-l border-border" />
+      {!closed && (
+        <>
+          {placement === "chat" && (
+            <span
+              aria-hidden="true"
+              className="mr-1 h-4 border-l border-border"
+            />
+          )}
+          {open && canOpenTab && (
+            <IconButton
+              asChild
+              size="icon-sm"
+              label="Open site in a new tab"
+              tooltip="Open site in a new tab"
+            >
+              <a href={href} target="_blank" rel="noopener noreferrer">
+                <ExternalLink />
+              </a>
+            </IconButton>
+          )}
+          <IconButton
+            size="icon-sm"
+            tone={copied ? "success" : "neutral"}
+            label={copied ? "Copied" : "Copy link"}
+            onClick={() => copy(new URL(href, window.location.origin).href)}
+          >
+            {copied ? <Check /> : <Copy />}
+          </IconButton>
+        </>
       )}
-      {open && (
-        <IconButton
-          asChild
-          size="icon-sm"
-          label="Open site in a new tab"
-          tooltip={`Open site · ${url.host}`}
-        >
-          <a href={href} target="_blank" rel="noreferrer">
-            <ExternalLink />
-          </a>
-        </IconButton>
-      )}
-      <IconButton
-        size="icon-sm"
-        tone={copied ? "success" : "neutral"}
-        label={copied ? "Copied" : "Copy link"}
-        onClick={() => copy(href.startsWith("/") ? url.href : href)}
-      >
-        {copied ? <Check /> : <Copy />}
-      </IconButton>
       {onDismiss && (
         <IconButton
           size="icon-sm"

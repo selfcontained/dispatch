@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Card,
   CardHeader,
@@ -11,6 +11,11 @@ import { Button } from "@/components/ui/button";
 import { useAuthContext } from "@/contexts/auth-context";
 import { Field } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  isPreviewOpenPath,
+  navigateDocument,
+  safeNextPath,
+} from "@/lib/navigate-document";
 
 type LoginPageProps = {
   onAuthenticated: () => void;
@@ -124,13 +129,50 @@ export function LoginPage({ onAuthenticated }: LoginPageProps): JSX.Element {
   );
 }
 
-/** Route wrapper for LoginPage — redirects to / if already authenticated. */
+/** Where to go after signing in: a validated same-app `next`, else home. */
+function useReturnTo() {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const next = safeNextPath(params.get("next"));
+  // A preview open is a server route; anything else under /api is not a page.
+  const target: { kind: "document" | "app"; path: string } =
+    next && isPreviewOpenPath(next)
+      ? { kind: "document", path: next }
+      : next && !next.startsWith("/api/")
+        ? { kind: "app", path: next }
+        : { kind: "app", path: "/" };
+  return {
+    target,
+    go() {
+      if (target.kind === "document") navigateDocument(target.path);
+      else navigate(target.path, { replace: true });
+    },
+  };
+}
+
+function ReturnWhenSignedIn({ go }: { go: () => void }): JSX.Element {
+  const went = useRef(false);
+  useEffect(() => {
+    if (went.current) return;
+    went.current = true;
+    go();
+  }, [go]);
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-background text-muted-foreground">
+      <Spinner label="Loading" className="size-icon-lg" />
+    </div>
+  );
+}
+
+/** Route wrapper for LoginPage — returns to `next` once authenticated. */
 export function LoginRoute(): JSX.Element {
   const { authState, handleAuthenticated } = useAuthContext();
-  const navigate = useNavigate();
+  const returnTo = useReturnTo();
 
   if (authState === "authenticated") {
-    return <Navigate to="/" replace />;
+    if (returnTo.target.kind === "app")
+      return <Navigate to={returnTo.target.path} replace />;
+    return <ReturnWhenSignedIn go={returnTo.go} />;
   }
 
   if (authState === "loading") {
@@ -144,8 +186,9 @@ export function LoginRoute(): JSX.Element {
   return (
     <LoginPage
       onAuthenticated={() => {
-        handleAuthenticated();
-        navigate("/", { replace: true });
+        // A full navigation reloads the app anyway: skip the state change.
+        if (returnTo.target.kind === "app") handleAuthenticated();
+        returnTo.go();
       }}
     />
   );
