@@ -48,6 +48,8 @@ export const runnerDescription = object({
       })
     ),
     selfUpdate: optional(selfUpdateCapability),
+    /** `port.connect` and its data carrier, by frame protocol version. */
+    previewTunnel: optional(object({ version: integer })),
     localMcp: optional(boolean),
     repositoryPicker: optional(boolean),
     /** Explicit filesystem path targets for checkout views and git.context.

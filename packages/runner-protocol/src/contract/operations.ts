@@ -104,6 +104,8 @@ const execOptions = {
 /** A program and its leading arguments. */
 const program = object({ path: string, args: optional(array(string)) });
 const engineEvent = union(engineProgress, engineComplete);
+/** The process that owns a listening socket, by pid and kernel start time. */
+const processLease = object({ pid: integer, startTime: string });
 const loginOp = <
   const R extends typeof repeatSafe | typeof none | ReturnType<typeof key>,
 >(
@@ -1062,17 +1064,42 @@ export const operations = {
     capability: "baseline",
   }),
 
-  /* Ports */
+  /* Ports (optional `previewTunnel` capability) */
+  /**
+   * Grant one byte stream to a loopback listener owned by the session's
+   * processes. The caller presents `token` on a separate data carrier; the
+   * grant expires unused after 15 seconds and is consumed once.
+   */
   "port.connect": op({
     scope: "session",
-    kind: "open",
-    request: object({ ...session, port: integer }),
-    response: empty,
-    errors: ["not_found"],
+    kind: "call",
+    request: object({
+      ...session,
+      /** Opaque, single-use; never logged. */
+      token: string,
+      /** A numeric loopback literal (`localhost` is read as 127.0.0.1). */
+      host: string,
+      port: integer,
+      /** The listener this caller pinned earlier; refused if it changed. */
+      expectedLease: optional(nullable(processLease)),
+    }),
+    response: object({ accepted: literal(true), lease: processLease }),
+    errors: ["forbidden", "busy", "unsupported", "not_found"],
     retry: none,
     timeout: "default",
-    capability: "baseline",
-    channel: { toRunner: "bytes", fromRunner: "bytes" },
+    capability: "previewTunnel",
+    cancellable: true,
+  }),
+  /** End a pending or established grant; unknown tokens are already ended. */
+  "port.cancel": op({
+    scope: "runner",
+    kind: "call",
+    request: object({ token: string }),
+    response: object({ cancelled: boolean }),
+    errors: [],
+    retry: repeatSafe,
+    timeout: "default",
+    capability: "previewTunnel",
   }),
 
   /* Updates (optional `selfUpdate` capability) */

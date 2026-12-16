@@ -18,8 +18,8 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const table = Object.entries(operations as Record<string, OperationSpec>);
 
 describe("operation table (E4)", () => {
-  it("has 74 operations including non-destructive session cleanup", () => {
-    expect(table).toHaveLength(74);
+  it("has 75 operations including non-destructive session cleanup", () => {
+    expect(table).toHaveLength(75);
   });
 
   it.each(table)("%s is complete", (name, spec) => {
@@ -29,7 +29,9 @@ describe("operation table (E4)", () => {
       expect(schema.shape).toBeDefined();
     }
     expect(["runner", "session"]).toContain(spec.scope);
-    expect(["baseline", "selfUpdate"]).toContain(spec.capability);
+    expect(["baseline", "selfUpdate", "previewTunnel"]).toContain(
+      spec.capability
+    );
     expect(["default", "long", "request"]).toContain(spec.timeout);
     expect(new Set(spec.errors).size).toBe(spec.errors.length);
     for (const code of spec.errors) {
@@ -96,9 +98,11 @@ describe("operation table (E4)", () => {
     expect(launch.check({ ...request, env: { FOO: 1 } })).toBe(false);
   });
 
-  it("only selfUpdate is optional", () => {
+  it("only ports and selfUpdate are optional", () => {
     const optional = table.filter(([, spec]) => spec.capability !== "baseline");
     expect(optional.map(([name]) => name)).toEqual([
+      "port.connect",
+      "port.cancel",
       "update.offer",
       "update.fence",
       "update.activate",

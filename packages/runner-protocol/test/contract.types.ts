@@ -31,7 +31,6 @@ export type OpenOps = Assert<
     | "session.attach"
     | "terminal.open"
     | "checkout.watch"
-    | "port.connect"
   >
 >;
 export type LaunchIsCall = Assert<
@@ -83,8 +82,11 @@ export type CallerWritesClient = Assert<
 export type OpenReadsHost = Assert<
   Equal<Parameters<Parameters<AttachOpen["onData"]>[0]>[0], HostMessage>
 >;
-export type PortIsBytes = Assert<
-  Equal<Parameters<CallerChannel<"port.connect">["write"]>[0], Uint8Array>
+export type PortConnectIsCall = Assert<
+  Equal<
+    Res<"port.connect">,
+    { accepted: true; lease: { pid: number; startTime: string } }
+  >
 >;
 export type EventHasNoSession = Assert<
   "agentId" extends keyof Extract<HostMessage, { type: "event" }>["event"]

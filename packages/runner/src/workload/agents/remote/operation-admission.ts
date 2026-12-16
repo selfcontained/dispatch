@@ -22,6 +22,7 @@ const exempt = new Set<OpName>([
   "update.activate",
   "update.confirm",
   "update.cancel",
+  "port.cancel",
 ]);
 
 /** Same drain budget as the workload operation this replaces. */
