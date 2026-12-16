@@ -14,6 +14,8 @@ import { type IdeType } from "./ide-types";
 export { type CenterTab } from "./center-tabs";
 
 type AtomWithLocalStorageOptions<T> = {
+  /** Disable live cross-tab replacement for tab-owned editable snapshots. */
+  syncAcrossTabs?: boolean;
   /** Accept a plain string written by an older preference implementation. */
   legacyRawString?: boolean;
   /**
@@ -28,7 +30,7 @@ type AtomWithLocalStorageOptions<T> = {
    * holds the value as set; only storage (and so other tabs, and the next
    * reload) sees the snapshot. Defaults to `JSON.stringify`.
    */
-  serialize?: (value: T) => string;
+  serialize?: (value: T, previous: T) => string;
 };
 
 export function atomWithLocalStorage<T>(
@@ -79,7 +81,8 @@ export function atomWithLocalStorage<T>(
   // (`storage` only fires for changes from *other* tabs, so there's no
   // self-echo to worry about.)
   baseAtom.onMount = (setSelf) => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || options.syncAcrossTabs === false)
+      return;
     const handle = (event: StorageEvent) => {
       if (event.key !== key) return;
       if (event.newValue === null) {
@@ -98,7 +101,12 @@ export function atomWithLocalStorage<T>(
 
   const derivedAtom = atom(
     (get) => get(baseAtom),
-    (_get, set, update: T | ((prev: T) => T)) => {
+    (
+      _get,
+      set,
+      update: T | ((prev: T) => T),
+      writeOptions?: { persist?: boolean }
+    ) => {
       const prevValue = _get(baseAtom);
       const nextValue =
         typeof update === "function"
@@ -110,8 +118,9 @@ export function atomWithLocalStorage<T>(
       // would fire a `storage` event there and clobber it with stale data.
       if (Object.is(nextValue, prevValue)) return;
       set(baseAtom, nextValue);
+      if (writeOptions?.persist === false) return;
       try {
-        window.localStorage.setItem(key, serialize(nextValue));
+        window.localStorage.setItem(key, serialize(nextValue, prevValue));
       } catch {
         // Quota exceeded, storage disabled, or a serializer bug: the
         // in-memory value is already set and stays the truth for this
@@ -587,6 +596,8 @@ export const chatDraftAtomFamily = atomFamily((agentId: string) =>
     `${CHAT_DRAFT_STORAGE_PREFIX}${agentId}`,
     EMPTY_CHAT_DRAFT,
     {
+      // Persist for reload, but another tab must never replace this editor.
+      syncAcrossTabs: false,
       validate: isChatComposerDraft,
       serialize: (draft) => JSON.stringify(fitChatDraft(draft)),
     }
@@ -642,16 +653,33 @@ export const chatPendingDraftsAtomFamily = atomFamily((agentId: string) =>
     `${CHAT_PENDING_DRAFT_STORAGE_PREFIX}${agentId}`,
     {},
     {
+      // Recovery belongs to this tab; reload reads persisted orphan copies.
+      syncAcrossTabs: false,
       validate: isPendingChatDrafts,
-      serialize: (pending) =>
-        JSON.stringify(
-          Object.fromEntries(
-            Object.entries(pending).map(([id, draft]) => [
-              id,
-              draft ? fitChatDraft(draft) : null,
-            ])
-          )
-        ),
+      serialize: (pending, previous) => {
+        // Tabs own separate views, but the recovery journal must retain
+        // every tab's outstanding posts. Persist only this tab's changes.
+        const raw = window.localStorage.getItem(
+          `${CHAT_PENDING_DRAFT_STORAGE_PREFIX}${agentId}`
+        );
+        let stored: unknown = {};
+        try {
+          stored = raw ? JSON.parse(raw) : {};
+        } catch {
+          // Replace a malformed journal rather than losing the recovery copy.
+        }
+        const merged: PendingChatDrafts = isPendingChatDrafts(stored)
+          ? { ...stored }
+          : {};
+        for (const id of Object.keys(previous)) {
+          if (!(id in pending)) delete merged[id];
+        }
+        for (const [id, draft] of Object.entries(pending)) {
+          if (draft !== previous[id])
+            merged[id] = draft ? fitChatDraft(draft) : null;
+        }
+        return JSON.stringify(merged);
+      },
     }
   )
 );

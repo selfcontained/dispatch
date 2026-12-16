@@ -64,17 +64,21 @@ export async function withChatPostLock(
 /** Reload/close releases the send's browser lock, allowing recovery on mount. */
 export async function recoverChatPost(
   id: string,
-  restore: () => void
+  restore: () => void,
+  agentId: string | null = null
 ): Promise<void> {
   if (activePosts.has(id)) return;
   if (typeof navigator !== "undefined" && navigator.locks) {
-    await navigator.locks.request(
-      lockName(id),
-      { ifAvailable: true },
-      (lock) => {
+    const locks = navigator.locks;
+    const recover = () =>
+      locks.request(lockName(id), { ifAvailable: true }, (lock) => {
         if (lock) restore();
-      }
-    );
+      });
+    if (agentId) {
+      await locks.request(`dispatch:chatRecovery:${agentId}`, {}, () =>
+        recover()
+      );
+    } else await recover();
     return;
   }
   restore();
@@ -130,4 +134,16 @@ export function readChatRecoveryState(
     }
   }
   return { pending: fallbackPending, draft: fallbackDraft };
+}
+
+/** Persist recovery separately: the live editor remains owned by its tab. */
+export function persistRecoveredChatDraft(
+  agentId: string | null,
+  draft: ChatComposerDraft
+): void {
+  if (!agentId || typeof window === "undefined") return;
+  window.localStorage.setItem(
+    CHAT_DRAFT_STORAGE_PREFIX + agentId,
+    JSON.stringify(fitChatDraft(draft))
+  );
 }
