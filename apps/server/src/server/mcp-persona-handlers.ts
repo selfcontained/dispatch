@@ -206,6 +206,12 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
       );
     const unknown = launchOutcomeUncertain(error);
     const hostStarted = launchHostStarted(error);
+    if (attempt.recoveryReceiptUnavailable) {
+      await report(
+        `${hostStarted ? "Assignment failed after host startup" : unknown ? "Startup outcome unknown" : "Startup failed"}. Retry skipped: recovery receipt unavailable.`
+      );
+      return;
+    }
     if (attempt.attempt === 1) {
       if (attempt.replaces) await ownerAnnouncements.get(attempt.replaces);
       await report(

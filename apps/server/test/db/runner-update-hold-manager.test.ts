@@ -19,7 +19,14 @@ import { withTestWorkspaceRunner } from "../helpers/test-workspace-runner.js";
  * Agents on other runners and local agents are untouched.
  */
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -623,6 +630,78 @@ describe("launches on a runner held for an update", () => {
     expect(create).not.toHaveBeenCalled();
     expect(finalRuntime.launch).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    { damaged: "missing", fails: false },
+    { damaged: "missing", fails: true },
+    { damaged: "json", fails: false },
+    { damaged: "permissions", fails: false },
+    { damaged: "json", fails: true },
+    { damaged: "permissions", fails: true },
+  ])(
+    "continues a valid held assignment after restart with $damaged receipt (startup fails: $fails)",
+    async ({ damaged, fails }) => {
+      const first = await openHolds();
+      const before = managerOn(first, spyRuntime());
+      const launcher = await before.createAgent({ ...OTHER });
+      await first.begin("r1", ATTEMPT);
+      const original = await before.createAgent(
+        { ...HELD, initialPrompt: "preserved assignment" },
+        { ownerReview: { ...OWNER_REVIEW, launcherId: launcher.id } }
+      );
+      await pool.query(
+        "UPDATE agents SET role = 'review', persona = 'runtime-owner', launched_by_agent_id = $2 WHERE id = $1",
+        [original.id, launcher.id]
+      );
+      first.close();
+      const receipt = path.join(
+        testConfig(dir).agentStateRoot,
+        "owner-review-attempts",
+        `${original.id}.json`
+      );
+      if (damaged === "missing") await rm(receipt);
+      else if (damaged === "json") await writeFile(receipt, "{ malformed");
+      else await chmod(receipt, 0o644);
+      const holds = await openHolds();
+      const runtime = spyRuntime();
+      if (fails)
+        runtime.launch.mockRejectedValueOnce(new Error("startup failed"));
+      const recovered = managerOn(holds, runtime);
+      const reported =
+        Promise.withResolvers<
+          import("../../src/agents/manager.js").OwnerReviewAttempt
+        >();
+      const report = vi.fn(
+        async (
+          _id: string,
+          _error: unknown,
+          attempt: import("../../src/agents/manager.js").OwnerReviewAttempt
+        ) => {
+          reported.resolve(attempt);
+        }
+      );
+      recovered.setOwnerReviewFailureHandler(report);
+      const create = vi.spyOn(recovered, "createAgent");
+      await holds.release("r1", ATTEMPT, "committed");
+      await work.get(holds)!.settled();
+      expect(runtime.launch).toHaveBeenCalledTimes(1);
+      expect(create).not.toHaveBeenCalled();
+      if (fails) {
+        expect(await statusOf(original.id)).toBe("error");
+        expect(await reported.promise).toMatchObject({
+          launcherId: launcher.id,
+          recoveryReceiptUnavailable: true,
+        });
+        expect(runtime.prompt).not.toHaveBeenCalled();
+      } else {
+        expect(await statusOf(original.id)).toBe("running");
+        expect(promptsFor(runtime, original.id)).toEqual([
+          "preserved assignment",
+        ]);
+        expect(report).not.toHaveBeenCalled();
+      }
+    }
+  );
 
   it("lets a stop during the hold cancel the launch", async () => {
     const holds = await openHolds();

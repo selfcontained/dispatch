@@ -938,11 +938,34 @@ export class AgentManager {
         if (launch.kind === "start" || !launch.create)
           return void (await this.startAgentClaimed(agentId, launchId));
         const create = launch.create;
-        const ownerReview = await readOwnerReviewAttempt(
-          this.config.agentStateRoot,
-          agentId,
-          launchId
-        );
+        let ownerReview: OwnerReviewAttempt | undefined;
+        try {
+          ownerReview = await readOwnerReviewAttempt(
+            this.config.agentStateRoot,
+            agentId,
+            launchId
+          );
+        } catch (error) {
+          this.logger.warn(
+            { err: error, agentId },
+            "Owner review receipt unavailable; continuing held assignment without retry"
+          );
+          this.ownerReviewAttempts.delete(agentId);
+        }
+        if (
+          !ownerReview &&
+          agent.role === "review" &&
+          agent.launchedByAgentId &&
+          agent.persona
+        ) {
+          ownerReview = {
+            launcherId: agent.launchedByAgentId,
+            persona: agent.persona,
+            expectedWorkspace: reviewerWorkspace(agent),
+            attempt: 0,
+            recoveryReceiptUnavailable: true,
+          };
+        }
         if (ownerReview) this.ownerReviewAttempts.set(agentId, ownerReview);
         await this.continueLaunch(agentId, {
           workspace: null,
