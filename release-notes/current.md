@@ -1,5 +1,6 @@
 ## What's Changed
-* Default new agents to standard speed and add optional speed to launch_agent by @selfcontained in https://github.com/selfcontained/dispatch/pull/1694
+* Keep background turns out of chat and default to compact progress by @selfcontained in https://github.com/selfcontained/dispatch/pull/1695
+* Add live agent previews with markup and batched feedback by @selfcontained in https://github.com/selfcontained/dispatch/pull/1696
 
 
-**Full Changelog**: https://github.com/selfcontained/dispatch/compare/v2.0.6...v2.0.7
+**Full Changelog**: https://github.com/selfcontained/dispatch/compare/v2.0.7...v2.1.0
