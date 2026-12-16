@@ -543,7 +543,7 @@ it("allows loopback HTTP previews on an HTTPS page and recovers on retry after a
   expect(button("Markup").hasAttribute("disabled")).toBe(false);
 });
 
-it("transitions to a clear failure state instead of spinning forever when load never fires", () => {
+it("transitions to a clear failure state on timeout while letting a slow frame still recover on load", () => {
   vi.useFakeTimers();
   try {
     render(
@@ -557,6 +557,7 @@ it("transitions to a clear failure state instead of spinning forever when load n
         />
       </QueryClientProvider>
     );
+    const frame = screen.getByTitle("Live preview of Shop");
     expect(screen.getByText("Loading preview…")).toBeTruthy();
 
     act(() => {
@@ -565,13 +566,23 @@ it("transitions to a clear failure state instead of spinning forever when load n
 
     expect(screen.getByText("Couldn’t load preview")).toBeTruthy();
     expect(screen.queryByText("Loading preview…")).toBeNull();
-    expect(screen.queryByTitle("Live preview of Shop")).toBeNull();
+    expect(frame.getAttribute("aria-hidden")).toBe("true");
+    expect(frame.getAttribute("tabindex")).toBe("-1");
+    expect(frame.className).toContain("invisible");
     expect(
       screen
         .getByRole("link", { name: "Open in a new tab" })
         .getAttribute("href")
     ).toBe(target.url);
     expect(button("Retry")).toBeTruthy();
+
+    // A slow cold-start server finishing after the timeout still recovers.
+    fireEvent.load(frame);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(frame.getAttribute("aria-hidden")).toBeNull();
+    expect(frame.getAttribute("tabindex")).toBe("0");
+    expect(frame.className).not.toContain("invisible");
+    expect(button("Markup").hasAttribute("disabled")).toBe(false);
   } finally {
     vi.useRealTimers();
   }

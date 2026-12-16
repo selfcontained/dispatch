@@ -185,7 +185,7 @@ export function PreviewPane({
   const [reload, setReload] = useState(0);
   const [frameLoad, setFrameLoad] = useState<{
     key: number;
-    status: "ready" | "failed";
+    status: "ready" | "error" | "timeout";
   } | null>(null);
   const [markup, setMarkup] = useState(false);
   const [inspecting, setInspecting] = useState(false);
@@ -200,11 +200,15 @@ export function PreviewPane({
   const [blocked, setBlocked] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
 
+  const currentLoad = frameLoad?.key === reload ? frameLoad.status : null;
   const state: "loading" | "ready" | "failed" = blockedMixedContent
     ? "failed"
-    : frameLoad?.key === reload
-      ? frameLoad.status
-      : "loading";
+    : currentLoad === "ready"
+      ? "ready"
+      : currentLoad === "error" || currentLoad === "timeout"
+        ? "failed"
+        : "loading";
+  const mountFrame = !blockedMixedContent && currentLoad !== "error";
   const failureReason: FailureReason | null =
     state === "failed"
       ? blockedMixedContent
@@ -226,7 +230,7 @@ export function PreviewPane({
 
   useEffect(() => {
     if (!frame) return;
-    const onError = () => setFrameLoad({ key: reload, status: "failed" });
+    const onError = () => setFrameLoad({ key: reload, status: "error" });
     frame.addEventListener("error", onError);
     return () => frame.removeEventListener("error", onError);
   }, [frame, reload]);
@@ -234,7 +238,7 @@ export function PreviewPane({
   useEffect(() => {
     if (state !== "loading") return;
     const timer = window.setTimeout(
-      () => setFrameLoad({ key: reload, status: "failed" }),
+      () => setFrameLoad({ key: reload, status: "timeout" }),
       PREVIEW_LOAD_TIMEOUT_MS
     );
     return () => window.clearTimeout(timer);
@@ -375,7 +379,7 @@ export function PreviewPane({
           collapsed && "hidden"
         )}
       >
-        {state !== "failed" && (
+        {mountFrame && (
           <iframe
             ref={setFrame}
             key={reload}
@@ -383,10 +387,12 @@ export function PreviewPane({
             title={`Live preview of ${target.title}`}
             referrerPolicy="no-referrer"
             sandbox="allow-scripts allow-same-origin allow-forms"
-            tabIndex={markup ? -1 : 0}
+            tabIndex={markup || state === "failed" ? -1 : 0}
+            aria-hidden={state === "failed" || undefined}
             className={cn(
               "h-full w-full border-0 transition-opacity duration-[180ms] ease-out motion-reduce:transition-none",
               state === "loading" && "opacity-0",
+              state === "failed" && "invisible pointer-events-none",
               markup && "pointer-events-none"
             )}
             onLoad={() => {
@@ -404,31 +410,37 @@ export function PreviewPane({
         {failureReason && (
           <div
             role="alert"
-            className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background p-4 text-center"
+            className="absolute inset-0 flex overflow-y-auto bg-background p-4 text-center"
           >
-            <MonitorOff
-              aria-hidden="true"
-              className="size-6 shrink-0 text-muted-foreground"
-            />
-            <div className="min-w-0 max-w-full space-y-0.5">
-              <p className="text-body-sm font-medium text-foreground">
-                {FAILURE_TITLES[failureReason]}
-              </p>
-              <p className="truncate font-mono text-label-sm text-muted-foreground">
-                {url.host}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button size="sm" variant="primary" asChild>
-                <a href={target.url} target="_blank" rel="noopener noreferrer">
-                  <ExternalLink /> Open in a new tab
-                </a>
-              </Button>
-              {!blockedMixedContent && (
-                <Button size="sm" variant="ghost" onClick={handleReload}>
-                  <RotateCw /> Retry
+            <div className="m-auto flex w-full max-w-full flex-col items-center gap-3">
+              <MonitorOff
+                aria-hidden="true"
+                className="size-6 shrink-0 text-muted-foreground"
+              />
+              <div className="min-w-0 max-w-full space-y-0.5">
+                <p className="text-body-sm font-medium text-foreground">
+                  {FAILURE_TITLES[failureReason]}
+                </p>
+                <p className="truncate font-mono text-label-sm text-muted-foreground">
+                  {url.host}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button size="sm" variant="primary" asChild>
+                  <a
+                    href={target.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <ExternalLink /> Open in a new tab
+                  </a>
                 </Button>
-              )}
+                {!blockedMixedContent && (
+                  <Button size="sm" variant="ghost" onClick={handleReload}>
+                    <RotateCw /> Retry
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
         )}
