@@ -210,6 +210,7 @@ it("retires markers after a keyboard scroll inside the frame and keeps the note 
   const scroller = doc.createElement("main");
   doc.append(scroller);
   await add(layer, "Check the totals");
+  expect(document.activeElement).toBe(button("Markup"));
   button("Edit note 1");
   fireEvent.keyDown(layer, { key: "Escape" });
   fireEvent.keyDown(scroller, { key: "PageDown" });

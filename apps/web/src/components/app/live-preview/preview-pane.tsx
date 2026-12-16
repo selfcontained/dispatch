@@ -199,6 +199,7 @@ export function PreviewPane({
   const [receipt, setReceipt] = useState("");
   const [blocked, setBlocked] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
+  const restoreToggleFocus = useRef(false);
 
   const currentLoad = frameLoad?.key === reload ? frameLoad.status : null;
   const state: "loading" | "ready" | "failed" = blockedMixedContent
@@ -286,7 +287,14 @@ export function PreviewPane({
     };
   }, [frame, markup, notes, view]);
 
+  useEffect(() => {
+    if (editor || !restoreToggleFocus.current) return;
+    restoreToggleFocus.current = false;
+    toggle.current?.focus();
+  }, [editor]);
+
   function edit(note: PreviewNote) {
+    restoreToggleFocus.current = false;
     setList(false);
     setEditor(note);
     setReceipt("");
@@ -297,8 +305,8 @@ export function PreviewPane({
       if (!next.length) setMessage("");
       send.reset();
     }
+    restoreToggleFocus.current = true;
     setEditor(null);
-    requestAnimationFrame(() => toggle.current?.focus());
   }
 
   const mobileToolbar = !!onCollapse || fullScreen;
