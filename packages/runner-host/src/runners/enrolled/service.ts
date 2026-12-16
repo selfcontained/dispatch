@@ -1018,6 +1018,11 @@ export class RemoteRunnerService {
     };
   }
 
+  /** The runner HTTPS listener's bound port, once it is listening. */
+  listenerPort(): number | undefined {
+    return this.listener ? this.port : undefined;
+  }
+
   /**
    * The listener origin as its client addressed it, which the install
    * script then downloads from; the CA it embeds verifies that host name.

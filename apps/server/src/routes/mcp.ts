@@ -199,6 +199,10 @@ export type McpRouteDeps = {
     StreamService,
     "post" | "update" | "addReaction" | "removeReaction"
   >;
+  previews?: Pick<
+    import("../previews/service.js").PreviewService,
+    "open" | "closeForAgent"
+  >;
 };
 
 function buildCrudCallbacks(
@@ -540,5 +544,6 @@ export async function serveAgentMcp(
     publishUiEvent: deps.publishUiEvent,
     scheduledMessages: deps.scheduledMessages,
     chat: deps.chat,
+    previews: deps.previews,
   } as Parameters<typeof handleMcpRequest>[3]);
 }

@@ -2100,6 +2100,11 @@ describe("ChatFeed", () => {
             { type: "pr", url: "https://github.com/o/r/pull/1" },
             {
               type: "preview",
+              previewId: "prv_fixture0001",
+              port: 3000,
+              path: "/",
+              runnerLabel: null,
+              openUrl: "/api/v1/previews/prv_fixture0001/open",
               url: "http://192.168.1.2:4321",
               title: "Web preview",
             },

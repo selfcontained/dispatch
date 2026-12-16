@@ -13,21 +13,41 @@ export type InboxResource = {
   url: string;
   title?: string;
   kind: "pr" | "preview";
+  /** Managed previews only: the identity resources are deduplicated by. */
+  previewId?: string;
 };
+
+/** What makes two resources the same: a preview's id, otherwise its URL. */
+export function resourceKey(resource: InboxResource): string {
+  return resource.previewId ? `preview:${resource.previewId}` : resource.url;
+}
 
 export function resourcesOf(block: Block): InboxResource[] {
   const out: InboxResource[] = [];
+  const seen = new Set<string>();
+  const push = (resource: InboxResource) => {
+    const key = resourceKey(resource);
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(resource);
+  };
   if (block.kind === "link" && isPullRequestUrl(block.data.url))
-    out.push({ ...block.data, kind: "pr" });
+    push({ ...block.data, kind: "pr" });
   for (const attachment of block.attachments) {
-    if (attachment.type === "pr" || attachment.type === "preview")
-      out.push({
-        url: attachment.url,
+    if (attachment.type === "pr")
+      push({ url: attachment.url, title: attachment.title, kind: "pr" });
+    else if (attachment.type === "preview") {
+      // Only managed, still-open previews are resources; legacy URL-only
+      // rows are read back as links and closed cards drop out.
+      if (!attachment.previewId || attachment.status === "closed") continue;
+      push({
+        url: attachment.openUrl,
         title: attachment.title,
-        kind: attachment.type,
+        kind: "preview",
+        previewId: attachment.previewId,
       });
-    else if (attachment.type === "link" && isPullRequestUrl(attachment.url))
-      out.push({ url: attachment.url, title: attachment.title, kind: "pr" });
+    } else if (attachment.type === "link" && isPullRequestUrl(attachment.url))
+      push({ url: attachment.url, title: attachment.title, kind: "pr" });
   }
   return out;
 }

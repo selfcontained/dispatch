@@ -113,31 +113,29 @@ describe("registerStreamTools", () => {
     ).shape;
   }
 
-  it("accepts a named safe preview on post and replacement update, rejecting unsafe or unnamed previews", () => {
+  it("accepts managed previews by previewId on post and replacement update", () => {
     for (const name of ["post", "update"]) {
       const schema = shape(name).attachments;
-      const preview = {
-        type: "preview",
-        url: "http://192.168.1.2:4321",
-        title: "Web preview",
-      };
-      expect(schema.safeParse([preview]).success).toBe(true);
-      for (const invalid of [
-        { ...preview, title: undefined },
-        { ...preview, title: "  " },
-        { ...preview, url: "javascript:alert(1)" },
-        { ...preview, url: "//evil.test" },
-      ])
-        expect(schema.safeParse([invalid]).success).toBe(false);
       expect(
-        schema.safeParse([{ type: "link", url: preview.url }]).success
+        schema.safeParse([{ type: "preview", previewId: "prv_abcdefghijkl" }])
+          .success
+      ).toBe(true);
+      // Unknown fields still fail; the legacy url shape parses so the
+      // service can refuse it with guidance (see stream-service tests).
+      expect(
+        schema.safeParse([
+          { type: "preview", previewId: "prv_abcdefghijkl", port: 3000 },
+        ]).success
+      ).toBe(false);
+      expect(
+        schema.safeParse([{ type: "link", url: "http://192.168.1.2:4321" }])
+          .success
       ).toBe(true);
     }
+    expect(tool("post").config.description).not.toContain("preview (URL");
   });
-  it("forwards explicit preview attachments through post and replacement update", async () => {
-    const attachments = [
-      { type: "preview", url: "http://192.168.1.2:4321", title: "Web preview" },
-    ];
+  it("forwards preview attachments through post and replacement update", async () => {
+    const attachments = [{ type: "preview", previewId: "prv_abcdefghijkl" }];
     await tool("post").handler({ attachments });
     expect(post).toHaveBeenCalledWith(
       AGENT_ID,

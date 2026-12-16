@@ -59,6 +59,11 @@ export interface BrowserRequest {
   bodyLength: number | null;
   /** Aborts when the browser connection closes before the exchange ends. */
   signal: AbortSignal;
+  /**
+   * Label this request's connection (e.g. with the credential it presented)
+   * so `destroyTagged` can cut it, upgrades included.
+   */
+  tagConnection(tag: string): void;
 }
 
 export interface ResponseInit {
@@ -124,6 +129,7 @@ export interface ListenResult {
 interface ConnectionState {
   socket: Duplex;
   phase: "idle" | "active" | "upgraded";
+  tags: Set<string>;
 }
 
 const LISTENER_OWNED = [
@@ -174,6 +180,30 @@ export class BrowserListener {
 
   get connectionCount(): number {
     return this.connections.size;
+  }
+
+  /** Every tag on a currently open connection. */
+  connectionTags(): Set<string> {
+    const tags = new Set<string>();
+    for (const conn of this.connections)
+      for (const tag of conn.tags) tags.add(tag);
+    return tags;
+  }
+
+  /** Destroy every open connection carrying `tag`, now. */
+  destroyTagged(tag: string): number {
+    let count = 0;
+    for (const conn of this.connections)
+      if (conn.tags.has(tag)) {
+        conn.socket.destroy();
+        count++;
+      }
+    return count;
+  }
+
+  /** Destroy every open connection now; the listener stays bound. */
+  destroyConnections(): void {
+    for (const conn of this.connections) conn.socket.destroy();
   }
 
   /** Serve `410 Gone` + `Clear-Site-Data` to everything, then close. */
@@ -309,7 +339,7 @@ export class BrowserListener {
   }
 
   private async serve(socket: net.Socket): Promise<void> {
-    const state: ConnectionState = { socket, phase: "idle" };
+    const state: ConnectionState = { socket, phase: "idle", tags: new Set() };
     this.connections.add(state);
     socket.on("error", () => {});
     socket.once("close", () => this.connections.delete(state));
@@ -427,6 +457,9 @@ export class BrowserListener {
       localPort: socket.localPort ?? this.boundPort,
       remoteAddress: socket.remoteAddress ?? "",
       signal: controller.signal,
+      tagConnection: (tag: string) => {
+        state.tags.add(tag);
+      },
     } as const;
 
     if (webSocket) {

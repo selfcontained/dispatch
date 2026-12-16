@@ -60,6 +60,40 @@ function getValidMcpScope(secret: string, token: string): string | null {
   return crypto.timingSafeEqual(actualBuffer, expectedBuffer) ? scope : null;
 }
 
+/** What a session invalidation covers: one session, or every session. */
+export type SessionInvalidation = { tokenHash: string } | { all: true };
+
+const sessionInvalidationListeners = new Set<
+  (event: SessionInvalidation) => void
+>();
+
+/**
+ * Subscribe to session invalidations (logout, session deletion, password
+ * set/change). Listeners run synchronously right after the change commits,
+ * so caches keyed on sessions never outlive them. Returns an unsubscribe.
+ */
+export function onSessionInvalidated(
+  listener: (event: SessionInvalidation) => void
+): () => void {
+  sessionInvalidationListeners.add(listener);
+  return () => sessionInvalidationListeners.delete(listener);
+}
+
+function emitSessionInvalidated(event: SessionInvalidation): void {
+  for (const listener of [...sessionInvalidationListeners]) {
+    try {
+      listener(event);
+    } catch {
+      // A failing cache must not fail logout.
+    }
+  }
+}
+
+/** The stable key of a session token, as stored. */
+export function sessionTokenHash(token: string): string {
+  return hashToken(token);
+}
+
 export async function isPasswordSet(pool: Pool): Promise<boolean> {
   return (await getSetting(pool, "password_hash")) !== null;
 }
@@ -67,6 +101,8 @@ export async function isPasswordSet(pool: Pool): Promise<boolean> {
 export async function setPassword(pool: Pool, password: string): Promise<void> {
   const hash = await bcrypt.hash(password, BCRYPT_COST);
   await setSetting(pool, "password_hash", hash);
+  // Setting or changing the password ends passwordless and older access.
+  emitSessionInvalidated({ all: true });
 }
 
 export async function verifyPassword(
@@ -113,15 +149,40 @@ export async function validateSession(
   return true;
 }
 
+/**
+ * Like `validateSession`, but also says when the session expires, for
+ * callers that cache the answer. Never upgrades legacy rows (validateSession
+ * does that); a legacy plaintext row still validates.
+ */
+export async function validateSessionWithExpiry(
+  pool: Pool,
+  token: string
+): Promise<{ expiresAt: Date } | null> {
+  const result = await pool.query<{ expires_at: Date }>(
+    "SELECT expires_at FROM sessions WHERE (token = $1 OR token = $2) AND expires_at > NOW() LIMIT 1",
+    [hashToken(token), token]
+  );
+  const row = result.rows[0];
+  return row ? { expiresAt: new Date(row.expires_at) } : null;
+}
+
 export async function deleteSession(pool: Pool, token: string): Promise<void> {
-  await pool.query("DELETE FROM sessions WHERE token = $1 OR token = $2", [
-    hashToken(token),
-    token,
-  ]);
+  try {
+    await pool.query("DELETE FROM sessions WHERE token = $1 OR token = $2", [
+      hashToken(token),
+      token,
+    ]);
+  } finally {
+    emitSessionInvalidated({ tokenHash: hashToken(token) });
+  }
 }
 
 export async function deleteAllSessions(pool: Pool): Promise<void> {
-  await pool.query("DELETE FROM sessions");
+  try {
+    await pool.query("DELETE FROM sessions");
+  } finally {
+    emitSessionInvalidated({ all: true });
+  }
 }
 
 export async function changePassword(
@@ -131,6 +192,7 @@ export async function changePassword(
 ): Promise<boolean> {
   const valid = await verifyPassword(pool, currentPassword);
   if (!valid) return false;
+  // setPassword invalidates every session synchronously.
   await setPassword(pool, newPassword);
   return true;
 }

@@ -2226,8 +2226,30 @@ describe("useSSE message handling", () => {
     const entry = personRow("preview-post", "2026-09-02T10:00:00.000Z");
     entry.block.author = { kind: "agent", agentId: "child" };
     for (const attachments of [
-      [{ type: "preview" as const, url: "https://first.test", title: "First" }],
-      [{ type: "preview" as const, url: "https://next.test", title: "Next" }],
+      [
+        {
+          type: "preview" as const,
+          previewId: "prv_fixtureas00",
+          port: 3000,
+          path: "/",
+          runnerLabel: null,
+          openUrl: "/api/v1/previews/prv_fixtureas00/open",
+          url: "https://first.test",
+          title: "First",
+        },
+      ],
+      [
+        {
+          type: "preview" as const,
+          previewId: "prv_fixtureas01",
+          port: 3000,
+          path: "/",
+          runnerLabel: null,
+          openUrl: "/api/v1/previews/prv_fixtureas01/open",
+          url: "https://next.test",
+          title: "Next",
+        },
+      ],
       [],
     ]) {
       invalidateQueries.mockClear();
@@ -2852,7 +2874,16 @@ describe("live resource collections", () => {
     const resource = block({
       id: "resource",
       attachments: [
-        { type: "preview", url: "https://example.com/app", title: "App" },
+        {
+          type: "preview",
+          previewId: "prv_fixture0005",
+          port: 3000,
+          path: "/",
+          runnerLabel: null,
+          openUrl: "/api/v1/previews/prv_fixture0005/open",
+          url: "https://example.com/app",
+          title: "App",
+        },
       ],
     });
     const host = launchBlock({
@@ -2929,6 +2960,11 @@ describe("live resource collections", () => {
             attachments: [
               {
                 type: "preview",
+                previewId: "prv_fixture0006",
+                port: 3000,
+                path: "/",
+                runnerLabel: null,
+                openUrl: "/api/v1/previews/prv_fixture0006/open",
                 title: `Preview ${i}`,
                 url: `https://example.com/app/${i}`,
               },
@@ -2974,7 +3010,16 @@ describe("live resource collections", () => {
       threadId: "old-host",
       updatedAt: "2026-10-01T00:00:00Z",
       attachments: [
-        { type: "preview", url: "https://example.com/app", title: "App" },
+        {
+          type: "preview",
+          previewId: "prv_fixture0007",
+          port: 3000,
+          path: "/",
+          runnerLabel: null,
+          openUrl: "/api/v1/previews/prv_fixture0007/open",
+          url: "https://example.com/app",
+          title: "App",
+        },
       ],
     });
     client.setQueryData<FeedCache>(key, {
@@ -3026,7 +3071,16 @@ describe("live resource collections", () => {
         threadId: "old-host",
         updatedAt: new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString(),
         attachments: [
-          { type: "preview", url: `https://example.com/${id}`, title: id },
+          {
+            type: "preview",
+            previewId: "prv_fixture0008",
+            port: 3000,
+            path: "/",
+            runnerLabel: null,
+            openUrl: "/api/v1/previews/prv_fixture0008/open",
+            url: `https://example.com/${id}`,
+            title: id,
+          },
         ],
       });
     for (let i = 0; i <= RESOURCE_VERSIONS_MAX; i++) {
@@ -3104,7 +3158,16 @@ describe("live resource collections", () => {
       id: "resource",
       threadId: "host",
       attachments: [
-        { type: "preview", url: "https://example.com/app", title: "App" },
+        {
+          type: "preview",
+          previewId: "prv_fixture0009",
+          port: 3000,
+          path: "/",
+          runnerLabel: null,
+          openUrl: "/api/v1/previews/prv_fixture0009/open",
+          url: "https://example.com/app",
+          title: "App",
+        },
       ],
     });
     const { result } = renderHook(

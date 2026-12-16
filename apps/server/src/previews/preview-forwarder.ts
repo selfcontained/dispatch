@@ -25,8 +25,8 @@ import {
 export interface PreviewForwarderOptions {
   client: StreamHttpClient;
   target: PreviewTarget;
-  /** Names/IPs the browser may use to reach this listener. */
-  allowedHostnames: readonly string[];
+  /** Names/IPs the browser may use to reach this listener (read per request). */
+  allowedHostnames: readonly string[] | (() => readonly string[]);
   /** The listener's bound port (read lazily: it is known only after bind). */
   listenerPort: () => number;
   /**
@@ -70,7 +70,10 @@ export function createPreviewForwarder(
     async authorize(request) {
       const host = validateListenerHost(getHeader(request.headers, "host"), {
         port: options.listenerPort(),
-        allowedHostnames: options.allowedHostnames,
+        allowedHostnames:
+          typeof options.allowedHostnames === "function"
+            ? options.allowedHostnames()
+            : options.allowedHostnames,
         scheme: request.secure ? "https" : "http",
       });
       if (!host.ok) return deny(host.status);

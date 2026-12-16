@@ -628,6 +628,11 @@ describe("typed inbox resources", () => {
       attachments: [
         {
           type: "preview",
+          previewId: "prv_fixture0003",
+          port: 3000,
+          path: "/",
+          runnerLabel: null,
+          openUrl: "/api/v1/previews/prv_fixture0003/open",
           url: "http://192.168.1.2:4321",
           title: "Web preview",
         },
@@ -703,6 +708,11 @@ describe("typed inbox resources", () => {
         attachments: [
           {
             type: "preview",
+            previewId: `prv_fixture04${i}`,
+            port: 3000,
+            path: "/",
+            runnerLabel: null,
+            openUrl: `/api/v1/previews/prv_fixture04${i}/open`,
             url: `https://any-host.test/${i}`,
             title: `Preview ${i}`,
           },

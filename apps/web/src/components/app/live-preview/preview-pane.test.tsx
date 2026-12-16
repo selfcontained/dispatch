@@ -61,7 +61,16 @@ it("copies and links to the posted URL separately from opening its author's prev
           author: { kind: "agent", agentId: "child" },
           toAgentId: "parent",
           attachments: [
-            { type: "preview", url: target.url, title: target.title },
+            {
+              type: "preview",
+              previewId: "prv_fixture0002",
+              port: 3000,
+              path: "/",
+              runnerLabel: null,
+              openUrl: "/api/v1/previews/prv_fixture0002/open",
+              url: target.url,
+              title: target.title,
+            },
           ],
         }}
         ctx={{ agentId: "parent", onOpenFile: vi.fn() }}

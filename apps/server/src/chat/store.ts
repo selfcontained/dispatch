@@ -15,7 +15,11 @@ import type {
   BlockFindingState,
   BlockExternalOrigin,
 } from "@dispatch/shared";
-import { fileMedia, reviewStatus } from "@dispatch/shared";
+import {
+  fileMedia,
+  normalizeChatAttachment,
+  reviewStatus,
+} from "@dispatch/shared";
 
 /** A pool or a checked-out client — lets one store run inside a transaction. */
 export type Queryable = {
@@ -234,7 +238,9 @@ export function shownIdsOf(block: Pick<Block, "state">): string[] {
  * stored beside it, so the two cannot disagree. The feed query refreshes
  * `mimeType` from the file's row before this runs.
  */
-function withMedia(attachment: ChatAttachment): ChatAttachment {
+function withMedia(stored: ChatAttachment): ChatAttachment {
+  // Legacy URL-only previews read back as plain links, never live previews.
+  const attachment = normalizeChatAttachment(stored);
   if (attachment.type !== "file") return attachment;
   return { ...attachment, media: fileMedia(attachment.mimeType) };
 }

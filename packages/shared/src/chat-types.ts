@@ -74,10 +74,54 @@ export type ChatAttachment =
     }
   | { type: "link"; url: string; title?: string }
   | { type: "pr"; url: string; title?: string }
-  | { type: "preview"; url: string; title: string }
+  | ChatPreviewAttachment
   | { type: "code"; code: string; language?: string; path?: string };
 
+/**
+ * A Dispatch-managed live preview: the `previewId` is authoritative and the
+ * rest is a display snapshot taken when it was posted (and refreshed when the
+ * preview's title or path changes, or it closes). Live status comes from
+ * `GET /api/v1/previews?ids=` and the `preview.*` SSE events.
+ *
+ * Historical rows that stored only `{ type: "preview", url, title }` are read
+ * back as plain `link` attachments (see `normalizeChatAttachment`); they are
+ * never treated as live previews.
+ */
+export type ChatPreviewAttachment = {
+  type: "preview";
+  previewId: string;
+  title: string;
+  port: number;
+  path: string;
+  runnerLabel: string | null;
+  /** `/api/v1/previews/<previewId>/open`. */
+  openUrl: string;
+  /** Deprecated alias of `openUrl`, kept for older readers. */
+  url: string;
+  /** Snapshot status; `closed` once the preview was closed. */
+  status?: "open" | "closed";
+};
+
 export type ChatFileAttachment = Extract<ChatAttachment, { type: "file" }>;
+
+/**
+ * Read-time compatibility for stored attachments: a legacy URL-only preview
+ * becomes a plain external link; everything else passes through.
+ */
+export function normalizeChatAttachment(
+  attachment: ChatAttachment
+): ChatAttachment {
+  if (attachment.type !== "preview") return attachment;
+  const raw = attachment as Partial<ChatPreviewAttachment> & {
+    url?: unknown;
+    title?: unknown;
+  };
+  if (typeof raw.previewId === "string" && raw.previewId) return attachment;
+  const url = typeof raw.url === "string" ? raw.url : "";
+  const title =
+    typeof raw.title === "string" && raw.title ? raw.title : undefined;
+  return { type: "link", url, ...(title ? { title } : {}) };
+}
 
 /**
  * What a stored file is to a reader, whichever surface shows it: the Files
