@@ -331,6 +331,29 @@ describe("formatDayTime", () => {
     );
   });
 
+  it("refreshes a cached wall time when the device changes timezone", () => {
+    vi.useFakeTimers();
+    const due = new Date("2026-12-16T18:40:00Z");
+    vi.setSystemTime(due);
+    // Workers cannot change the process timezone. Simulate the device zone
+    // lookup while keeping the same instant and calendar day in both zones.
+    const options = new Intl.DateTimeFormat().resolvedOptions();
+    const zone = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions");
+    try {
+      for (const timeZone of ["America/Denver", "America/New_York"]) {
+        zone.mockReturnValue({ ...options, timeZone });
+        const local = due.toLocaleTimeString(undefined, {
+          timeZone,
+          hour: "numeric",
+          minute: "2-digit",
+        });
+        expect(formatDayTime(due.toISOString())).toBe(`Today at ${local}`);
+      }
+    } finally {
+      zone.mockRestore();
+    }
+  });
+
   it("labels the next calendar day as Tomorrow", () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
