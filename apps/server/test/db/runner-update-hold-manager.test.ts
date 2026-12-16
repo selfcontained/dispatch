@@ -1,4 +1,8 @@
-import { launchOutcomeUncertain } from "../../src/agents/launch-failure.js";
+import { StreamService } from "../../src/chat/service.js";
+import {
+  launchOutcomeUncertain,
+  launchHostStarted,
+} from "../../src/agents/launch-failure.js";
 import { RunnerAcknowledgementLost } from "@dispatch/runner-host";
 import { hostPrivateState } from "../helpers/runner-host-ports.js";
 import { defaultRunnerId } from "../helpers/runner-host-public.js";
@@ -383,6 +387,133 @@ describe("launches on a runner held for an update", () => {
     ).rejects.toThrow("workspace changed");
     expect(runtime.launch).toHaveBeenCalledTimes(launched);
   });
+
+  it("keeps format-1 mixed holds readable by the previous strict store", async () => {
+    const holds = await openHolds();
+    const manager = managerOn(holds, spyRuntime());
+    await holds.begin("r1", ATTEMPT);
+    const owner = await manager.createAgent(
+      { ...HELD, initialPrompt: "owner assignment" },
+      { ownerReview: OWNER_REVIEW }
+    );
+    const ordinary = await manager.createAgent({
+      ...HELD,
+      initialPrompt: "ordinary assignment",
+    });
+    // update-hold.ts is unchanged from origin/main; this is the previous strict format-1 reader.
+    const previous = await fileRunnerHoldStore(
+      holdsFile,
+      undefined,
+      hostPrivateState
+    ).read();
+    expect(previous?.holds[0].launches.map((entry) => entry.agentId)).toEqual([
+      owner.id,
+      ordinary.id,
+    ]);
+    expect(
+      previous?.holds[0].launches.map((entry) => entry.create?.initialPrompt)
+    ).toEqual(["owner assignment", "ordinary assignment"]);
+    expect(await readFile(holdsFile, "utf8")).not.toContain("ownerReview");
+  });
+
+  it("retains a held reviewer failure for a stopped launcher in the real stream service", async () => {
+    const holds = await openHolds();
+    const runtime = spyRuntime();
+    const manager = managerOn(holds, runtime);
+    const launcher = await manager.createAgent({ ...HELD });
+    await manager.stopAgent(launcher.id);
+    const inject = vi.fn(async () => {});
+    const stream = new StreamService({
+      pool,
+      filesRoot: testConfig(dir).filesRoot,
+      getAgent: (id) => manager.getAgent(id),
+      publishUiEvent() {},
+      delivery: {
+        access: (id) => manager.getTerminalAccess(id),
+        inject,
+        held: () => false,
+        activeTurn: () => false,
+        cancel: async () => {},
+      },
+    });
+    const report = Promise.withResolvers<string>();
+    manager.setOwnerReviewFailureHandler(
+      async (reviewerId, _error, attempt) => {
+        const block = await stream.post(
+          reviewerId,
+          {
+            to: attempt.launcherId,
+            text: "Reviewer failed after one retry.",
+            placement: "home",
+          },
+          { retainUnavailableRecipient: true }
+        );
+        report.resolve(block.id);
+      }
+    );
+    await holds.begin("r1", ATTEMPT);
+    const review = await manager.createAgent(
+      { ...HELD },
+      { ownerReview: { ...OWNER_REVIEW, launcherId: launcher.id, attempt: 1 } }
+    );
+    await expect(
+      stream.post(review.id, { to: launcher.id, text: "ordinary message" })
+    ).rejects.toThrow("not running");
+    runtime.launch.mockRejectedValueOnce(new Error("handshake failed"));
+    await holds.release("r1", ATTEMPT, "committed");
+    await work.get(holds)!.settled();
+    const block = await stream.store.getById(await report.promise);
+    expect(block).toMatchObject({
+      toAgentId: launcher.id,
+      text: "Reviewer failed after one retry.",
+      delivered: false,
+    });
+    expect(inject).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    "reports post-host setup failure without replacing the live host (owner: %s)",
+    async (owner) => {
+      const holds = await openHolds();
+      const runtime = spyRuntime();
+      const manager = managerOn(holds, runtime);
+      const attention = vi.fn();
+      manager.onAttention(attention);
+      const failure = Promise.withResolvers<unknown>();
+      manager.setOwnerReviewFailureHandler(async (_id, error) => {
+        failure.resolve(error);
+      });
+      runtime.launch.mockImplementationOnce(async () => {
+        (manager as any).launchContextRecorder = {
+          resolvePromptSource: async () => {
+            throw new Error("assignment setup failed");
+          },
+        };
+        return { sessionId: "live-host", resumed: false };
+      });
+      await expect(
+        manager.createAgent(
+          { cwd: dir, useWorktree: false, initialPrompt: "Do the assignment" },
+          owner ? { ownerReview: OWNER_REVIEW } : {}
+        )
+      ).rejects.toThrow("assignment setup failed");
+      const [agent] = await manager.listAgents();
+      expect(agent).toMatchObject({
+        status: "error",
+        setupPhase: null,
+        lastError: "assignment setup failed",
+      });
+      expect(attention).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "blocked",
+          message: expect.stringContaining("assignment setup failed"),
+        })
+      );
+      expect(runtime.launch).toHaveBeenCalledTimes(1);
+      expect(runtime.prompt).not.toHaveBeenCalled();
+      if (owner) expect(launchHostStarted(await failure.promise)).toBe(true);
+    }
+  );
 
   it("keeps a held launch across a controller restart and runs it once", async () => {
     const first = await openHolds();

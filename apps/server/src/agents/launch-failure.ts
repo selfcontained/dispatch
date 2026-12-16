@@ -1,4 +1,4 @@
-import { LaunchOutcomeUncertain } from "./errors.js";
+import { LaunchOutcomeUncertain, LaunchHostStarted } from "./errors.js";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import type { BlockLaunchFailure } from "@dispatch/shared";
 
@@ -113,6 +113,16 @@ export function launchOutcomeUncertain(error: unknown): boolean {
       error instanceof RunnerAcknowledgementLost
     )
       return true;
+    error = error.cause;
+  }
+  return false;
+}
+
+export function launchHostStarted(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  while (error instanceof Error && !seen.has(error)) {
+    seen.add(error);
+    if (error instanceof LaunchHostStarted) return true;
     error = error.cause;
   }
   return false;

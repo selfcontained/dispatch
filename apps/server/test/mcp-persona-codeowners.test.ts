@@ -12,7 +12,7 @@ afterEach(() => {
   forgetLearnedAgentModels();
 });
 import { getEnabledAgentTypes } from "../src/agent-type-settings.js";
-import { AgentError } from "../src/agents/errors.js";
+import { AgentError, LaunchHostStarted } from "../src/agents/errors.js";
 import { RunnerAcknowledgementLost } from "@dispatch/runner-host";
 import { access, readFile, readdir } from "node:fs/promises";
 import Fastify from "fastify";
@@ -697,7 +697,7 @@ describe("code owner launches through the checkout boundary", () => {
     }
   );
 
-  it.each(["disabled", "uncertain", "secret", "held-retry"])(
+  it.each(["disabled", "uncertain", "host-ready", "secret", "held-retry"])(
     "handles late startup safely (%s)",
     async (scenario) => {
       const { handlers, checkout, agentManager, reportReviewerFailure } =
@@ -713,7 +713,9 @@ describe("code owner launches through the checkout boundary", () => {
           ? new AgentError("launch failed", 500, {
               cause: new RunnerAcknowledgementLost("secret-original"),
             })
-          : new Error("secret-original");
+          : scenario === "host-ready"
+            ? new LaunchHostStarted("secret-original")
+            : new Error("secret-original");
       agentManager.getAgent.mockResolvedValue({
         ...agentManager.createAgent.mock.calls[0][0],
         id: "failed-reviewer",
@@ -725,7 +727,7 @@ describe("code owner launches through the checkout boundary", () => {
         options.ownerReview
       );
       expect(agentManager.createAgent).toHaveBeenCalledTimes(
-        ["disabled", "uncertain"].includes(scenario) ? 1 : 2
+        ["disabled", "uncertain", "host-ready"].includes(scenario) ? 1 : 2
       );
       if (["secret", "held-retry"].includes(scenario)) {
         const replacementOptions = (
@@ -752,6 +754,60 @@ describe("code owner launches through the checkout boundary", () => {
         expect(reports).toContain("outcome unknown");
     }
   );
+
+  it("orders a replacement failure after its original receipt and keeps the original ID on recovery", async () => {
+    const { handlers, checkout, agentManager, reportReviewerFailure } = setup();
+    checkout.content.set(modernOwnersPath, ownersMap("owner-one"));
+    await handlers.launchOwnerReviews("parent", { context: "Review" });
+    const original = agentManager.createAgent.mock.calls[0] as any;
+    agentManager.getAgent.mockResolvedValue({
+      ...original[0],
+      id: "failed-reviewer",
+      status: "error",
+    } as any);
+    const reportEntered = Promise.withResolvers<void>();
+    const releaseReport = Promise.withResolvers<void>();
+    reportReviewerFailure.mockImplementationOnce(async () => {
+      reportEntered.resolve();
+      await releaseReport.promise;
+    });
+    const failure = agentManager.setOwnerReviewFailureHandler.mock.calls[0][0];
+    const first = failure(
+      "failed-reviewer",
+      new Error("startup"),
+      original[1].ownerReview
+    );
+    await reportEntered.promise;
+    const replacementAttempt = (
+      agentManager.createAgent.mock.calls[1] as any
+    )[1].ownerReview;
+    const second = failure(
+      "replacement",
+      new Error("retry"),
+      replacementAttempt
+    );
+    expect(reportReviewerFailure).toHaveBeenCalledTimes(1);
+    releaseReport.resolve();
+    await Promise.all([first, second]);
+    expect(reportReviewerFailure.mock.calls[1][2]).toContain(
+      "replacing failed-reviewer"
+    );
+    expect(reportReviewerFailure.mock.calls[1][2]).toContain(
+      "No further retry"
+    );
+    const recovered = setup();
+    await recovered.agentManager.setOwnerReviewFailureHandler.mock.calls[0][0](
+      "recovered-replacement",
+      new Error("retry"),
+      replacementAttempt
+    );
+    expect(recovered.reportReviewerFailure).toHaveBeenCalledWith(
+      "recovered-replacement",
+      "parent",
+      expect.stringContaining("replacing failed-reviewer")
+    );
+    expect(recovered.agentManager.createAgent).not.toHaveBeenCalled();
+  });
 
   it("reports a partial launch without hiding successful agents", async () => {
     const { handlers, agentManager } = setup();

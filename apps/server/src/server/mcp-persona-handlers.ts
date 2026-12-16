@@ -1,4 +1,7 @@
-import { launchOutcomeUncertain } from "../agents/launch-failure.js";
+import {
+  launchOutcomeUncertain,
+  launchHostStarted,
+} from "../agents/launch-failure.js";
 import type { AgentSpeed, Effort } from "@dispatch/shared";
 import { validateAgentEffort } from "../shared/agent-effort.js";
 import { validateAgentSpeed } from "../shared/agent-speed.js";
@@ -188,6 +191,8 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
     return launchReviewer(parent, opts);
   }
 
+  const ownerAnnouncements = new Map<string, Promise<void>>();
+
   async function handleOwnerReviewFailure(
     failedId: string,
     error: unknown,
@@ -200,10 +205,16 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
         `Reviewer ${attempt.persona} (${failedId}): ${text}`
       );
     const unknown = launchOutcomeUncertain(error);
+    const hostStarted = launchHostStarted(error);
     if (attempt.attempt === 1) {
+      if (attempt.replaces) await ownerAnnouncements.get(attempt.replaces);
       await report(
-        `${unknown ? "Startup outcome unknown" : "Startup failed"}. One retry was attempted. No further retry.`
+        `${hostStarted ? "Assignment failed after host startup" : unknown ? "Startup outcome unknown" : "Startup failed"}${attempt.replaces ? ` replacing ${attempt.replaces}` : ""}. One retry was attempted. No further retry.`
       );
+      return;
+    }
+    if (hostStarted) {
+      await report("Host started, assignment failed. Retry skipped.");
       return;
     }
     if (unknown) {
@@ -227,6 +238,8 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
       await report("Startup failed. Retry skipped: engine disabled.");
       return;
     }
+    const announcement = Promise.withResolvers<void>();
+    ownerAnnouncements.set(failedId, announcement.promise);
     let outcome: string;
     try {
       const replacement = await agentManager.createAgent(
@@ -260,7 +273,12 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
     } catch {
       outcome = "Retry could not be queued.";
     }
-    await report(`Startup failed. One retry was attempted. ${outcome}`);
+    try {
+      await report(`Startup failed. One retry was attempted. ${outcome}`);
+    } finally {
+      announcement.resolve();
+      ownerAnnouncements.delete(failedId);
+    }
   }
 
   async function launchReviewer(

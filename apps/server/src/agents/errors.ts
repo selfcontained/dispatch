@@ -17,3 +17,6 @@ export class LifecycleSuperseded extends Error {}
 
 /** Startup may have succeeded; a different host must not be launched. */
 export class LaunchOutcomeUncertain extends Error {}
+
+/** The host is live; assignment setup failed and must not spawn a replacement. */
+export class LaunchHostStarted extends Error {}

@@ -285,6 +285,7 @@ it("does not begin a repository preparation after archive has claimed the row", 
 
 it("waits for in-flight repository preparation before claiming archive", async () => {
   const manager = managerFixture({
+    activeCreateLaunches: new Map(),
     ownerReviewAttempts: new Map(),
     preparingRepositories: new Set(["repo"]),
     lifecycleOperations: new Map(),
