@@ -1015,12 +1015,12 @@ html[data-ios-phone] #safe-area-top {
 
 /* iPad-class touch devices: lock the document to the viewport so touch-
    scroll inside a pane doesn't pull the whole page up and reveal
-   browser chrome. Skips phones (min-width gate) so they keep keyboard-
+   browser chrome. Includes iPad mini portrait (744px). iPhones keep keyboard-
    push behavior. Uses overflow: hidden (more reliably no-scroll on iOS
    Safari than overflow: clip) plus explicit edge anchors. */
-@media (pointer: coarse) and (min-width: 768px) {
-  html,
-  body {
+@media (pointer: coarse) and (min-width: 744px) {
+  html:not([data-ios-phone]),
+  html:not([data-ios-phone]) body {
     position: fixed;
     top: 0;
     left: 0;
@@ -1032,7 +1032,7 @@ html[data-ios-phone] #safe-area-top {
     overscroll-behavior: none;
   }
 
-  #root {
+  html:not([data-ios-phone]) #root {
     touch-action: none;
   }
 
@@ -1042,10 +1042,13 @@ html[data-ios-phone] #safe-area-top {
      pulls the whole document up via overscroll. Vertical only: a sideways
      swipe over a vertical list (a Tasks column) must still chain up to a
      horizontal scroller around it (the board). */
-  .overflow-y-auto,
-  .overflow-auto,
-  .overflow-y-scroll,
-  .overflow-scroll {
+  html:not([data-ios-phone])
+    :is(
+      .overflow-y-auto,
+      .overflow-auto,
+      .overflow-y-scroll,
+      .overflow-scroll
+    ) {
     overscroll-behavior-y: contain;
   }
 }
