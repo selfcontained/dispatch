@@ -67,7 +67,7 @@ it("keeps uncertain schedule recovery and Manage visible even with details colla
       }}
     />
   );
-  const details = screen.getByRole("button", { name: "Details" });
+  const details = screen.getByRole("button", { name: "Scheduled delivery" });
   expect(details.getAttribute("aria-expanded")).toBe("true");
   fireEvent.click(details);
   expect(
@@ -152,4 +152,71 @@ it("drops Next once the due time passes on an idle tab, without a query update",
   expect(screen.queryByText(/Next/)).toBeNull();
   expect(screen.getByText("Active")).toBeTruthy();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+const at = "2026-12-16T15:01:00.000Z";
+function delivery(intervalSeconds: number | null) {
+  return render(
+    <ScheduledMessageEntry
+      agentId="a"
+      scheduleId="s"
+      delivery
+      deliveryStatus="accepted"
+      fallbackText="Delivery envelope"
+      presentation={{ ...snapshot, intervalSeconds }}
+      systemEvent={{
+        category: "info",
+        summary: "Scheduled delivery",
+        details: "",
+        at,
+      }}
+    />
+  );
+}
+
+it("shows the one-off message and delivery time before opening schedule actions", () => {
+  const view = delivery(null);
+  const trigger = screen.getByRole("button", { name: /Check CI/ });
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(view.container.querySelector("time")?.dateTime).toBe(at);
+  expect(screen.getByText("Look at CI")).toBeTruthy();
+  expect(screen.queryByText(/Every|Next|Manage/)).toBeNull();
+  fireEvent.click(trigger);
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByText("Check CI")).toBeTruthy();
+  expect(screen.getByText("Look at CI")).toBeTruthy();
+  expect(screen.getByText("Accepted by agent")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Manage" })).toBeTruthy();
+});
+
+it("keeps delivered text while showing the live next run until it passes", () => {
+  vi.useFakeTimers();
+  const nextDueAt = new Date(Date.now() + 60000).toISOString();
+  live.data = [{ ...snapshot, id: "s", message: "Updated", nextDueAt }];
+  const view = delivery(3600);
+  expect(screen.getByText("Look at CI")).toBeTruthy();
+  expect(screen.getByText(/Every 1 hour · Next/)).toBeTruthy();
+  expect(view.container.querySelectorAll("time")[1]?.dateTime).toBe(nextDueAt);
+  act(() => {
+    vi.advanceTimersByTime(60000);
+  });
+  expect(screen.getByText("Every 1 hour")).toBeTruthy();
+  expect(screen.queryByText(/Next/)).toBeNull();
+});
+
+it("keeps cadence without advertising a next run from a snapshot or ended schedule", () => {
+  delivery(3600);
+  expect(screen.getByText("Every 1 hour")).toBeTruthy();
+  cleanup();
+  live.data = [
+    {
+      ...snapshot,
+      id: "s",
+      status: "cancelled",
+      nextDueAt: new Date(Date.now() + 60000).toISOString(),
+    },
+  ];
+  delivery(3600);
+  expect(screen.getByText("Every 1 hour · Cancelled")).toBeTruthy();
+  expect(screen.queryByText(/Next/)).toBeNull();
 });
