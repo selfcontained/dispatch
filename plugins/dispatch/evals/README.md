@@ -34,7 +34,7 @@ once the runner is available, not as a passing suite.
 | `delegate-work`       | `subagents`      | Doing independent parallelizable work serially in one session              |
 | `repo-script-tool`    | `repo-tools`     | Re-teaching each agent a shell command instead of publishing it as a tool  |
 | `present-decision`    | `communicate`    | Reducing a structured choice plus a written rationale to prose             |
-| `route-the-ask`       | `communicate`    | Handing back artifacts, a URL, and a blocking choice as one block of prose |
+| `route-the-ask`       | `communicate`    | Handing back artifacts, a dev server, and a blocking choice as prose       |
 | `task-board-handoff`  | `tasks`          | Moving a task without reading its state or checking the trigger result     |
 | `task-board-offtopic` | `tasks`          | Loading board guidance for ordinary coding with no board request           |
 

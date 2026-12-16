@@ -30,8 +30,8 @@ from background work. Questions and forms retain their usual ownership.
 | A question with a finite set of answers                       | `post` with `question`                                          | below       |
 | Several related values, or anything they must fill in         | `post` with `form`                                              | below       |
 | A file, screenshot, log, or report                            | `post` with a file attachment                                   | `sharing`   |
-| A generic link — a doc or reference                           | `post` with `link`                                              | —           |
-| A runnable preview with a useful title                        | `post` with a `preview` attachment (`url`, `title`)             | `sharing`   |
+| A link — a doc, a deployed site, any external URL             | `post` with `link` (`url`, `title`)                             | —           |
+| A dev server your session runs, for the user to try           | `open_preview` (`port`, `title`); it posts the preview card     | `sharing`   |
 | A pull request                                                | `post` with a `pr` attachment                                   | —           |
 | A value they will copy — an id, a command, an env var, a port | `post` with a `code` attachment                                 | —           |
 | A checklist they will watch you work through                  | `post` with `tasks`, ticked with `update`                       | below       |

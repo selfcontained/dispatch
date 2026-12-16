@@ -151,6 +151,8 @@ Server-Sent Events stream. Used by the frontend for real-time UI updates. Event 
 | `template.changed`            | (no payload) — template created, updated, or deleted              |
 | `notification`                | Web notification payload (id, agent, event, message)              |
 | `release.cached_info_changed` | Latest release-info snapshot (or `null`)                          |
+| `preview.updated`             | `{ preview }`: a live preview's current `PreviewMetadata`         |
+| `preview.closed`              | `{ previewId, agentId }`: a live preview closed                   |
 
 ## Quick Phrases
 
@@ -205,13 +207,135 @@ User posts take up to `BLOCK_ATTACHMENTS_MAX` attachments: `{ type: "file", file
 Agent-to-agent traffic is the same table: a block with `to_agent_id` set. There is no separate messages API.
 
 Agent `post`/`update` attachments include `{ type: "pr", url, title? }` and
-`{ type: "preview", url, title }`. Preview requires a nonblank title (max 200)
-and the existing safe HTTP(S)/app-path URL contract. Generic `link` cards stay
-in the stream; only typed PR/preview resources and legacy PR-shaped links enter
-the Inbox. Updates replace the whole attachment list. The first-page
-`threadLinks` wire field now supplements direct and thread resource posts
-(newest 20, filtered before limit); the Inbox deduplicates exact URLs and shows 8. See [Inbox resources](design/blocks.md#inbox-resources) for scope and cache
+`{ type: "preview", previewId }`. A preview attachment names one of the
+caller's own open previews from `open_preview` (see [Live previews](#live-previews));
+the server stores a display snapshot (`title`, `port`, `path`, `runnerLabel`,
+`openUrl`, and `url` as a deprecated alias of `openUrl`). A URL-only
+`{ type: "preview", url, title }` is rejected with guidance to call
+`open_preview` for a dev server or to send `{ type: "link", url, title }` for an
+external URL. Historical URL-only preview rows read back as `link` attachments.
+Generic `link` cards stay in the stream; only typed PR/preview resources and
+legacy PR-shaped links enter the Inbox, and closed previews drop out of it.
+Updates replace the whole attachment list. The first-page `threadLinks` wire
+field now supplements direct and thread resource posts (newest 20, filtered
+before limit); the Inbox deduplicates by `previewId` or exact URL and shows 8.
+See [Inbox resources](design/blocks.md#inbox-resources) for scope and cache
 semantics.
+
+## Live Previews
+
+A live preview is a Dispatch-managed record (`prv_…`) of a loopback dev server
+on an agent's runner, proxied to the browser through the runner tunnel. Scope,
+non-goals and the security model are in [Live previews](live-previews.md).
+Types live in `packages/shared/src/preview-types.ts`.
+
+| Method | Path                      | Wakes | Auth                   | Description                                                               |
+| ------ | ------------------------- | ----- | ---------------------- | ------------------------------------------------------------------------- |
+| GET    | `/previews?ids=<id>,<id>` | no    | API                    | Authoritative metadata: `{ previews: { [id]: PreviewMetadata } }`         |
+| POST   | `/previews/:id/session`   | yes   | browser session only   | Start a framed session: `PreviewSessionResponse`                          |
+| GET    | `/previews/:id/open`      | yes   | browser session only   | Shareable navigation: `302` to the proxy, or a sign-in/bootstrap redirect |
+| POST   | `/previews/dev-session`   | no    | dev stack, same origin | Mint the passwordless dev stack's signed preview cookie: `{ ok: true }`   |
+| GET    | `/agents/:id/preview`     | no    | API                    | The agent's latest posted, still-open preview: `AgentPreviewResponse`     |
+
+```ts
+type PreviewMetadata = {
+  id: string; // prv_…
+  agentId: string;
+  runnerId: string;
+  runnerLabel: string | null;
+  title: string;
+  port: number; // target port on the runner
+  path: string; // starts with "/"
+  status: "open" | "closed";
+  openUrl: string; // /api/v1/previews/<id>/open
+  createdAt: string;
+  updatedAt: string;
+  closedAt: string | null;
+};
+```
+
+**`GET /previews`** never binds a port or contacts a runner. It takes at most
+50 comma-separated ids (`400` above that); malformed and unknown ids are omitted
+from the result. Responses are `Cache-Control: no-store`.
+
+**`POST /previews/:id/session`** checks the runner can reach the target, binds
+the preview's proxy listener if needed, and answers `200` for every status:
+
+```ts
+type PreviewSessionResponse =
+  | {
+      status: "ready";
+      frameUrl: string;
+      frameOrigin: string;
+      preview: PreviewMetadata;
+    }
+  | {
+      status:
+        | "closed"
+        | "runner_offline"
+        | "runner_upgrade_required"
+        | "proxy_unavailable"
+        | "unreachable"
+        | "blocked";
+      preview: PreviewMetadata;
+      reason?: string; // e.g. password_required, proxy_disabled, agent_moved, external_tls
+    };
+```
+
+`frameOrigin` is `<scheme>://<the Host Dispatch was reached by>:<proxy port>`;
+`frameUrl` is that origin plus the preview's path. On a passwordless LAN install
+it returns `{ status: "proxy_unavailable", reason: "password_required" }`. On a
+passwordless dev stack, an origin-checked call also mints the dev preview cookie.
+
+**`GET /previews/:id/open`** is what `openUrl` points at. A ready preview
+redirects (`302`) to `frameUrl`. A signed-out HTML navigation redirects to
+`/login?next=/api/v1/previews/<id>/open`; on a dev stack without the preview
+cookie it redirects to `/preview-open/<id>`, which calls
+`POST /previews/dev-session` and returns. A closed preview answers `410`, any
+other unavailable status `503` with `{ error, status, reason? }`. `HEAD` answers
+`405` and prefetches `403`, so neither wakes anything. Responses carry
+`Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+
+**Browser-only routes.** `/session`, `/open` and `/dev-session` authenticate with
+the browser's session cookie (or the dev cookie) and refuse any `Authorization`
+header. Errors are `401`/`403` with
+`{ error, code: "bearer_refused" | "session_required" | "dev_session_required" | "password_required" }`.
+`/dev-session` is `404` outside a dev stack and `403` for a foreign `Origin` or a
+bearer.
+
+**`GET /agents/:id/preview`** returns
+`{ preview: { id, url, title, port, path, runnerLabel, status } | null }`, where
+`url` is the preview's `openUrl`. It picks the agent's most recent posted preview
+that is still open, so previews opened with `postToStream: false` and never
+posted are not returned.
+
+**SSE.** `preview.updated` carries the full `PreviewMetadata` after an open,
+rename or path change; `preview.closed` carries `{ previewId, agentId }`. Runner
+availability changes arrive as the existing `runners.changed`. Clients refetch
+`GET /previews` after an SSE reconnect.
+
+### MCP tools
+
+| Tool            | Input                                                      | Result                                               |
+| --------------- | ---------------------------------------------------------- | ---------------------------------------------------- |
+| `open_preview`  | `{ port, title, path?, host?, postToStream?, requestId? }` | `{ previewId, title, port, path, openUrl, postId? }` |
+| `close_preview` | `{ previewId }`                                            | `{ previewId, status: "closed" }`                    |
+
+- `port` is `1..65535` on the agent's runner; `title` is `1..200` characters;
+  `path` is relative and starts with `/` (default `/`; `//`, `/\`, control
+  characters and authority changes are rejected). `host` is a loopback literal:
+  `127.0.0.1` (default), `::1`, or `localhost` (stored as `127.0.0.1`).
+- Opening the same open target again (agent, runner, host, port) reuses its
+  record and `previewId` and updates its title and path. Closing and reopening
+  gives a new id.
+- `postToStream` (default `true`) posts the preview card with normal post
+  routing. A call with the same `requestId` (default `"default"`) updates the
+  posted card in place and never posts twice; a new `requestId` posts a fresh
+  card. `postToStream: false` never posts.
+- `close_preview` is owner-only. It closes the record, tears down the proxy
+  listener and sockets, and keeps the port answering `410 Gone` with
+  `Clear-Site-Data: "cache", "storage"` for about 60 seconds.
+- A recipient's prompt lists a preview attachment as `- preview: <title> (<openUrl>)`.
 
 ## Personas
 

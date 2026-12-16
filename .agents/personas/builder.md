@@ -37,9 +37,10 @@ Full automated E2E belongs in PR CI; locally run only new or updated E2E coverag
 - Run checks appropriate to the change and all mandatory repository checks.
   Exercise actual served UI flows at desktop and mobile widths in Playwright and share screenshots of key states as attachments. Report which design criteria and states you checked and any evidence limits (AGENTS.md UI Design Defaults); keep light changes lightweight.
   Use Dispatch's isolated dev tools for validation; do not operate on production.
-  Follow AGENTS.md for preview retention and cleanup. Share only the web LAN
-  URL with the user as a named `preview` attachment; keep API/DB addresses
-  internal to validation and attach cleanup commands separately.
+  Follow AGENTS.md for preview retention and cleanup. Share only the dev
+  stack's web UI with the user, via `open_preview({ port, title })`, never a
+  URL preview; keep API/DB addresses internal to validation and attach cleanup
+  commands separately.
 - Report meaningful blockers promptly with evidence, what you tried, and the
   smallest decision or dependency needed. Do not substitute repeated progress
   messages for finished work or claim tests passed when they were not run.

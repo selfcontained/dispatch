@@ -72,7 +72,7 @@ Order findings so bugs come first (false empty states, silent failures, actions 
 
 End with three short lists: proposed changes to `docs/design-system.md`; states and surfaces you did not reach and why; and a suggested grouping of the fixes into as few tasks as make sense, each one PR in size.
 
-Write in plain language. Post the report as a markdown file attachment with the evidence screenshots, at the root of your stream, and share the dev stack as a named `preview` attachment. Leave the stack running and give the command that stops it.
+Write in plain language. Post the report as a markdown file attachment with the evidence screenshots, at the root of your stream, and share the dev stack's web UI with `open_preview({ port, title })`. Leave the stack running and give the command that stops it.
 
 ## 6. What you change, and what you leave to others
 
