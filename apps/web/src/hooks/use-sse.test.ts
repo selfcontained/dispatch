@@ -1300,6 +1300,207 @@ describe("useSSE message handling", () => {
     ).toEqual(["newer", "older"]);
   });
 
+  it("cancels an in-flight initial agents GET so it cannot overwrite a newer SSE snapshot", async () => {
+    const { queryClient, emit } = renderMessages();
+    let resolveInitialFetch!: (value: Agent[]) => void;
+    const fetchAgents = vi.fn(
+      () =>
+        new Promise<Agent[]>((resolve) => {
+          resolveInitialFetch = resolve;
+        })
+    );
+    const observer = new QueryObserver<Agent[]>(queryClient, {
+      queryKey: ["agents"],
+      queryFn: fetchAgents,
+      retry: false,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      await waitFor(() => expect(fetchAgents).toHaveBeenCalledTimes(1));
+
+      const creating: Agent = {
+        ...agent("agt-starting"),
+        status: "creating",
+        activity: "starting",
+      };
+      const running: Agent = {
+        ...agent("agt-starting"),
+        status: "running",
+        activity: "idle",
+      };
+
+      // The SSE snapshot lands with the agent already running while the
+      // earlier GET /api/v1/agents (which read `creating`) is still settling.
+      emit({ type: "snapshot", agents: [running] });
+      expect(queryClient.getQueryData<Agent[]>(["agents"])).toEqual([running]);
+
+      await act(async () => {
+        resolveInitialFetch([creating]);
+        await Promise.resolve();
+      });
+
+      expect(queryClient.getQueryData<Agent[]>(["agents"])).toEqual([running]);
+      expect(observer.getCurrentResult().status).toBe("success");
+      expect(observer.getCurrentResult().isError).toBe(false);
+      expect(fetchAgents).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("recovers an agent.upsert that lands during the initial agents GET", async () => {
+    const { queryClient, emit } = renderMessages();
+    let resolveFirstFetch!: (value: Agent[]) => void;
+    const fetchAgents = vi.fn(
+      () =>
+        new Promise<Agent[]>((resolve) => {
+          resolveFirstFetch = resolve;
+        })
+    );
+    const observer = new QueryObserver<Agent[]>(queryClient, {
+      queryKey: ["agents"],
+      queryFn: fetchAgents,
+      retry: false,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      await waitFor(() => expect(fetchAgents).toHaveBeenCalledTimes(1));
+
+      const creating: Agent = {
+        ...agent("agt-starting"),
+        status: "creating",
+        activity: "starting",
+      };
+      const running: Agent = {
+        ...agent("agt-starting"),
+        status: "running",
+        activity: "idle",
+      };
+
+      emit({ type: "agent.upsert", agent: running });
+      // Still does not seed a cold cache from a partial delta.
+      expect(queryClient.getQueryData(["agents"])).toBeUndefined();
+
+      fetchAgents.mockResolvedValueOnce([running]);
+      await act(async () => {
+        resolveFirstFetch([creating]);
+      });
+
+      await waitFor(() =>
+        expect(queryClient.getQueryData<Agent[]>(["agents"])).toEqual([running])
+      );
+      expect(fetchAgents).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("prevents an in-flight agents refetch from overwriting a concurrent agent.upsert or agent.deleted", async () => {
+    const { queryClient, emit } = renderMessages();
+    const creating: Agent = {
+      ...agent("agt-starting"),
+      status: "creating",
+      activity: "starting",
+    };
+    const running: Agent = {
+      ...agent("agt-starting"),
+      status: "running",
+      activity: "idle",
+    };
+    const keep = agent("keep");
+    queryClient.setQueryData<Agent[]>(["agents"], [creating, keep]);
+
+    let resolveStaleRefetch!: (value: Agent[]) => void;
+    let resolveFreshRefetch!: (value: Agent[]) => void;
+    const fetchAgents = vi
+      .fn<() => Promise<Agent[]>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Agent[]>((resolve) => {
+            resolveStaleRefetch = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<Agent[]>((resolve) => {
+            resolveFreshRefetch = resolve;
+          })
+      );
+
+    const observer = new QueryObserver<Agent[]>(queryClient, {
+      queryKey: ["agents"],
+      queryFn: fetchAgents,
+      retry: false,
+      staleTime: Infinity,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      void queryClient.refetchQueries({ queryKey: ["agents"], exact: true });
+      await waitFor(() => expect(fetchAgents).toHaveBeenCalledTimes(1));
+
+      emit({ type: "agent.upsert", agent: running });
+      await waitFor(() => expect(fetchAgents).toHaveBeenCalledTimes(2));
+
+      // The cancelled stale refetch resolves with old data; it must be ignored.
+      await act(async () => {
+        resolveStaleRefetch([creating, keep]);
+        await Promise.resolve();
+      });
+      expect(
+        queryClient
+          .getQueryData<Agent[]>(["agents"])
+          ?.find((a) => a.id === "agt-starting")?.status
+      ).toBe("running");
+
+      await act(async () => {
+        resolveFreshRefetch([running, keep]);
+      });
+      await waitFor(() =>
+        expect(queryClient.getQueryState(["agents"])?.fetchStatus).toBe("idle")
+      );
+
+      // Same race for agent.deleted during an in-flight refetch.
+      let resolveDeleteStale!: (value: Agent[]) => void;
+      let resolveDeleteFresh!: (value: Agent[]) => void;
+      fetchAgents
+        .mockImplementationOnce(
+          () =>
+            new Promise<Agent[]>((resolve) => {
+              resolveDeleteStale = resolve;
+            })
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<Agent[]>((resolve) => {
+              resolveDeleteFresh = resolve;
+            })
+        );
+
+      void queryClient.refetchQueries({ queryKey: ["agents"], exact: true });
+      await waitFor(() => expect(fetchAgents).toHaveBeenCalledTimes(3));
+
+      emit({ type: "agent.deleted", agentId: "agt-starting" });
+      await waitFor(() => expect(fetchAgents).toHaveBeenCalledTimes(4));
+
+      await act(async () => {
+        resolveDeleteStale([running, keep]);
+        await Promise.resolve();
+      });
+      expect(
+        queryClient.getQueryData<Agent[]>(["agents"])?.map((a) => a.id)
+      ).toEqual(["keep"]);
+
+      await act(async () => {
+        resolveDeleteFresh([keep]);
+      });
+      expect(
+        queryClient.getQueryData<Agent[]>(["agents"])?.map((a) => a.id)
+      ).toEqual(["keep"]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("refreshes only the changed session's Files and Changes queries", () => {
     const { emit, invalidateQueries } = renderMessages();
     emit({ type: "agent.checkout_changed", agentId: "author" });

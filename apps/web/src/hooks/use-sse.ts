@@ -237,6 +237,22 @@ function invalidateOnceFirstFetchSettles(
   promise.then(onSettled, onSettled);
 }
 
+/**
+ * A live `agent.upsert` or `agent.deleted` delta arrived while `["agents"]`
+ * has a GET in flight: that response may have read the database before the
+ * change and would overwrite this delta when it settles. Reconcile without
+ * seeding a cold cache from a partial delta.
+ */
+function reconcileInFlightAgentsFetch(queryClient: QueryClient): void {
+  const state = queryClient.getQueryState<Agent[]>(["agents"]);
+  if (state?.fetchStatus !== "fetching") return;
+  if (state.data === undefined) {
+    invalidateOnceFirstFetchSettles(queryClient, ["agents"]);
+  } else {
+    void queryClient.invalidateQueries({ queryKey: ["agents"], exact: true });
+  }
+}
+
 /** The fastest a busy stream's events may refetch one feed. */
 export const FEED_ENTRY_REFETCH_MS = 1_000;
 
@@ -591,6 +607,10 @@ export function useSSE(authState: AuthState): void {
           void queryClient.invalidateQueries({
             queryKey: ["routing-experiment-settings"],
           });
+          // Cancel any in-flight `GET /api/v1/agents` (such as the initial
+          // mount fetch) before writing the authoritative snapshot so a stale
+          // response cannot settle later and overwrite newer agent state.
+          void queryClient.cancelQueries({ queryKey: ["agents"], exact: true });
           queryClient.setQueryData<Agent[]>(
             ["agents"],
             sortAgentsByCreatedAtDesc(payload.agents)
@@ -663,6 +683,7 @@ export function useSSE(authState: AuthState): void {
             // initial REST response or SSE snapshot arrives.
             old ? applyAgentUpsert(old, payload.agent) : undefined
           );
+          reconcileInFlightAgentsFetch(queryClient);
           return;
         }
 
@@ -821,6 +842,7 @@ export function useSSE(authState: AuthState): void {
           queryClient.setQueryData<Agent[]>(["agents"], (old) =>
             old?.filter((a) => a.id !== payload.agentId)
           );
+          reconcileInFlightAgentsFetch(queryClient);
           // Archival removes the live row; passive identities must switch to
           // readable history immediately, even while a cached identity is fresh.
           queryClient.setQueryData<import("./use-agent-tree").AgentIdentity>(
