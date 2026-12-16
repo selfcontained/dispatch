@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,9 +13,14 @@ import { AttachmentList } from "../chat/chat-attachment-views";
 import { api } from "@/lib/api";
 import { feedbackText } from "./feedback";
 import { openPreviewWindow, windowPreview } from "./window";
-import { PreviewPane } from "./preview-pane";
+import { PREVIEW_LOAD_TIMEOUT_MS, PreviewPane } from "./preview-pane";
 import { connectInspector, readInspection } from "./inspect";
-import { OpenPreview, previewUrl } from "./target";
+import {
+  OpenPreview,
+  isLoopbackHost,
+  isMixedContentUrl,
+  previewUrl,
+} from "./target";
 
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
@@ -438,4 +444,146 @@ it("opens an independent window without leaking the preview URL in navigation", 
 it("suppresses the touch click that could hit a newly opened note editor", () => {
   const { layer } = setup();
   expect(fireEvent.touchEnd(layer)).toBe(false);
+});
+
+it("classifies loopback hosts and HTTPS->HTTP mixed content URLs", () => {
+  expect(isLoopbackHost("localhost")).toBe(true);
+  expect(isLoopbackHost("app.localhost")).toBe(true);
+  expect(isLoopbackHost("127.0.0.1")).toBe(true);
+  expect(isLoopbackHost("[::1]")).toBe(true);
+  expect(isLoopbackHost("192.168.1.110")).toBe(false);
+
+  expect(
+    isMixedContentUrl(
+      new URL("http://192.168.1.110:38423/agents/seed"),
+      "https:"
+    )
+  ).toBe(true);
+  expect(isMixedContentUrl(new URL("http://127.0.0.1:38423/"), "https:")).toBe(
+    false
+  );
+  expect(
+    isMixedContentUrl(
+      new URL("https://192.168.1.110:38423/agents/seed"),
+      "https:"
+    )
+  ).toBe(false);
+  expect(
+    isMixedContentUrl(
+      new URL("http://192.168.1.110:38423/agents/seed"),
+      "http:"
+    )
+  ).toBe(false);
+});
+
+it("fails immediately without a spinner when HTTPS Dispatch opens a plain HTTP LAN preview", () => {
+  const lanTarget = {
+    agentId: "child",
+    title: "LAN Dev",
+    url: "http://192.168.1.110:38423/agents/seed-agent-running-main",
+  };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PreviewPane
+        target={lanTarget}
+        agentName="Child"
+        running
+        pageProtocol="https:"
+        onClose={vi.fn()}
+        viewControl={null}
+      />
+    </QueryClientProvider>
+  );
+
+  expect(screen.queryByTitle("Live preview of LAN Dev")).toBeNull();
+  expect(screen.queryByText("Loading preview…")).toBeNull();
+  expect(screen.getByText("Preview requires HTTPS")).toBeTruthy();
+  expect(button("Markup").hasAttribute("disabled")).toBe(true);
+  const openLink = screen.getByRole("link", { name: "Open in a new tab" });
+  expect(openLink.getAttribute("href")).toBe(lanTarget.url);
+  expect(openLink.getAttribute("target")).toBe("_blank");
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+it("allows loopback HTTP previews on an HTTPS page and recovers on retry after an iframe error", () => {
+  const localTarget = {
+    agentId: "child",
+    title: "Local Dev",
+    url: "http://127.0.0.1:38423/agents/seed-agent-running-main",
+  };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PreviewPane
+        target={localTarget}
+        agentName="Child"
+        running
+        pageProtocol="https:"
+        onClose={vi.fn()}
+        viewControl={null}
+      />
+    </QueryClientProvider>
+  );
+
+  const frame = screen.getByTitle(
+    "Live preview of Local Dev"
+  ) as HTMLIFrameElement;
+  expect(frame.getAttribute("src")).toBe(localTarget.url);
+
+  fireEvent.error(frame);
+  expect(screen.getByText("Couldn’t load preview")).toBeTruthy();
+  expect(screen.queryByTitle("Live preview of Local Dev")).toBeNull();
+  expect(
+    screen.getByRole("link", { name: "Open in a new tab" }).getAttribute("href")
+  ).toBe(localTarget.url);
+
+  fireEvent.click(button("Retry"));
+  const retried = screen.getByTitle("Live preview of Local Dev");
+  fireEvent.load(retried);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(button("Markup").hasAttribute("disabled")).toBe(false);
+});
+
+it("transitions to a clear failure state on timeout while letting a slow frame still recover on load", () => {
+  vi.useFakeTimers();
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PreviewPane
+          target={target}
+          agentName="Child"
+          running
+          onClose={vi.fn()}
+          viewControl={null}
+        />
+      </QueryClientProvider>
+    );
+    const frame = screen.getByTitle("Live preview of Shop");
+    expect(screen.getByText("Loading preview…")).toBeTruthy();
+
+    act(() => {
+      vi.advanceTimersByTime(PREVIEW_LOAD_TIMEOUT_MS);
+    });
+
+    expect(screen.getByText("Couldn’t load preview")).toBeTruthy();
+    expect(screen.queryByText("Loading preview…")).toBeNull();
+    expect(frame.getAttribute("aria-hidden")).toBe("true");
+    expect(frame.getAttribute("tabindex")).toBe("-1");
+    expect(frame.className).toContain("invisible");
+    expect(
+      screen
+        .getByRole("link", { name: "Open in a new tab" })
+        .getAttribute("href")
+    ).toBe(target.url);
+    expect(button("Retry")).toBeTruthy();
+
+    // A slow cold-start server finishing after the timeout still recovers.
+    fireEvent.load(frame);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(frame.getAttribute("aria-hidden")).toBeNull();
+    expect(frame.getAttribute("tabindex")).toBe("0");
+    expect(frame.className).not.toContain("invisible");
+    expect(button("Markup").hasAttribute("disabled")).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });

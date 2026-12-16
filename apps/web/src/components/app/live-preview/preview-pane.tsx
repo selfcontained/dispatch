@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { MessageCircle, Pencil, Send, Trash2, X } from "lucide-react";
+import {
+  ExternalLink,
+  MessageCircle,
+  MonitorOff,
+  Pencil,
+  RotateCw,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react";
 import { redactUrl } from "@dispatch/browser-extension/src/lib/element-context";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -19,7 +28,16 @@ import { useSendFeedback, type PreviewNote } from "./feedback";
 import { PreviewToolbar } from "./preview-toolbar";
 import { openPreviewWindow } from "./window";
 import { PreviewMarkup } from "./markup";
-import { previewUrl, type PreviewTarget } from "./target";
+import { isMixedContentUrl, previewUrl, type PreviewTarget } from "./target";
+
+export const PREVIEW_LOAD_TIMEOUT_MS = 10_000;
+
+type FailureReason = "mixed-content" | "failed";
+
+const FAILURE_TITLES: Record<FailureReason, string> = {
+  "mixed-content": "Preview requires HTTPS",
+  failed: "Couldn’t load preview",
+};
 
 function NoteEditor({
   draft,
@@ -145,6 +163,7 @@ export function PreviewPane({
   collapsed = false,
   fullScreen = false,
   compactActions = false,
+  pageProtocol = window.location.protocol,
   onCollapse,
   onPopOut,
 }: {
@@ -156,15 +175,18 @@ export function PreviewPane({
   collapsed?: boolean;
   fullScreen?: boolean;
   compactActions?: boolean;
+  pageProtocol?: string;
   onCollapse?: () => void;
   onPopOut?: () => void;
 }) {
   const url = previewUrl(target.url)!;
+  const blockedMixedContent = isMixedContentUrl(url, pageProtocol);
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const [reload, setReload] = useState(0);
-  const [state, setState] = useState<"loading" | "ready" | "slow" | "failed">(
-    "loading"
-  );
+  const [frameLoad, setFrameLoad] = useState<{
+    key: number;
+    status: "ready" | "error" | "timeout";
+  } | null>(null);
   const [markup, setMarkup] = useState(false);
   const [inspecting, setInspecting] = useState(false);
   const [view, setView] = useState(0);
@@ -177,6 +199,23 @@ export function PreviewPane({
   const [receipt, setReceipt] = useState("");
   const [blocked, setBlocked] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
+
+  const currentLoad = frameLoad?.key === reload ? frameLoad.status : null;
+  const state: "loading" | "ready" | "failed" = blockedMixedContent
+    ? "failed"
+    : currentLoad === "ready"
+      ? "ready"
+      : currentLoad === "error" || currentLoad === "timeout"
+        ? "failed"
+        : "loading";
+  const mountFrame = !blockedMixedContent && currentLoad !== "error";
+  const failureReason: FailureReason | null =
+    state === "failed"
+      ? blockedMixedContent
+        ? "mixed-content"
+        : "failed"
+      : null;
+
   const send = useSendFeedback(
     target.agentId,
     redactUrl(url.href),
@@ -190,10 +229,20 @@ export function PreviewPane({
   const busy = send.isPending;
 
   useEffect(() => {
+    if (!frame) return;
+    const onError = () => setFrameLoad({ key: reload, status: "error" });
+    frame.addEventListener("error", onError);
+    return () => frame.removeEventListener("error", onError);
+  }, [frame, reload]);
+
+  useEffect(() => {
     if (state !== "loading") return;
-    const timer = window.setTimeout(() => setState("slow"), 10000);
+    const timer = window.setTimeout(
+      () => setFrameLoad({ key: reload, status: "timeout" }),
+      PREVIEW_LOAD_TIMEOUT_MS
+    );
     return () => window.clearTimeout(timer);
-  }, [state, reload]);
+  }, [reload, state]);
 
   // Markers belong to a particular viewport. Keep earlier notes in the
   // review list, without painting them over a reflow or a different page.
@@ -277,6 +326,13 @@ export function PreviewPane({
       </span>
     </Button>
   );
+  function handleReload() {
+    setMarkup(false);
+    setBlocked(false);
+    setFrameLoad(null);
+    setReload((n) => n + 1);
+  }
+
   return (
     <>
       <PreviewToolbar
@@ -297,12 +353,7 @@ export function PreviewPane({
           })
         }
         onClose={() => (notes.length || editor ? setDiscard(true) : onClose())}
-        onReload={() => {
-          setMarkup(false);
-          setBlocked(false);
-          setState("loading");
-          setReload((n) => n + 1);
-        }}
+        onReload={handleReload}
         busy={busy}
         editing={!!editor}
         noteCount={notes.length}
@@ -328,50 +379,70 @@ export function PreviewPane({
           collapsed && "hidden"
         )}
       >
-        <iframe
-          ref={setFrame}
-          key={reload}
-          src={target.url}
-          title={`Live preview of ${target.title}`}
-          referrerPolicy="no-referrer"
-          sandbox="allow-scripts allow-same-origin allow-forms"
-          tabIndex={markup ? -1 : 0}
-          className={cn(
-            "h-full w-full border-0 transition-opacity duration-[180ms] ease-out motion-reduce:transition-none",
-            state === "loading" && "opacity-0",
-            markup && "pointer-events-none"
-          )}
-          onLoad={() => {
-            setView((n) => n + 1);
-            setState("ready");
-          }}
-          onError={() => setState("failed")}
-        />
+        {mountFrame && (
+          <iframe
+            ref={setFrame}
+            key={reload}
+            src={target.url}
+            title={`Live preview of ${target.title}`}
+            referrerPolicy="no-referrer"
+            sandbox="allow-scripts allow-same-origin allow-forms"
+            tabIndex={markup || state === "failed" ? -1 : 0}
+            aria-hidden={state === "failed" || undefined}
+            className={cn(
+              "h-full w-full border-0 transition-opacity duration-[180ms] ease-out motion-reduce:transition-none",
+              state === "loading" && "opacity-0",
+              state === "failed" && "invisible pointer-events-none",
+              markup && "pointer-events-none"
+            )}
+            onLoad={() => {
+              setView((n) => n + 1);
+              setFrameLoad({ key: reload, status: "ready" });
+            }}
+          />
+        )}
         {state === "loading" && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 bg-background text-body-sm text-muted-foreground">
             <Spinner />
             Loading preview…
           </div>
         )}
-        {(state === "slow" || state === "failed") && (
-          <Alert
-            className="absolute inset-x-3 top-3 bg-background shadow-elev-floating"
-            tone="warning"
-            title={
-              state === "slow"
-                ? "Still loading…"
-                : "Couldn’t load this preview."
-            }
+        {failureReason && (
+          <div
+            role="alert"
+            className="absolute inset-0 flex overflow-y-auto bg-background p-4 text-center"
           >
-            <a
-              className="underline"
-              href={target.url}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Open in a new tab
-            </a>
-          </Alert>
+            <div className="m-auto flex w-full max-w-full flex-col items-center gap-3">
+              <MonitorOff
+                aria-hidden="true"
+                className="size-6 shrink-0 text-muted-foreground"
+              />
+              <div className="min-w-0 max-w-full space-y-0.5">
+                <p className="text-body-sm font-medium text-foreground">
+                  {FAILURE_TITLES[failureReason]}
+                </p>
+                <p className="truncate font-mono text-label-sm text-muted-foreground">
+                  {url.host}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button size="sm" variant="primary" asChild>
+                  <a
+                    href={target.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <ExternalLink /> Open in a new tab
+                  </a>
+                </Button>
+                {!blockedMixedContent && (
+                  <Button size="sm" variant="ghost" onClick={handleReload}>
+                    <RotateCw /> Retry
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
         )}
         {frame && markup && (
           <PreviewMarkup
