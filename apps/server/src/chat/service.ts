@@ -3336,6 +3336,8 @@ export class StreamService {
     input: PostInput,
     opts: {
       root?: string;
+      /** Trusted startup reports remain durable when their recipient is offline. Never read from PostInput. */
+      retainUnavailableRecipient?: boolean;
       /** The caller sends this ask to Slack itself (notify with a form). */
       skipExternalAsk?: boolean;
       /** Runs in the block's insert transaction (it commits or rolls back with it). */
@@ -3364,6 +3366,7 @@ export class StreamService {
     input: PostInput,
     opts: {
       root?: string;
+      retainUnavailableRecipient?: boolean;
       skipExternalAsk?: boolean;
       afterInsert?: (db: PoolClient, block: Block) => Promise<void>;
     },
@@ -3566,6 +3569,7 @@ export class StreamService {
         try {
           return await this.canDeliver(id, true);
         } catch (error) {
+          if (opts.retainUnavailableRecipient) return false;
           // Persist child requests even when their owner is unavailable.
           // The failed row remains discoverable and can be retried on restart.
           if (

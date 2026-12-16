@@ -100,6 +100,7 @@ import {
   AgentError,
   CheckoutStatusUnavailable,
   LifecycleSuperseded,
+  LaunchHostStarted,
 } from "./errors.js";
 import { admitLaunch } from "./launch-admission.js";
 import { type AgentEventBus, createAgentEventBus } from "./events.js";
@@ -340,10 +341,21 @@ type CreateAgentInput = {
 /** A file on this machine that a launch's first turn names by path. */
 export type StartupReference = { source: string; name: string };
 
+/** Retry context belongs only to this controller process; never persisted. */
+export type OwnerReviewAttempt = {
+  launcherId: string;
+  persona: string;
+  expectedWorkspace: string;
+  attempt: 0 | 1;
+  replaces?: string;
+};
+
 type CreateAgentOptions = {
+  ownerReview?: OwnerReviewAttempt;
   detachLaunch?: boolean;
   /** Trusted shared-checkout launch, never accepted from an HTTP payload. */
   useWorktreeOf?: string;
+  expectedWorkspace?: string;
   taskPersonaBody?: string;
   /** Commit owner state before the engine can discover tools or run a turn. */
   beforeLaunch?: (agentId: string) => Promise<void>;
@@ -531,6 +543,8 @@ export class AgentManager {
     action: () => Promise<T>,
     serialize = true
   ): Promise<T> {
+    this.activeCreateLaunches.delete(id);
+    this.ownerReviewAttempts.delete(id);
     this.stoppingOrArchiving.set(
       id,
       (this.stoppingOrArchiving.get(id) ?? 0) + 1
@@ -550,6 +564,19 @@ export class AgentManager {
       else this.stoppingOrArchiving.delete(id);
       this.retryLegacyMcpHost(id);
     }
+  }
+
+  private readonly activeCreateLaunches = new Map<string, string>();
+  private readonly ownerReviewAttempts = new Map<string, OwnerReviewAttempt>();
+  private ownerReviewFailureHandler?: (
+    agentId: string,
+    error: unknown,
+    attempt: OwnerReviewAttempt
+  ) => Promise<void>;
+  setOwnerReviewFailureHandler(
+    handler: NonNullable<AgentManager["ownerReviewFailureHandler"]>
+  ): void {
+    this.ownerReviewFailureHandler = handler;
   }
 
   private readonly lifecycleOperations = new Map<string, Promise<void>>();
@@ -900,6 +927,8 @@ export class AgentManager {
         if (launch.kind === "start" || !launch.create)
           return void (await this.startAgentClaimed(agentId, launchId));
         const create = launch.create;
+        // A recovered create has no reliable in-memory retry count.
+        if (recovered) this.ownerReviewAttempts.delete(agentId);
         await this.continueLaunch(agentId, {
           workspace: null,
           originalCwd: agent.cwd,
@@ -2545,6 +2574,8 @@ export class AgentManager {
       return null;
     };
 
+    if (options.ownerReview)
+      this.ownerReviewAttempts.set(p.id, options.ownerReview);
     const launch = this.launchAgent({
       id: p.id,
       type: p.type,
@@ -2729,6 +2760,14 @@ export class AgentManager {
     if (useWorktreeOf !== undefined) {
       const candidate = await this.getAgent(useWorktreeOf);
       const ownerWorkdir = candidate ? reviewerWorkspace(candidate) : undefined;
+      if (
+        options.expectedWorkspace !== undefined &&
+        options.expectedWorkspace !== ownerWorkdir
+      )
+        throw new AgentError(
+          "The reviewer workspace changed before retry.",
+          409
+        );
       const decision = admitLaunch({
         phase: "sharedBinding",
         input,
@@ -3540,6 +3579,8 @@ export class AgentManager {
     const { workspace, chatLaunchPost } = opts;
     // One ID for this attempt, wherever it is held or retried.
     const launchId = opts.launchId ?? randomUUID();
+    this.activeCreateLaunches.set(id, launchId);
+    let hostReady = false;
     try {
       const agent = opts.agent ?? (await this.getRequiredAgent(id));
       if (await this.holdLaunch(agent, "create", launchId, opts)) return;
@@ -3560,6 +3601,7 @@ export class AgentManager {
           return;
         throw error;
       }
+      hostReady = true;
       const { sessionId } = started;
       // A launch that had no folder to read at create warms up now that its
       // launch checkout exists (a released create had none to read).
@@ -3647,9 +3689,24 @@ export class AgentManager {
             ? { source: "chat", chatMessageId: chatLaunchPost.messageId }
             : undefined
         );
+      this.activeCreateLaunches.delete(id);
+      this.ownerReviewAttempts.delete(id);
     } catch (error) {
-      if (!(error instanceof LifecycleSuperseded))
-        await this.failLaunch(id, error);
+      if (!(error instanceof LifecycleSuperseded)) {
+        if (
+          this.activeCreateLaunches.get(id) !== launchId ||
+          this.stoppingOrArchiving.has(id)
+        )
+          throw new LifecycleSuperseded("Agent startup was cancelled.");
+        this.activeCreateLaunches.delete(id);
+        if (hostReady)
+          await this.failCreate(
+            id,
+            new LaunchHostStarted(errorMessage(error), { cause: error }),
+            true
+          );
+        else await this.failLaunch(id, error);
+      }
     }
   }
 
@@ -4126,7 +4183,11 @@ export class AgentManager {
    * already inserted as `creating`, so an escaping error would strand it in
    * that state with a stale setup phase.
    */
-  private async failCreate(id: string, error: unknown): Promise<never> {
+  private async failCreate(
+    id: string,
+    error: unknown,
+    hostReady = false
+  ): Promise<never> {
     const stale = await this.staleReportFailure(id, error);
     if (stale)
       this.logger.warn(
@@ -4134,7 +4195,28 @@ export class AgentManager {
         "Launch failed on a stale runner report"
       );
     const message = stale?.message ?? errorMessage(error);
-    await this.setAgentStatus(id, "error", message);
+    let claimed = false;
+    if (!this.stoppingOrArchiving.has(id)) {
+      claimed = await this.setAgentStatus(
+        id,
+        "error",
+        message,
+        undefined,
+        "creating"
+      );
+      if (!claimed && hostReady)
+        claimed = await this.setAgentStatus(
+          id,
+          "error",
+          message,
+          undefined,
+          "running"
+        );
+    }
+    if (!claimed) {
+      this.ownerReviewAttempts.delete(id);
+      throw new LifecycleSuperseded("Agent startup was cancelled.");
+    }
     // A workspace that never came up says so where it was being watched.
     await this.recordStartup(() =>
       this.launchContextRecorder?.recordStartupDone?.({
@@ -4150,7 +4232,29 @@ export class AgentManager {
       `Failed to create agent: ${message}`
     );
 
-    throw new AgentError(`Failed to create agent: ${message}`, 500);
+    const failure = new AgentError(`Failed to create agent: ${message}`, 500, {
+      cause: error,
+    });
+    const ownerReview = this.ownerReviewAttempts.get(id);
+    this.ownerReviewAttempts.delete(id);
+    const handler =
+      ownerReview && this.ownerReviewFailureHandler
+        ? (failedId: string, failure: unknown) =>
+            this.ownerReviewFailureHandler!(failedId, failure, ownerReview)
+        : undefined;
+    if (
+      handler &&
+      !this.stoppingOrArchiving.has(id) &&
+      (await this.getAgent(id))?.status === "error"
+    ) {
+      void handler(id, failure).catch((err: unknown) => {
+        this.logger.warn(
+          { err, agentId: id },
+          "Detached launch failure reporting failed"
+        );
+      });
+    }
+    throw failure;
   }
 
   async updateSetupPhase(id: string, phase: SetupPhase): Promise<void> {
@@ -4221,6 +4325,7 @@ export class AgentManager {
     heldLaunchId?: string,
     recycle?: RecycleRestart
   ): Promise<AgentRecord> {
+    this.activeCreateLaunches.delete(id);
     const launchId = heldLaunchId ?? randomUUID();
     let agent = await this.getRequiredAgent(id);
     if (!(await this.pendingStop(id)) && (await this.runtime.attach(id))) {

@@ -301,7 +301,8 @@ const STDERR_TAIL_MAX_CHARS = 8 * 1024;
  * Shared with the supervisor so its shutdown deadline covers every stop phase.
  */
 export const TEARDOWN_STEP_MS = 1_500;
-const HANDSHAKE_TIMEOUT_MS = 30_000;
+// Leave headroom under the server's 60s launch deadline for transport and teardown.
+const HANDSHAKE_TIMEOUT_MS = 45_000;
 
 /**
  * The ACP SDK reports an agent-side exception as JSON-RPC "Internal error"

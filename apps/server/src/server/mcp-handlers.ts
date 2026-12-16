@@ -131,6 +131,11 @@ type CreateMcpHandlersDeps = {
   slackNotifier: SlackNotifier;
   publishUiEvent: PublishUiEvent;
   projectAgentForClient: <T extends AgentRecord>(agent: T) => T;
+  reportReviewerFailure?: (
+    reviewerId: string,
+    launcherId: string,
+    text: string
+  ) => Promise<void>;
   sendAgentPrompt: SendAgentPrompt;
   /**
    * Enqueue-and-settle delivery: the caller learns the real outcome once
@@ -1166,6 +1171,7 @@ async function handleDeleteFile(
 
 export function createMcpHandlers(deps: CreateMcpHandlersDeps) {
   const personaHandlers = createPersonaHandlers({
+    reportReviewerFailure: deps.reportReviewerFailure,
     pool: deps.pool,
     agentManager: deps.agentManager,
     publishUiEvent: deps.publishUiEvent,

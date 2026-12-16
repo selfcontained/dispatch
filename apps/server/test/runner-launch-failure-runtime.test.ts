@@ -14,7 +14,10 @@ import { encodeMessage, ndjsonDecoder } from "./runner-update-hold-fixtures.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
-import { launchFailureOf } from "../src/agents/launch-failure.js";
+import {
+  launchFailureOf,
+  launchOutcomeUncertain,
+} from "../src/agents/launch-failure.js";
 import { RunnerAcknowledgementLost } from "@dispatch/runner-host";
 import type { RuntimeLaunch } from "../src/agents/runtime.js";
 import { attachedHost } from "./runner-update-hold-fixtures.js";
@@ -148,5 +151,6 @@ describe("an enrolled runner's engine refusing a start", () => {
     });
     expect(error).toBeInstanceOf(RunnerAcknowledgementLost);
     expect(launchFailureOf(error)).toBeUndefined();
+    expect(launchOutcomeUncertain(error)).toBe(true);
   });
 });

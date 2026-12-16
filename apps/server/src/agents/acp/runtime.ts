@@ -10,7 +10,7 @@ import {
   type SessionCommand,
   type SessionSetting,
 } from "@dispatch/runner-protocol/contract";
-import { AgentError } from "../errors.js";
+import { AgentError, LaunchOutcomeUncertain } from "../errors.js";
 import { classifyStartError, withLaunchFailure } from "../launch-failure.js";
 import { isPromptImageMimeType } from "./prompt-source.js";
 import type { RuntimeLaunch } from "../runtime.js";
@@ -1884,9 +1884,15 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
           // The host may still come up, so only an engine's own refusal
           // (missing, signed out, too old) is named; never "not connected".
           const failure = classifyStartError(err);
-          throw err instanceof Error && failure?.kind !== "runner_unavailable"
-            ? withLaunchFailure(err, failure)
-            : err;
+          throw withLaunchFailure(
+            new LaunchOutcomeUncertain(
+              err instanceof Error ? err.message : String(err),
+              {
+                cause: err,
+              }
+            ),
+            failure?.kind === "runner_unavailable" ? undefined : failure
+          );
         }
         throw await launchFailed(input.agentId, err);
       }

@@ -11,6 +11,9 @@ afterEach(() => {
   for (const fixture of validationFixtures.splice(0)) fixture.close();
   forgetLearnedAgentModels();
 });
+import { getEnabledAgentTypes } from "../src/agent-type-settings.js";
+import { AgentError, LaunchHostStarted } from "../src/agents/errors.js";
+import { RunnerAcknowledgementLost } from "@dispatch/runner-host";
 import { access, readFile, readdir } from "node:fs/promises";
 import Fastify from "fastify";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -93,6 +96,7 @@ function setup(parentChanges: Record<string, unknown> = {}) {
     ]),
   };
   const agentManager = {
+    setOwnerReviewFailureHandler: vi.fn(),
     getAgent: vi.fn(async (_id?: string) => parent),
     comparisonBase: vi.fn(async (agent: typeof parent) =>
       agentComparisonBase(agent, "review")
@@ -134,13 +138,18 @@ function setup(parentChanges: Record<string, unknown> = {}) {
       })
     ),
   };
+  const reportReviewerFailure = vi.fn(
+    async (_reviewer: string, _id: string, _text: string) => {}
+  );
   const handlers = createPersonaHandlers({
+    reportReviewerFailure,
+    ownerReviewWait: async () => {},
     pool: {} as any,
     agentManager: agentManager as any,
     publishUiEvent: vi.fn(),
     projectAgentForClient: (agent: any) => ({ ...agent }),
   });
-  return { parent, agentManager, handlers, checkout };
+  return { parent, agentManager, handlers, checkout, reportReviewerFailure };
 }
 
 beforeEach(() => vi.clearAllMocks());
@@ -228,7 +237,7 @@ describe("code owner launches through the checkout boundary", () => {
           ]),
           personaContext: expect.stringContaining(context),
         }),
-        { detachLaunch: true, useWorktreeOf: "parent" }
+        expect.objectContaining({ detachLaunch: true, useWorktreeOf: "parent" })
       );
       // These spies also catch checkout access hidden inside a helper. The source
       // locator may be opaque, and neither placement may consult the server host.
@@ -463,7 +472,10 @@ describe("code owner launches through the checkout boundary", () => {
               'Matched changed paths:\n"src/a.ts"'
             ),
           }),
-          { detachLaunch: true, useWorktreeOf: "parent" }
+          expect.objectContaining({
+            detachLaunch: true,
+            useWorktreeOf: "parent",
+          })
         );
     }
   );
@@ -545,7 +557,7 @@ describe("code owner launches through the checkout boundary", () => {
           expect.stringContaining("Legacy review instructions"),
         ]),
       }),
-      { detachLaunch: true, useWorktreeOf: "parent" }
+      expect.objectContaining({ detachLaunch: true, useWorktreeOf: "parent" })
     );
   });
 
@@ -606,7 +618,7 @@ describe("code owner launches through the checkout boundary", () => {
           expect.stringContaining(builtin.body.trimEnd()),
         ]),
       }),
-      { detachLaunch: true, useWorktreeOf: "parent" }
+      expect.objectContaining({ detachLaunch: true, useWorktreeOf: "parent" })
     );
     await handlers.launchPersonaAgent(parent.id, {
       persona: "code-review",
@@ -621,10 +633,180 @@ describe("code owner launches through the checkout boundary", () => {
           expect.stringContaining(instructions),
         ]),
       }),
-      { detachLaunch: true, useWorktreeOf: "parent" }
+      expect.objectContaining({ detachLaunch: true, useWorktreeOf: "parent" })
     );
     expect(readFile).not.toHaveBeenCalled();
     expect(runCommand).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    "reports late startup failure and one retry (retry fails: %s)",
+    async (retryFails) => {
+      const { handlers, checkout, agentManager, reportReviewerFailure } =
+        setup();
+      checkout.content.set(modernOwnersPath, ownersMap("owner-one"));
+      checkout.content.set(
+        personaFile("owner-one"),
+        "---\nname: Owner One\ndescription: Review\ntype: review\n---\nReview changes"
+      );
+      const result = await handlers.launchOwnerReviews("parent", {
+        context: "Review",
+      });
+      expect(result.launched).toHaveLength(1);
+      const options = (
+        agentManager.createAgent.mock.calls[0] as unknown as [
+          unknown,
+          { onLaunchFailure: (id: string, error: Error) => Promise<void> },
+        ]
+      )[1];
+      if (retryFails)
+        agentManager.createAgent.mockRejectedValueOnce(
+          new Error("still unavailable")
+        );
+      agentManager.getAgent.mockResolvedValue({
+        ...agentManager.createAgent.mock.calls[0][0],
+        id: "failed-reviewer",
+        status: "error",
+      } as any);
+      await agentManager.setOwnerReviewFailureHandler.mock.calls[0][0](
+        "failed-reviewer",
+        new Error("handshake timed out"),
+        (options as any).ownerReview
+      );
+      expect(agentManager.createAgent).toHaveBeenCalledTimes(2);
+      expect(agentManager.createAgent.mock.calls[1]).toEqual([
+        agentManager.createAgent.mock.calls[0][0],
+        expect.objectContaining({
+          detachLaunch: true,
+          useWorktreeOf: "parent",
+          expectedWorkspace: "/checkout",
+          ownerReview: expect.objectContaining({ attempt: 1 }),
+        }),
+      ]);
+      expect(reportReviewerFailure).toHaveBeenCalledWith(
+        "failed-reviewer",
+        "parent",
+        expect.stringContaining("owner-one (failed-reviewer)")
+      );
+      expect(reportReviewerFailure.mock.calls[0][2]).toContain(
+        "One retry was attempted"
+      );
+      expect(reportReviewerFailure.mock.calls[0][2]).toContain(
+        retryFails ? "Retry could not be queued" : "Retry queued as"
+      );
+    }
+  );
+
+  it.each(["disabled", "uncertain", "host-ready", "secret", "held-retry"])(
+    "handles late startup safely (%s)",
+    async (scenario) => {
+      const { handlers, checkout, agentManager, reportReviewerFailure } =
+        setup();
+      checkout.content.set(modernOwnersPath, ownersMap("owner-one"));
+      checkout.content.set(personaFile("owner-one"), "Review changed paths");
+      await handlers.launchOwnerReviews("parent", { context: "Review" });
+      const options = (agentManager.createAgent.mock.calls[0] as any)[1];
+      if (scenario === "disabled")
+        vi.mocked(getEnabledAgentTypes).mockResolvedValueOnce([]);
+      const error =
+        scenario === "uncertain"
+          ? new AgentError("launch failed", 500, {
+              cause: new RunnerAcknowledgementLost("secret-original"),
+            })
+          : scenario === "host-ready"
+            ? new LaunchHostStarted("secret-original")
+            : new Error("secret-original");
+      agentManager.getAgent.mockResolvedValue({
+        ...agentManager.createAgent.mock.calls[0][0],
+        id: "failed-reviewer",
+        status: "error",
+      } as any);
+      await agentManager.setOwnerReviewFailureHandler.mock.calls[0][0](
+        "failed-reviewer",
+        error,
+        options.ownerReview
+      );
+      expect(agentManager.createAgent).toHaveBeenCalledTimes(
+        ["disabled", "uncertain", "host-ready"].includes(scenario) ? 1 : 2
+      );
+      if (["secret", "held-retry"].includes(scenario)) {
+        const replacementOptions = (
+          agentManager.createAgent.mock.calls[1] as any
+        )[1];
+        await agentManager.setOwnerReviewFailureHandler.mock.calls[0][0](
+          "replacement",
+          new Error("secret-retry"),
+          replacementOptions.ownerReview
+        );
+        expect(agentManager.createAgent).toHaveBeenCalledTimes(2);
+        expect(reportReviewerFailure.mock.calls[0][2]).toContain(
+          "Retry queued"
+        );
+        expect(reportReviewerFailure.mock.calls[1][2]).toContain(
+          "No further retry"
+        );
+      }
+      const reports = JSON.stringify(reportReviewerFailure.mock.calls);
+      expect(reports).not.toContain("secret-original");
+      expect(reports).not.toContain("secret-retry");
+      if (scenario === "disabled") expect(reports).toContain("engine disabled");
+      if (scenario === "uncertain")
+        expect(reports).toContain("outcome unknown");
+    }
+  );
+
+  it("orders a replacement failure after its original receipt and keeps the original ID on recovery", async () => {
+    const { handlers, checkout, agentManager, reportReviewerFailure } = setup();
+    checkout.content.set(modernOwnersPath, ownersMap("owner-one"));
+    await handlers.launchOwnerReviews("parent", { context: "Review" });
+    const original = agentManager.createAgent.mock.calls[0] as any;
+    agentManager.getAgent.mockResolvedValue({
+      ...original[0],
+      id: "failed-reviewer",
+      status: "error",
+    } as any);
+    const reportEntered = Promise.withResolvers<void>();
+    const releaseReport = Promise.withResolvers<void>();
+    reportReviewerFailure.mockImplementationOnce(async () => {
+      reportEntered.resolve();
+      await releaseReport.promise;
+    });
+    const failure = agentManager.setOwnerReviewFailureHandler.mock.calls[0][0];
+    const first = failure(
+      "failed-reviewer",
+      new Error("startup"),
+      original[1].ownerReview
+    );
+    await reportEntered.promise;
+    const replacementAttempt = (
+      agentManager.createAgent.mock.calls[1] as any
+    )[1].ownerReview;
+    const second = failure(
+      "replacement",
+      new Error("retry"),
+      replacementAttempt
+    );
+    expect(reportReviewerFailure).toHaveBeenCalledTimes(1);
+    releaseReport.resolve();
+    await Promise.all([first, second]);
+    expect(reportReviewerFailure.mock.calls[1][2]).toContain(
+      "replacing failed-reviewer"
+    );
+    expect(reportReviewerFailure.mock.calls[1][2]).toContain(
+      "No further retry"
+    );
+    const recovered = setup();
+    await recovered.agentManager.setOwnerReviewFailureHandler.mock.calls[0][0](
+      "recovered-replacement",
+      new Error("retry"),
+      replacementAttempt
+    );
+    expect(recovered.reportReviewerFailure).toHaveBeenCalledWith(
+      "recovered-replacement",
+      "parent",
+      expect.stringContaining("replacing failed-reviewer")
+    );
+    expect(recovered.agentManager.createAgent).not.toHaveBeenCalled();
   });
 
   it("reports a partial launch without hiding successful agents", async () => {
@@ -673,7 +855,7 @@ describe("code owner launches through the checkout boundary", () => {
         type: "claude",
         fullAccess: false,
       }),
-      { detachLaunch: true, useWorktreeOf: "parent" }
+      expect.objectContaining({ detachLaunch: true, useWorktreeOf: "parent" })
     );
   });
 

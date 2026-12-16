@@ -185,6 +185,45 @@ describe("AcpDriver", () => {
     }
   });
 
+  it.each([false, true])(
+    "allows cold startup beyond 30s, bounded at 45s (timeout: %s)",
+    async (timesOut) => {
+      vi.useFakeTimers();
+      let ready!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const fake = createFakeAcpAgent({
+        initialize: async () => {
+          ready();
+          await pending;
+        },
+      });
+      const { driver } = driverWith(fake);
+      const started = driver.start(launch({}, "codex"));
+      const checked = timesOut
+        ? expect(started).rejects.toThrow("handshake within 45s")
+        : started;
+      try {
+        await entered;
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(fake.signals).toEqual([]);
+        if (timesOut) await vi.advanceTimersByTimeAsync(14_000);
+        else finish();
+        await checked;
+        expect(fake.signals.includes("SIGKILL")).toBe(timesOut);
+      } finally {
+        finish();
+        vi.useRealTimers();
+        await driver.stop("agt_1");
+      }
+    }
+  );
+
   const sqliteExit =
     "Codex process has exited with code 1: Error: failed to initialize sqlite state runtime under /tmp/disposable: failed to initialize state runtime at /tmp/disposable";
 

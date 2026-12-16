@@ -181,10 +181,12 @@ describe("code owner routing", () => {
       if (persona === "runtime-owner") throw new Error("runtime unavailable");
       return { agentId: `agent-${persona}` };
     });
+    const wait = vi.fn(async (_ms: number) => {});
     const result = await launchOwnerReviewPlan(
       plan,
       "Changed review delivery",
-      launch
+      launch,
+      wait
     );
     expect(result.launched.map((owner) => owner.persona)).toEqual([
       "code-review",
@@ -198,6 +200,13 @@ describe("code owner routing", () => {
       },
     ]);
     expect(launch).toHaveBeenCalledTimes(3);
+    expect(wait.mock.calls).toEqual([[250], [250]]);
+    expect(launch.mock.invocationCallOrder[0]).toBeLessThan(
+      wait.mock.invocationCallOrder[0]
+    );
+    expect(wait.mock.invocationCallOrder[0]).toBeLessThan(
+      launch.mock.invocationCallOrder[1]
+    );
     expect(launch.mock.calls[1][1]).toContain("src/reviews/a.ts");
     expect(launch.mock.calls[1][1]).toContain("Changed review delivery");
     expect(launch.mock.calls[1][1]).toMatch(/^## Code ownership scope/);

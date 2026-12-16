@@ -1,3 +1,4 @@
+import { LaunchOutcomeUncertain, LaunchHostStarted } from "./errors.js";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import type { BlockLaunchFailure } from "@dispatch/shared";
 
@@ -101,4 +102,28 @@ export function launchFailureMessage(
     case "runner_unavailable":
       return `${runner} isn’t connected, so the agent didn’t start.`;
   }
+}
+
+export function launchOutcomeUncertain(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  while (error instanceof Error && !seen.has(error)) {
+    seen.add(error);
+    if (
+      error instanceof LaunchOutcomeUncertain ||
+      error instanceof RunnerAcknowledgementLost
+    )
+      return true;
+    error = error.cause;
+  }
+  return false;
+}
+
+export function launchHostStarted(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  while (error instanceof Error && !seen.has(error)) {
+    seen.add(error);
+    if (error instanceof LaunchHostStarted) return true;
+    error = error.cause;
+  }
+  return false;
 }
