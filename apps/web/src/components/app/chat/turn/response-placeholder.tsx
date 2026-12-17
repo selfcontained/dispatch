@@ -731,7 +731,9 @@ export function ResponsePlaceholderVisual({
       className={cn(
         "dispatch-placeholder relative w-full rounded-lg border border-border-subtle bg-surface-subtle overflow-clip",
         !quiet && !settled && "dispatch-placeholder-chase",
-        compact ? "px-2.5 pt-2.5 pb-1.5" : "mt-3 md:max-w-md px-2 pt-2",
+        compact
+          ? "max-w-[52rem] px-2.5 pt-2.5 pb-1.5"
+          : "mt-3 md:max-w-md px-2 pt-2",
         !compact && (hasFooter ? "pb-1" : "pb-2"),
         reducedCells && "dispatch-defrag-reduced"
       )}
