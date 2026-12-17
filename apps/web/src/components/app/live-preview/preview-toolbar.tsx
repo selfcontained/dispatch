@@ -21,6 +21,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { RowButton } from "@/components/ui/row-button";
 import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
 import { useCopyText } from "@/hooks/use-copy";
+import { cn } from "@/lib/utils";
 
 export type PreviewHealth = "live" | "loading" | "failed" | "closed";
 
@@ -32,11 +33,11 @@ const HEALTH: Record<PreviewHealth, { tone: StatusDotTone; label: string }> = {
 };
 
 function Divider() {
-  return <div aria-hidden="true" className="mx-0.5 h-5 w-px bg-border" />;
+  return <div aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />;
 }
 
-// Browser-style: where the page is, the pane's one labelled action
-// (Markup), the window controls, then Close on its own.
+// Browser-style: where the page is, then one connected group holding the
+// pane's labelled action (Markup) and its window controls, then Close.
 export function PreviewToolbar({
   title,
   host,
@@ -159,14 +160,26 @@ export function PreviewToolbar({
     </ActionMenu>
   );
   const compact = compactActions || fullScreen;
+  const collapse = onCollapse && !collapsed && (
+    <IconButton
+      size="icon-sm"
+      label="Collapse preview"
+      aria-expanded
+      onClick={onCollapse}
+    >
+      <ChevronUp />
+    </IconButton>
+  );
   const windowControls = compact ? (
     <>
       {!fullScreen && viewControl}
+      {collapse}
       {menu}
     </>
   ) : (
     <>
       {viewControl}
+      {collapse}
       {onPopOut && (
         <IconButton
           size="icon-sm"
@@ -189,29 +202,36 @@ export function PreviewToolbar({
   );
   const hasWindowControls =
     (!fullScreen && !!viewControl) ||
+    !!collapse ||
     (compact ? !!menu : !!onPopOut || !!openUrl);
 
   return (
     <header className="flex h-12 shrink-0 items-center gap-1 px-1.5 [container-type:inline-size]">
-      {onCollapse ? (
+      {onCollapse && collapsed ? (
+        // Collapsed, the whole bar is the way back.
         <RowButton
-          aria-label={collapsed ? "Expand preview" : "Collapse preview"}
-          aria-expanded={!collapsed}
+          aria-label="Expand preview"
+          aria-expanded={false}
           className="h-8 min-w-0 flex-1 gap-2 px-2"
           onClick={onCollapse}
         >
           {where}
-          {collapsed ? (
-            <ChevronDown className="size-icon-sm shrink-0 text-muted-foreground" />
-          ) : (
-            <ChevronUp className="size-icon-sm shrink-0 text-muted-foreground" />
-          )}
-          {collapsed && noteCount > 0 && (
+          {noteCount > 0 && (
             <span className="ml-auto shrink-0 text-label-sm text-muted-foreground">
               {noteCount} {noteCount === 1 ? "note" : "notes"}
             </span>
           )}
+          <ChevronDown
+            className={cn(
+              "size-icon-md shrink-0 text-muted-foreground",
+              !noteCount && "ml-auto"
+            )}
+          />
         </RowButton>
+      ) : onCollapse ? (
+        <div className="flex h-8 min-w-0 flex-1 items-center gap-2 px-2">
+          {where}
+        </div>
       ) : fullScreen ? (
         <div className="mr-auto">{viewControl}</div>
       ) : (
@@ -240,7 +260,11 @@ export function PreviewToolbar({
         </div>
       )}
       {!collapsed && (
-        <>
+        <div
+          role="group"
+          aria-label="Preview controls"
+          className="surface-inset flex min-h-8 shrink-0 items-center gap-0.5 rounded-md p-0.5"
+        >
           {markupControl}
           {hasWindowControls && (
             <>
@@ -248,8 +272,7 @@ export function PreviewToolbar({
               {windowControls}
             </>
           )}
-          <Divider />
-        </>
+        </div>
       )}
       {close}
     </header>

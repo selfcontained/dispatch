@@ -475,7 +475,7 @@ export function PreviewPane({
   const markupControl = (
     <Button
       ref={toggle}
-      size="sm"
+      size="xs"
       variant="ghost"
       aria-label="Markup"
       pressed={markup}
