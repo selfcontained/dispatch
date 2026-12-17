@@ -225,6 +225,9 @@ export class BrowserListener {
   async listen(): Promise<ListenResult> {
     if (this.servers.length) throw new Error("Already listening");
     const hosts = this.options.listenHosts.map(bareHost);
+    // A lone "::" is dual-stack (as Fastify binds it); only pin IPv6-only when
+    // IPv4 addresses are bound by their own listeners.
+    const separateIpv4 = hosts.some((h) => net.isIP(h) === 4);
     for (let attempt = 0; attempt < 3; attempt++) {
       let port = this.options.port ?? 0;
       const servers: net.Server[] = [];
@@ -237,7 +240,12 @@ export class BrowserListener {
           await new Promise<void>((resolve, reject) => {
             server.once("error", reject);
             server.listen(
-              { host, port, ipv6Only: net.isIP(host) === 6, exclusive: true },
+              {
+                host,
+                port,
+                ipv6Only: net.isIP(host) === 6 && separateIpv4,
+                exclusive: true,
+              },
               () => {
                 server.off("error", reject);
                 resolve();
@@ -548,7 +556,10 @@ export class BrowserListener {
         await respond(denial);
       } else {
         await this.options.handler.onHttpRequest(exchange);
-        if (!responseStarted) await respond({ status: 500 });
+        // A handler that returns without answering a browser that already left
+        // is not an error.
+        if (!responseStarted && !socket.destroyed)
+          await respond({ status: 500 });
       }
     } catch (error) {
       this.report(error, "http");
@@ -673,18 +684,27 @@ export class BrowserListener {
     } else if (!noBody) headers.push(["Content-Length", "0"]);
     if (close) headers.push(["Connection", "close"]);
 
-    await writeAndDrain(
-      socket,
-      serializeHead(
-        `HTTP/${input.httpVersion} ${status} ${statusText}`,
-        headers
-      )
-    );
+    try {
+      await writeAndDrain(
+        socket,
+        serializeHead(
+          `HTTP/${input.httpVersion} ${status} ${statusText}`,
+          headers
+        )
+      );
+    } catch (error) {
+      // The body never gets read: release whatever upstream stream feeds it.
+      if (body && !Buffer.isBuffer(body)) body.destroy();
+      throw error;
+    }
     if (Buffer.isBuffer(body)) {
       if (mode === "length" && body.length) await writeAndDrain(socket, body);
     } else if (body) {
       const stream = body;
       if (mode === "none") {
+        // Drain without forwarding; an upstream framing error here must not
+        // surface as an unhandled 'error' event.
+        stream.on("error", () => {});
         stream.resume();
       } else {
         const onSocketClose = () => stream.destroy();

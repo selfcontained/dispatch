@@ -60,6 +60,57 @@ async function flush() {
   }
 }
 
+/**
+ * Closing a previewId is terminal. Ids this tab has seen close, per client,
+ * so a read or wake that was in flight when the close arrived (or a late,
+ * out-of-order `preview.updated`) can never put it back to open.
+ */
+const closedByClient = new WeakMap<QueryClient, Set<string>>();
+
+function closedIds(client: QueryClient): Set<string> {
+  let ids = closedByClient.get(client);
+  if (!ids) {
+    ids = new Set();
+    closedByClient.set(client, ids);
+  }
+  return ids;
+}
+
+function markClosed(client: QueryClient, id: string): void {
+  closedIds(client).add(id);
+}
+
+/** Metadata as this tab must show it: closed stays closed. */
+function settledMetadata(
+  client: QueryClient,
+  preview: PreviewMetadata
+): PreviewMetadata {
+  if (preview.status === "closed") {
+    markClosed(client, preview.id);
+    return preview;
+  }
+  return closedIds(client).has(preview.id) ? closedMetadata(preview) : preview;
+}
+
+/**
+ * A query whose first fetch is in flight ignores `invalidateQueries` (with
+ * no data yet react-query hands back the same request). Invalidate once that
+ * request settles as well, so the answer it brings is not the last word.
+ */
+function invalidateAfterInFlight(
+  client: QueryClient,
+  key: readonly unknown[]
+): void {
+  const query = client.getQueryCache().find({ queryKey: key, exact: true });
+  const promise = query?.promise;
+  if (query && query.state.fetchStatus === "fetching" && promise) {
+    const again = () =>
+      void client.invalidateQueries({ queryKey: key, exact: true });
+    promise.then(again, again);
+  }
+  void client.invalidateQueries({ queryKey: key, exact: true });
+}
+
 /** Every card on screen shares one non-waking read per tick. */
 export function loadPreview(id: string): Promise<PreviewMetadata | null> {
   return new Promise((resolve, reject) => {
@@ -78,9 +129,13 @@ export function usePreview(
   id: string | undefined,
   options: { refetchInterval?: number } = {}
 ) {
+  const client = useQueryClient();
   return useQuery({
     queryKey: previewQueryKey(id ?? ""),
-    queryFn: () => loadPreview(id!),
+    queryFn: async () => {
+      const preview = await loadPreview(id!);
+      return preview ? settledMetadata(client, preview) : preview;
+    },
     enabled: isPreviewId(id),
     staleTime: 30_000,
     refetchInterval: options.refetchInterval,
@@ -106,7 +161,13 @@ export function usePreviewSession(id: string) {
         `/api/v1/previews/${encodeURIComponent(id)}/session`,
         { method: "POST", signal }
       );
-      client.setQueryData(previewQueryKey(id), session.preview);
+      const preview = settledMetadata(client, session.preview);
+      // Closed while this wake was in flight: the answer is stale.
+      if (preview.status === "closed") {
+        client.setQueryData(previewQueryKey(id), preview);
+        return { status: "closed", preview } satisfies PreviewSessionResponse;
+      }
+      client.setQueryData(previewQueryKey(id), preview);
       if (session.status === "ready")
         client.setQueryData<PreviewProxyState>(PREVIEW_PROXY_QUERY_KEY, {
           available: true,
@@ -150,8 +211,10 @@ function closedMetadata(preview: PreviewMetadata): PreviewMetadata {
 
 export function applyPreviewUpdated(
   client: QueryClient,
-  preview: PreviewMetadata
+  incoming: PreviewMetadata
 ): void {
+  // An update that lost a race with the close never reopens the preview.
+  const preview = settledMetadata(client, incoming);
   client.setQueryData(previewQueryKey(preview.id), preview);
   client.setQueryData<PreviewSessionResponse>(
     previewSessionQueryKey(preview.id),
@@ -162,9 +225,7 @@ export function applyPreviewUpdated(
           ? { status: "closed", preview }
           : { ...old, preview }
   );
-  void client.invalidateQueries({
-    queryKey: ["agent-preview", preview.agentId],
-  });
+  invalidateAfterInFlight(client, ["agent-preview", preview.agentId]);
 }
 
 export function applyPreviewClosed(
@@ -172,22 +233,25 @@ export function applyPreviewClosed(
   previewId: string,
   agentId: string
 ): void {
+  markClosed(client, previewId);
   const known = client.getQueryData<PreviewMetadata | null>(
     previewQueryKey(previewId)
   );
+  // In-flight reads and wakes settle through `settledMetadata`, which now
+  // reports this id closed whatever they read before the close.
   if (known)
     client.setQueryData(previewQueryKey(previewId), closedMetadata(known));
-  else
-    void client.invalidateQueries({
-      queryKey: previewQueryKey(previewId),
-      exact: true,
-    });
+  else invalidateAfterInFlight(client, previewQueryKey(previewId));
   client.setQueryData<PreviewSessionResponse>(
     previewSessionQueryKey(previewId),
     (old) =>
-      old ? { status: "closed", preview: closedMetadata(old.preview) } : old
+      old
+        ? { status: "closed", preview: closedMetadata(old.preview) }
+        : known
+          ? { status: "closed", preview: closedMetadata(known) }
+          : old
   );
-  void client.invalidateQueries({ queryKey: ["agent-preview", agentId] });
+  invalidateAfterInFlight(client, ["agent-preview", agentId]);
 }
 
 export function applyPreviewEvent(

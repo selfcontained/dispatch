@@ -303,6 +303,36 @@ describe("PreviewProxyManager", () => {
     expect(manager.activePorts()).toEqual([]);
   });
 
+  it("shares one bind across concurrent cold wakes", async () => {
+    const leases = memoryLeases();
+    leases.add("prv_cold");
+    const ports = memoryPorts();
+    const { manager } = make({ leases, ports });
+    const results = await Promise.all([
+      manager.ensure(preview("prv_cold")),
+      manager.ensure(preview("prv_cold")),
+      manager.ensure(preview("prv_cold")),
+    ]);
+    expect(new Set(results.map((r) => r.port)).size).toBe(1);
+    expect(ports.claims).toHaveLength(1);
+    expect(manager.stats().listeners).toBe(1);
+    await manager.close("prv_cold");
+    expect(ports.active.size).toBe(0);
+  });
+
+  it("never serves a preview that closed before its bind finished", async () => {
+    const leases = memoryLeases();
+    // Closed in the store (e.g. during the wake's probe) before ensure ran.
+    leases.add("prv_closed_early", { status: "closed" });
+    const ports = memoryPorts();
+    const { manager } = make({ leases, ports });
+    await expect(
+      manager.ensure(preview("prv_closed_early"))
+    ).rejects.toMatchObject({ reason: "closed" });
+    expect(manager.activePorts()).toEqual([]);
+    expect(ports.active.size).toBe(0);
+  });
+
   it("serves authenticated requests, strips cookies both ways, and keeps connections alive", async () => {
     const leases = memoryLeases();
     leases.add("prv_http");

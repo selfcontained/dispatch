@@ -163,8 +163,20 @@ export function deriveInbox(
   // Resolve latest copies before filtering, then bound resource posts. Generic
   // batches never consume the resource window; the server also reads direct
   // posts outside the paginated feed into threadLinks (legacy field name).
+  // A post whose every resource is a preview this tab knows closed must not
+  // take one of the bounded slots from an older open resource.
+  const hasShownResource = (block: Block) =>
+    resourcesOf(block).some(
+      (resource) =>
+        !resource.previewId || !closedPreviewIds.has(resource.previewId)
+    );
   const recent = [...current.values()]
-    .filter((block) => rootId !== null && isInboxResource(block, rootId, scope))
+    .filter(
+      (block) =>
+        rootId !== null &&
+        isInboxResource(block, rootId, scope) &&
+        hasShownResource(block)
+    )
     .sort(
       (a, b) =>
         b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)

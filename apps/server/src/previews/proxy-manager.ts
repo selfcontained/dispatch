@@ -248,7 +248,6 @@ export class PreviewProxyManager {
       entry.lastUsed = Date.now();
       return { port: entry.port };
     }
-    await this.makeRoom();
     let markReady!: () => void;
     let failReady!: (error: unknown) => void;
     const ready = new Promise<void>((resolve, reject) => {
@@ -267,7 +266,14 @@ export class PreviewProxyManager {
       lastUsed: Date.now(),
       tombstoneTimer: null,
     };
-    entry.bound = this.bind(entry).then(
+    // The entry is reserved synchronously, before any await, so concurrent
+    // cold wakes share this bind instead of each binding a listener.
+    entry.bound = (async () => {
+      await this.makeRoom(entry);
+      if (entry.state === "closed")
+        throw new PreviewProxyError("closed", "Preview closed while binding.");
+      await this.bind(entry);
+    })().then(
       () => {
         markReady();
         return entry;
@@ -331,7 +337,17 @@ export class PreviewProxyManager {
         await listener.close();
         continue;
       }
-      if (entry.state === "closed" || this.shuttingDown) {
+      // A close that committed before this entry existed (e.g. during the
+      // wake's probe) never saw it: re-read the preview before serving.
+      const current = await this.options.leases
+        .get(entry.preview.id)
+        .catch(() => null);
+      if (
+        !current ||
+        current.status !== "open" ||
+        entry.state === "closed" ||
+        this.shuttingDown
+      ) {
         await listener.close();
         await this.options.ports.releasePort(port).catch(() => {});
         client.close();
@@ -495,17 +511,16 @@ export class PreviewProxyManager {
   }
 
   /** Evict tombstones, then the least recently used idle listener. */
-  private async makeRoom(): Promise<void> {
+  private async makeRoom(self: Entry): Promise<void> {
     const max = this.options.maxListeners ?? 16;
-    if (this.entries.size < max) return;
-    const tombstones = [...this.entries.values()].filter(
-      (entry) => entry.state === "tombstone"
-    );
+    const others = [...this.entries.values()].filter((entry) => entry !== self);
+    if (others.length < max) return;
+    const tombstones = others.filter((entry) => entry.state === "tombstone");
     if (tombstones.length) {
       await this.release(tombstones[0]!);
       return;
     }
-    const idle = [...this.entries.values()]
+    const idle = others
       .filter(
         (entry) =>
           entry.state === "active" &&

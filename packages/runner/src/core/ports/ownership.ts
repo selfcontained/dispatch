@@ -11,7 +11,7 @@
  * uses `lsof` and `ps`. Other platforms verify nothing.
  */
 import { execFile } from "node:child_process";
-import { readdir, readFile, readlink } from "node:fs/promises";
+import { readdir, readFile, readlink, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -141,7 +141,71 @@ export async function procStat(
   return { startTime, parent };
 }
 
-export function procOwnership(root = "/proc"): PortOwnership {
+/**
+ * Reads `/proc` as the workload account. A runner running as root inside a
+ * container usually lacks CAP_SYS_PTRACE, so root cannot read another
+ * UID's `/proc/<pid>/fd` or `environ`; the workload itself can.
+ */
+export type ProcWorkloadReader = {
+  uid: number;
+  /** Run a command as the workload; rejects like `execFile` (code, stdout). */
+  run(bin: string, args: string[]): Promise<string>;
+};
+
+const denied = (error: unknown) => {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "EACCES" || code === "EPERM";
+};
+
+/** `ls -l` over fd directories: socket links per pid. */
+export function parseFdListing(
+  listing: string,
+  dirs: readonly string[]
+): Map<number, string[]> {
+  const out = new Map<number, string[]>();
+  const pidOf = (dir: string) => Number(/\/(\d+)\/fd\/?$/.exec(dir)?.[1]);
+  // With one directory ls prints no "<dir>:" header.
+  let current = dirs.length === 1 ? pidOf(dirs[0]!) : NaN;
+  for (const line of listing.split("\n")) {
+    const header = /^(.*\/\d+\/fd):$/.exec(line);
+    if (header) {
+      current = pidOf(header[1]!);
+      continue;
+    }
+    const link = / -> (socket:\[\d+\])$/.exec(line);
+    if (!link || !Number.isSafeInteger(current)) continue;
+    const links = out.get(current) ?? [];
+    links.push(link[1]!);
+    out.set(current, links);
+  }
+  return out;
+}
+
+export function procOwnership(
+  root = "/proc",
+  workload?: ProcWorkloadReader
+): PortOwnership {
+  const asWorkload = async (bin: string, args: string[]) =>
+    workload!
+      .run(bin, args)
+      .catch((error: { code?: unknown; stdout?: unknown }) => {
+        // Partial output is still an answer: entries can vanish mid-read.
+        if (error.code === 1 || error.code === 2)
+          return String(error.stdout ?? "");
+        throw error;
+      });
+  /** Workload-owned pids whose fd directory root may not read. */
+  const workloadPids = async (pids: string[]) => {
+    if (!workload) return [];
+    const owned: string[] = [];
+    await Promise.all(
+      pids.map(async (pid) => {
+        const info = await stat(join(root, pid)).catch(() => null);
+        if (info?.uid === workload.uid) owned.push(pid);
+      })
+    );
+    return owned;
+  };
   const tables = async (): Promise<NetRow[] | null> => {
     try {
       const v4 = await readFile(join(root, "net/tcp"), "utf8");
@@ -158,20 +222,41 @@ export function procOwnership(root = "/proc"): PortOwnership {
       (name) => /^\d+$/.test(name)
     );
     const found: ProcessLease[] = [];
+    const unreadable: string[] = [];
+    const add = async (name: string) => {
+      const stat = await procStat(Number(name), root);
+      if (stat) found.push({ pid: Number(name), startTime: stat.startTime });
+    };
     await Promise.all(
       pids.map(async (name) => {
         const fdDir = join(root, name, "fd");
-        const fds = await readdir(fdDir).catch(() => [] as string[]);
+        let fds: string[];
+        try {
+          fds = await readdir(fdDir);
+        } catch (error) {
+          if (denied(error)) unreadable.push(name);
+          return;
+        }
         for (const fd of fds) {
           const target = await readlink(join(fdDir, fd)).catch(() => "");
           if (!links.has(target)) continue;
-          const stat = await procStat(Number(name), root);
-          if (stat)
-            found.push({ pid: Number(name), startTime: stat.startTime });
+          await add(name);
           return;
         }
       })
     );
+    const retry = await workloadPids(unreadable);
+    for (let offset = 0; offset < retry.length; offset += 128) {
+      const dirs = retry
+        .slice(offset, offset + 128)
+        .map((pid) => join(root, pid, "fd"));
+      const listing = parseFdListing(
+        await asWorkload("/bin/ls", ["-l", "--", ...dirs]),
+        dirs
+      );
+      for (const [pid, held] of listing)
+        if (held.some((link) => links.has(link))) await add(String(pid));
+    }
     return found.sort((a, b) => a.pid - b.pid);
   };
   return {
@@ -228,15 +313,23 @@ export function procOwnership(root = "/proc"): PortOwnership {
         parent = next.parent;
       }
       if (!session.marker) return false;
+      const file = join(root, String(lease.pid), "environ");
+      let environ: string;
       try {
-        const environ = await readFile(
-          join(root, String(lease.pid), "environ"),
-          "utf8"
-        );
-        return environ.split("\0").includes(session.marker);
-      } catch {
-        return false;
+        environ = await readFile(file, "utf8");
+      } catch (error) {
+        if (!denied(error) || !(await workloadPids([String(lease.pid)])).length)
+          return false;
+        try {
+          environ = await asWorkload("/bin/cat", ["--", file]);
+        } catch {
+          return false;
+        }
+        // The pid may have been recycled while the workload read it.
+        const again = await procStat(lease.pid, root);
+        if (again?.startTime !== lease.startTime) return false;
       }
+      return environ.split("\0").includes(session.marker);
     },
   };
 }

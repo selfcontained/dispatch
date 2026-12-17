@@ -240,15 +240,41 @@ export class PreviewStore implements PreviewLeaseStore, PortQuarantineStore {
     return current?.status === "open" ? current.lease : null;
   }
 
-  /** Claim the auto-post for `requestId`; false when it already posted. */
-  async claimPost(id: string, requestId: string): Promise<boolean> {
+  /**
+   * Claim the auto-post for `requestId`. False when that request already
+   * posted a card that still exists, or another call holds a fresh claim on
+   * it (posting right now). A claim left by a crashed call goes stale after
+   * `staleMs` and can be retaken.
+   */
+  async claimPost(
+    id: string,
+    requestId: string,
+    staleMs = 60_000
+  ): Promise<boolean> {
     const { rowCount } = await this.pool.query(
-      `UPDATE previews SET post_request_id = $2, posted_block_id = NULL
+      `UPDATE previews
+          SET post_request_id = $2, posted_block_id = NULL, post_claimed_at = NOW()
         WHERE id = $1 AND status = 'open'
-          AND NOT (post_request_id IS NOT DISTINCT FROM $2 AND posted_block_id IS NOT NULL)`,
-      [id, requestId]
+          AND (
+            post_request_id IS DISTINCT FROM $2
+            OR (posted_block_id IS NULL
+                AND (post_claimed_at IS NULL
+                     OR post_claimed_at < NOW() - make_interval(secs => $3::double precision / 1000)))
+            OR (posted_block_id IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.id::text = previews.posted_block_id))
+          )`,
+      [id, requestId, staleMs]
     );
     return (rowCount ?? 0) > 0;
+  }
+
+  /** Drop an in-flight claim whose post failed, so a retry can post. */
+  async releasePostClaim(id: string, requestId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE previews SET post_request_id = NULL, post_claimed_at = NULL
+        WHERE id = $1 AND post_request_id = $2 AND posted_block_id IS NULL`,
+      [id, requestId]
+    );
   }
 
   async markPosted(

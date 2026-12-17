@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { duplexPair, type Duplex } from "node:stream";
+import { Duplex, duplexPair } from "node:stream";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import {
   canonicalLoopbackHost,
@@ -11,8 +11,10 @@ import {
   PortProtocolError,
   PortStream,
   PORT_FRAME,
+  PORT_ERROR_MAX,
   PORT_FRAME_VERSION,
   PORT_PREFACE_MAX,
+  portErrorFrame,
   PORT_WINDOW,
   type PortClock,
 } from "../src/transport/port-stream.js";
@@ -261,6 +263,55 @@ describe("stream", () => {
     const caller = openCallerPortStream(callerSide, { signal: abort.signal });
     abort.abort();
     await expect(caller).rejects.toMatchObject({ code: "cancelled" });
+  });
+});
+
+describe("carrier lifecycle", () => {
+  it("fits a long multi-byte error message in one ERROR frame", () => {
+    const frame = portErrorFrame("forbidden", "é\u0001🙂".repeat(600));
+    const [decoded] = new PortFrameDecoder().push(frame);
+    expect(decoded).toMatchObject({
+      type: PORT_FRAME.error,
+      code: "forbidden",
+    });
+    expect(frame.length - 5).toBeLessThanOrEqual(PORT_ERROR_MAX);
+  });
+
+  it("fails at once on a carrier that closed before the stream attached", async () => {
+    const clock = new ManualClock();
+    const [callerSide] = duplexPair();
+    callerSide.destroy();
+    await tick();
+    // No clock advance: the 5s handshake timer must not be what ends it.
+    await expect(
+      openCallerPortStream(callerSide, { clock })
+    ).rejects.toBeInstanceOf(Error);
+  });
+
+  it("lets a refusal flush on a carrier that reports finish early", async () => {
+    const clock = new ManualClock();
+    // Like the WebSocket byte adapter: write and final complete at once,
+    // while the bytes (and close frame) still sit in the socket.
+    const written: Buffer[] = [];
+    const carrier = new Duplex({
+      read() {},
+      write(chunk: Buffer, _e, done) {
+        written.push(chunk);
+        done();
+      },
+      final(done) {
+        done();
+      },
+    });
+    const runner = new PortStream(carrier, "runner", { clock });
+    runner.on("error", () => {});
+    runner.refuse("forbidden", "Not this listener");
+    await tick();
+    await tick();
+    expect(carrier.destroyed).toBe(false);
+    expect(Buffer.concat(written)[0]).toBe(PORT_FRAME.error);
+    clock.advance(1_000);
+    expect(carrier.destroyed).toBe(true);
   });
 });
 

@@ -9,8 +9,25 @@ import { canonicalHostname } from "./header-hygiene.js";
 
 const UNSPECIFIED = new Set(["0.0.0.0", "::"]);
 
+/**
+ * Strip brackets and canonicalize IP literals so `::0`, `0:0:0:0:0:0:0:1`
+ * and IPv4-mapped IPv6 (`::ffff:127.0.0.1`) compare equal to their usual
+ * spellings (`::`, `::1`, `127.0.0.1`). Names pass through unchanged.
+ */
 function bare(host: string): string {
-  return host.trim().replace(/^\[|\]$/g, "");
+  const value = host.trim().replace(/^\[|\]$/g, "");
+  if (isIP(value) !== 6) return value;
+  let canonical: string;
+  try {
+    canonical = new URL(`http://[${value}]/`).hostname.replace(/^\[|\]$/g, "");
+  } catch {
+    return value;
+  }
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(canonical);
+  if (!mapped) return canonical;
+  const high = parseInt(mapped[1]!, 16);
+  const low = parseInt(mapped[2]!, 16);
+  return [high >> 8, high & 255, low >> 8, low & 255].join(".");
 }
 
 /** IP literals to bind: the configured reachable hosts, else `host`. */

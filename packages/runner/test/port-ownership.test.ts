@@ -3,7 +3,17 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
   listenerCovers,
+  parseFdListing,
   parseNetTable,
   procOwnership,
   procStat,
@@ -81,6 +91,77 @@ describe("parseNetTable", () => {
     expect(listenerCovers("::ffff:127.0.0.1", "127.0.0.1")).toBe(true);
     expect(listenerCovers("127.0.0.2", "127.0.0.1")).toBe(false);
   });
+});
+
+describe("reading /proc as the workload", () => {
+  it("parses ls -l fd listings with and without directory headers", () => {
+    const one = parseFdListing(
+      "total 0\nlrwx------ 1 u u 64 Dec 16 17:00 3 -> socket:[4242]\n",
+      ["/proc/12/fd"]
+    );
+    expect([...one]).toEqual([[12, ["socket:[4242]"]]]);
+    const many = parseFdListing(
+      [
+        "/proc/12/fd:",
+        "lr-x------ 1 u u 64 Dec 16 17:00 0 -> /dev/null",
+        "",
+        "/proc/13/fd:",
+        "lrwx------ 1 u u 64 Dec 16 17:00 5 -> socket:[99]",
+      ].join("\n"),
+      ["/proc/12/fd", "/proc/13/fd"]
+    );
+    expect([...many]).toEqual([[13, ["socket:[99]"]]]);
+  });
+
+  // Root without CAP_SYS_PTRACE gets EACCES on another UID's fd directory
+  // and environ. Reproduce that with mode 000 on a fake /proc.
+  const canDeny = linux && process.getuid?.() !== 0;
+  it.runIf(canDeny)(
+    "finds listeners and markers root could not read",
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), "fake-proc-"));
+      try {
+        mkdirSync(join(root, "net"));
+        writeFileSync(
+          join(root, "net/tcp"),
+          [
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+            "   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 4242 1 0 100 0 0 10 0",
+          ].join("\n")
+        );
+        const pid = join(root, "77");
+        mkdirSync(join(pid, "fd"), { recursive: true });
+        const fields = ["S", "1", ...Array(17).fill("0"), "555"];
+        writeFileSync(join(pid, "stat"), `77 (node) ${fields.join(" ")}`);
+        writeFileSync(join(pid, "environ"), "A=1\0RUNNER_OWNED_x=1\0");
+        chmodSync(join(pid, "fd"), 0o000);
+        chmodSync(join(pid, "environ"), 0o000);
+        const calls: string[][] = [];
+        const ownership = procOwnership(root, {
+          uid: process.getuid!(),
+          async run(bin, args) {
+            calls.push([bin, ...args]);
+            if (bin === "/bin/ls")
+              return "total 0\nlrwx------ 1 u u 64 Dec 16 17:00 3 -> socket:[4242]\n";
+            return "A=1\0RUNNER_OWNED_x=1\0";
+          },
+        });
+        const found = await ownership.listeners("127.0.0.1", 8080);
+        expect(found).toEqual([{ pid: 77, startTime: "555" }]);
+        expect(
+          await ownership.inSession(found![0]!, {
+            roots: [],
+            marker: "RUNNER_OWNED_x=1",
+          })
+        ).toBe(true);
+        expect(calls.map(([bin]) => bin)).toEqual(["/bin/ls", "/bin/cat"]);
+        chmodSync(join(pid, "fd"), 0o755);
+        chmodSync(join(pid, "environ"), 0o644);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  );
 });
 
 describe.runIf(linux)("Linux /proc ownership", () => {

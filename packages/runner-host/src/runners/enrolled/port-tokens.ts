@@ -30,7 +30,10 @@ type Entry = PortTokenBinding & {
   token: string;
   resolve(io: Duplex): void;
   reject(error: Error): void;
+  /** The claimed carrier, once the runner's outbound stream arrived. */
   arrived?: Duplex;
+  /** `wait` handed the carrier to its caller, who owns it from then on. */
+  consumed: boolean;
   cancel(): void;
 };
 
@@ -82,6 +85,7 @@ export class PortTokenStore {
       token,
       resolve: settle.resolve,
       reject: settle.reject,
+      consumed: false,
       cancel: () => clearTimeout(timer),
     };
     this.pending.set(token, entry);
@@ -94,11 +98,19 @@ export class PortTokenStore {
           );
         if (signal.aborted) abort();
         signal.addEventListener("abort", abort, { once: true });
-        return arrived.finally(() =>
-          signal.removeEventListener("abort", abort)
-        );
+        return arrived
+          .then((io) => {
+            entry.consumed = true;
+            return io;
+          })
+          .finally(() => signal.removeEventListener("abort", abort));
       },
-      drop: () => this.end(token, invalidated()),
+      drop: () => {
+        this.end(token, invalidated());
+        // Claimed (the runner dialed out) but nobody took it: the grant
+        // failed or was aborted. Close it so the runner frees its target.
+        if (entry.arrived && !entry.consumed) entry.arrived.destroy();
+      },
     };
   }
 
@@ -123,6 +135,7 @@ export class PortTokenStore {
       return undefined;
     }
     return (io) => {
+      entry.arrived = io;
       this.track(entry.runnerId, io);
       entry.resolve(io);
     };

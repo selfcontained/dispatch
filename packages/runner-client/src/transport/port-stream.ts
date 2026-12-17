@@ -221,11 +221,19 @@ function parseErrorBody(body: Buffer): { code: ErrorCode; message: string } {
 
 export function portErrorFrame(code: ErrorCode, message: string): Buffer {
   let body = Buffer.from(JSON.stringify({ code, message }), "utf8");
-  if (body.length > PORT_ERROR_MAX)
-    body = Buffer.from(
-      JSON.stringify({ code, message: message.slice(0, 512) }),
-      "utf8"
+  // Truncate by encoded size: multi-byte and JSON-escaped characters make a
+  // code-unit slice no guarantee of fitting the frame.
+  let keep = message.length;
+  while (body.length > PORT_ERROR_MAX && keep > 0) {
+    keep = Math.min(
+      keep - 1,
+      Math.floor(keep * (PORT_ERROR_MAX / body.length))
     );
+    let cut = message.slice(0, keep);
+    // Never split a surrogate pair.
+    if (/[\ud800-\udbff]$/.test(cut)) cut = cut.slice(0, -1);
+    body = Buffer.from(JSON.stringify({ code, message: cut }), "utf8");
+  }
   return portFrame(PORT_FRAME.error, body);
 }
 
@@ -294,8 +302,6 @@ export class PortStream extends Duplex {
       );
       this.opened.then(cancel, cancel);
     }
-    // Bytes coalesced after the preface come first, before any carrier read.
-    if (options.initial?.length) this.receive(options.initial);
     const data = (chunk: Buffer) => this.receive(chunk);
     const ended = () => {
       if (!this.receivedFin && !this.reset)
@@ -317,6 +323,15 @@ export class PortStream extends Duplex {
       carrier.off("close", closed);
       carrier.off("error", errored);
     });
+    // Bytes coalesced after the preface come first: no carrier read can be
+    // delivered before the constructor returns. Listeners are attached first
+    // so a bad frame here tears them down with the stream.
+    if (options.initial?.length) this.receive(options.initial);
+    // A carrier that already ended or closed will never emit those events.
+    if (!this.destroyed) {
+      if (carrier.destroyed) closed();
+      else if (carrier.readableEnded) ended();
+    }
   }
 
   /** Runner end: the target is verified; send READY and start the stream. */
@@ -492,9 +507,17 @@ export class PortStream extends Duplex {
     this.closeCarrierSoon();
   }
 
+  private closingCarrier = false;
+
+  /**
+   * Let a final ERROR/RESET/FIN frame flush (a WebSocket carrier closes with
+   * a handshake after its queued sends), then drop the carrier if its peer
+   * has not closed it by then.
+   */
   private closeCarrierSoon() {
     const carrier = this.carrier;
-    if (carrier.destroyed) return;
+    if (carrier.destroyed || this.closingCarrier) return;
+    this.closingCarrier = true;
     const cancel = this.clock.after(1_000, () => carrier.destroy());
     carrier.once("close", cancel);
   }
@@ -528,10 +551,10 @@ export class PortStream extends Duplex {
           /* carrier already gone */
         }
       this.reset = true;
-      this.closeCarrierSoon();
-      if (this.carrier.writableEnded && !this.carrier.writableFinished)
-        this.carrier.once("finish", () => this.carrier.destroy());
-      else if (!this.carrier.writableEnded) this.carrier.destroy();
+      // Never destroy on "finish": a WebSocket carrier reports finish before
+      // its close frame (and the RESET/ERROR queued ahead of it) leaves.
+      if (this.carrier.writableEnded) this.closeCarrierSoon();
+      else this.carrier.destroy();
     }
     done(error);
   }

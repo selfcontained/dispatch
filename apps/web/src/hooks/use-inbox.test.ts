@@ -807,6 +807,27 @@ describe("managed preview resources", () => {
     ]);
   });
 
+  it("keeps live-closed preview posts out of the 20-post window", () => {
+    // 25 newer posts whose previews this tab knows closed, then one older
+    // open preview: the closed ones must not use up the post bound.
+    const posts = Array.from({ length: 25 }, (_, i) =>
+      managed(
+        `closed${i}`,
+        `prv_fixture03${String(i).padStart(2, "0")}`,
+        100 + i
+      )
+    );
+    posts.push(managed("older-open", "prv_fixture0399", 1));
+    const closed = new Set(
+      Array.from(
+        { length: 25 },
+        (_, i) => `prv_fixture03${String(i).padStart(2, "0")}`
+      )
+    );
+    const inbox = deriveInbox([], ROOT, ROOT, [], posts, [], true, closed);
+    expect(inbox.links.map((link) => link.blockId)).toEqual(["older-open"]);
+  });
+
   it("removes a card once the tab learns its preview closed", async () => {
     vi.stubGlobal(
       "fetch",

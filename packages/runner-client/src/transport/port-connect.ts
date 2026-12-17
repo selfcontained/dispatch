@@ -75,14 +75,22 @@ export async function grantedPortStream(input: {
   signal?: AbortSignal;
 }): Promise<PortConnection> {
   if (input.signal?.aborted) throw cancelled();
-  const outcome = await input.grant();
+  const cancelGrant = () => void input.cancel().catch(() => {});
+  let outcome: Awaited<ReturnType<typeof input.grant>>;
+  try {
+    outcome = await input.grant();
+  } catch (error) {
+    // An aborted or failed call may still have reached the runner, which
+    // would then hold a grant (and dial the target) nobody will claim.
+    cancelGrant();
+    throw error;
+  }
   const result =
     "outcome" in outcome
       ? outcome.outcome === "confirmed"
         ? outcome.value
         : undefined
       : outcome;
-  const cancelGrant = () => void input.cancel().catch(() => {});
   if (!result || result.accepted !== true) {
     cancelGrant();
     throw new RunnerCallError({

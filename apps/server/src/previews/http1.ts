@@ -14,6 +14,9 @@ import { Readable, type Duplex } from "node:stream";
 /** Ordered raw header pairs; names keep their original case. */
 export type HeaderList = Array<[name: string, value: string]>;
 
+/** Empty lines tolerated before a request line. */
+const MAX_LEADING_CRLF = 2;
+
 export class HttpFramingError extends Error {
   constructor(
     message: string,
@@ -297,16 +300,28 @@ export class ByteReader {
     timeoutMs?: number;
     skipLeadingCrlf?: boolean;
   }): Promise<string | null> {
-    const started = Date.now();
     let sawByte = this.buffer.length > 0;
+    // The head deadline runs from its first byte: keep-alive idle time before
+    // it is the first-byte timeout's business, not the head's.
+    let started = Date.now();
+    let skipped = 0;
     for (;;) {
       if (input.skipLeadingCrlf) {
         while (
           this.buffer.length >= 2 &&
           this.buffer[0] === 0x0d &&
           this.buffer[1] === 0x0a
-        )
+        ) {
+          // RFC 9112 §2.2 tolerates a stray empty line or two, not a stream
+          // of them used to hold the connection open.
+          if (++skipped > MAX_LEADING_CRLF)
+            throw new HttpFramingError(
+              "Too many empty lines",
+              input.status,
+              "leading_crlf"
+            );
           this.buffer = this.buffer.subarray(2);
+        }
       }
       const end = this.buffer.indexOf("\r\n\r\n");
       if (end >= 0) {
@@ -327,8 +342,12 @@ export class ByteReader {
       let timeout: number | undefined;
       if (!sawByte && input.firstByteTimeoutMs !== undefined)
         timeout = input.firstByteTimeoutMs;
-      else if (input.timeoutMs !== undefined)
-        timeout = Math.max(1, input.timeoutMs - (Date.now() - started));
+      else if (input.timeoutMs !== undefined) {
+        const remaining = input.timeoutMs - (Date.now() - started);
+        if (remaining <= 0)
+          throw new HttpFramingError("Head timeout", 408, "head_timeout");
+        timeout = remaining;
+      }
       const before = this.buffer.length;
       const got = await this.more(timeout);
       if (!got) {
@@ -341,6 +360,7 @@ export class ByteReader {
           "truncated_head"
         );
       }
+      if (!sawByte) started = Date.now();
       sawByte = true;
     }
   }
@@ -569,6 +589,9 @@ export function spliceDuplex(a: Duplex, b: Duplex, graceMs = 5_000): void {
   };
   const forward = (from: Duplex, to: Duplex) => {
     from.on("data", (chunk: Buffer) => {
+      // The peer is gone or flushing its close: late bytes have nowhere to go,
+      // and writing them would tear down a graceful close.
+      if (to.destroyed || to.writableEnded) return;
       if (!to.write(chunk)) {
         from.pause();
         to.once("drain", () => from.resume());
@@ -593,6 +616,17 @@ export function spliceDuplex(a: Duplex, b: Duplex, graceMs = 5_000): void {
   forward(b, a);
   a.on("error", teardown);
   b.on("error", teardown);
+  // A side that already closed before we attached will never emit again.
+  for (const [side, peer] of [
+    [a, b],
+    [b, a],
+  ] as const) {
+    if (side.destroyed) {
+      if (!peer.destroyed && !peer.writableEnded) peer.end();
+      setTimeout(() => peer.destroy(), graceMs).unref();
+    } else if (side.readableEnded && !peer.writableEnded && !peer.destroyed)
+      peer.end();
+  }
   a.resume();
   b.resume();
 }

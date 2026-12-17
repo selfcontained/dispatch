@@ -109,6 +109,31 @@ describe("PreviewStore", () => {
     ).toBeNull();
   });
 
+  it("lets only one concurrent call claim a request's auto-post", async () => {
+    const { record } = await store.upsertOpen(target(5180));
+    const claims = await Promise.all(
+      Array.from({ length: 5 }, () => store.claimPost(record.id, "req-1"))
+    );
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    // A failed post releases its claim so a retry can post.
+    await store.releasePostClaim(record.id, "req-1");
+    expect(await store.claimPost(record.id, "req-1")).toBe(true);
+    // A claim nobody finished goes stale and can be retaken.
+    expect(await store.claimPost(record.id, "req-1")).toBe(false);
+    expect(await store.claimPost(record.id, "req-1", 0)).toBe(true);
+    // Once posted, the same request never claims again while its card
+    // exists, and may post again once that card was deleted.
+    const card = await new BlockStore(pool).insert({
+      streamId: A,
+      author: { kind: "agent", agentId: A },
+      attachments: [previewSnapshot(record)],
+    });
+    await store.markPosted(record.id, "req-1", card.id);
+    expect(await store.claimPost(record.id, "req-1", 0)).toBe(false);
+    await pool.query("DELETE FROM blocks WHERE id = $1", [card.id]);
+    expect(await store.claimPost(record.id, "req-1", 0)).toBe(true);
+  });
+
   it("claims ports, skips quarantined ones, and recovers crash-orphaned rows", async () => {
     const short = new PreviewStore(pool, 60_000);
     expect(await short.claimPort(41000, "prv_a")).toBe(true);

@@ -67,6 +67,8 @@ export function createPortTunnel(input: {
   token: string;
   signal?: AbortSignal;
 }): Promise<Duplex> {
+  if (input.signal?.aborted)
+    return Promise.reject(new Error("Port tunnel cancelled"));
   const raw = new globalThis.WebSocket(
     new URL(PORT_TUNNEL_PATH, input.endpoint).href.replace(/^https:/, "wss:"),
     {
@@ -82,12 +84,22 @@ export function createPortTunnel(input: {
     () => raw.bufferedAmount
   );
   raw.addEventListener("message", (event) => carrier.deliver(event.data));
-  raw.addEventListener("close", () => carrier.emit("close"));
+  let closed = false;
+  const emitClose = () => {
+    if (closed) return;
+    closed = true;
+    carrier.emit("close");
+  };
+  raw.addEventListener("close", emitClose);
   raw.addEventListener("error", () =>
     carrier.emit("error", new Error("Port tunnel WebSocket failed"))
   );
-  const abort = () => raw.terminate();
-  if (input.signal?.aborted) abort();
+  // Bun emits neither "close" nor "error" when a CONNECTING socket is
+  // terminated, so cancellation closes the carrier itself.
+  const abort = () => {
+    raw.terminate();
+    emitClose();
+  };
   input.signal?.addEventListener("abort", abort, { once: true });
   return authenticatePortTunnelClient(carrier, {
     origin: input.endpoint.origin,

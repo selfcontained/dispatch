@@ -148,13 +148,30 @@ export class PreviewService {
         if (!this.streams)
           throw new Error("Posting previews is not available here.");
         if (await this.deps.store.claimPost(record.id, requestId)) {
-          const block = await this.streams.post(agentId, {
-            attachments: [{ type: "preview", previewId: record.id }],
-          });
+          let block: { id: string };
+          try {
+            block = await this.streams.post(agentId, {
+              attachments: [{ type: "preview", previewId: record.id }],
+            });
+          } catch (error) {
+            await this.deps.store
+              .releasePostClaim(record.id, requestId)
+              .catch(() => {});
+            throw error;
+          }
           await this.deps.store.markPosted(record.id, requestId, block.id);
           postId = block.id;
           // The new card already carries this snapshot.
           refreshed = created;
+        } else {
+          // Lost the claim: a concurrent call with this requestId posted (or
+          // is posting) the card. Report it when it has landed.
+          const current = await this.deps.store.get(record.id);
+          if (
+            current?.postRequestId === requestId &&
+            current.postedBlockId !== null
+          )
+            postId = current.postedBlockId;
         }
       }
     }

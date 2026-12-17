@@ -19,6 +19,8 @@ CREATE TABLE previews (
   -- Auto-post deduplication: the request that posted the card and its block.
   post_request_id text,
   posted_block_id text,
+  -- When post_request_id was claimed; a stale in-flight claim can be retaken.
+  post_claimed_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT NOW(),
   updated_at timestamptz NOT NULL DEFAULT NOW(),
   closed_at timestamptz,

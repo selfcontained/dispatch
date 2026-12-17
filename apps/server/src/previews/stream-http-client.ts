@@ -128,6 +128,8 @@ interface Waiter {
   reject: (error: Error) => void;
 }
 
+const BODYLESS_METHODS = new Set(["GET", "HEAD", "DELETE", "OPTIONS", "TRACE"]);
+
 const MANAGED_REQUEST_HEADERS = [
   "connection",
   "keep-alive",
@@ -317,7 +319,14 @@ export class StreamHttpClient {
         framing = "length";
         requestHeaders.push(["Content-Length", String(body.length)]);
       }
-    } else if (body) {
+    } else if (!body) {
+      // RFC 9110 §8.6: a body-bearing method with no content still says so;
+      // strict upstreams answer 411 otherwise.
+      if (!BODYLESS_METHODS.has(req.method)) {
+        framing = "length";
+        requestHeaders.push(["Content-Length", "0"]);
+      }
+    } else {
       if (typeof req.bodyLength === "number") {
         framing = "length";
         requestHeaders.push(["Content-Length", String(req.bodyLength)]);
@@ -389,9 +398,10 @@ export class StreamHttpClient {
     }
 
     let framingInfo: BodyFraming;
+    let declared: BodyFraming;
     try {
       // Validate declared framing even when the message has no body.
-      const declared = bodyFraming(head.headers, 502, "close");
+      declared = bodyFraming(head.headers, 502, "close");
       framingInfo =
         req.method === "HEAD" || head.status === 204 || head.status === 304
           ? { kind: "none" }
@@ -428,19 +438,30 @@ export class StreamHttpClient {
     const bodyStream = generatorReadable(
       conn.reader.body(framingInfo, 502),
       ({ complete }) => {
-        detachAbort();
         if (!complete) {
+          detachAbort();
           this.destroy(conn);
           return;
         }
         // Wait for the request body too; a response that beats its request
-        // leaves the stream mid-message.
-        if (requestDone) this.release(conn, reusable);
-        else if (requestFailed) this.destroy(conn);
-        else
+        // leaves the stream mid-message. Keep the abort hook until then so a
+        // caller abort mid-upload still discards the stream.
+        if (requestDone) {
+          detachAbort();
+          this.release(conn, reusable);
+        } else if (requestFailed) {
+          detachAbort();
+          this.destroy(conn);
+        } else
           sending.then(
-            () => this.release(conn, reusable && !signal?.aborted),
-            () => this.destroy(conn)
+            () => {
+              detachAbort();
+              this.release(conn, reusable && !signal?.aborted);
+            },
+            () => {
+              detachAbort();
+              this.destroy(conn);
+            }
           );
       }
     );
@@ -449,12 +470,17 @@ export class StreamHttpClient {
       statusText: head.statusText,
       headers: head.headers,
       body: bodyStream,
+      // A HEAD response reports the length a GET would have had, if declared.
       bodyLength:
-        framingInfo.kind === "length"
-          ? framingInfo.length
-          : framingInfo.kind === "none"
-            ? 0
-            : null,
+        req.method === "HEAD"
+          ? declared.kind === "length"
+            ? declared.length
+            : null
+          : framingInfo.kind === "length"
+            ? framingInfo.length
+            : framingInfo.kind === "none"
+              ? 0
+              : null,
       sse,
       lease: conn.lease,
     };
@@ -493,8 +519,8 @@ export class StreamHttpClient {
       if (signal?.aborted) throw abortError(signal);
       throw asFramingError(error, 502);
     }
-    signal?.removeEventListener("abort", onAbort);
     if (head.status === 101) {
+      signal?.removeEventListener("abort", onAbort);
       if (
         !hasHeaderToken(head.headers, "upgrade", "websocket") ||
         !hasHeaderToken(head.headers, "connection", "upgrade")
@@ -515,14 +541,23 @@ export class StreamHttpClient {
     }
     let framing: BodyFraming;
     try {
-      framing = bodyFraming(head.headers, 502, "close");
+      const declared = bodyFraming(head.headers, 502, "close");
+      // 204 and 304 never carry a body, whatever Content-Length says.
+      framing =
+        head.status === 204 || head.status === 304
+          ? { kind: "none" }
+          : declared;
     } catch (error) {
+      signal?.removeEventListener("abort", onAbort);
       this.destroy(conn);
       throw asFramingError(error, 502);
     }
-    const body = generatorReadable(conn.reader.body(framing, 502), () =>
-      this.destroy(conn)
-    );
+    // The rejection body owns the stream: the abort hook stays attached until
+    // it settles so an aborted or abandoned rejection still frees the slot.
+    const body = generatorReadable(conn.reader.body(framing, 502), () => {
+      signal?.removeEventListener("abort", onAbort);
+      this.destroy(conn);
+    });
     return {
       status: head.status,
       statusText: head.statusText,
@@ -679,21 +714,36 @@ export class StreamHttpClient {
     kind: Kind,
     signal: AbortSignal | undefined
   ): Promise<Connection> {
-    const timeout = AbortSignal.timeout(this.connectTimeoutMs);
-    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    // The connect signal is scoped to the dial only. A runner stream binds the
+    // signal it was opened with to its whole lifetime, so neither the connect
+    // timeout nor this request's signal may reach it once the dial settles:
+    // a pooled stream outlives the request that opened it, and WebSockets and
+    // SSE outlive any connect deadline.
+    const dial = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      dial.abort(new Error("Preview tunnel timed out"));
+    }, this.connectTimeoutMs);
+    const forwardAbort = () => dial.abort(signal?.reason);
+    if (signal?.aborted) forwardAbort();
+    else signal?.addEventListener("abort", forwardAbort, { once: true });
     let opened: { stream: Duplex; lease: StreamLease };
     try {
-      opened = await this.connectStream(combined);
+      opened = await this.connectStream(dial.signal);
     } catch (error) {
       this.counts[kind]--;
       this.pump();
       if (signal?.aborted) throw abortError(signal);
       throw new StreamHttpError(
-        timeout.aborted ? "Preview tunnel timed out" : "Preview tunnel refused",
-        timeout.aborted ? 504 : 502,
+        timedOut ? "Preview tunnel timed out" : "Preview tunnel refused",
+        timedOut ? 504 : 502,
         "connect_failed",
         { cause: error }
       );
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", forwardAbort);
     }
     this.connects++;
     const conn: Connection = {

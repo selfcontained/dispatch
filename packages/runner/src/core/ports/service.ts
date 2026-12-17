@@ -135,17 +135,7 @@ export class PortService {
       throw new RunnerCallError({ code: "invalid", message: "Invalid token." });
     if (this.grants.has(input.token))
       throw new RunnerCallError({ code: "invalid", message: "Token in use." });
-    const limits = this.options.limits;
-    if (this.count("pending") >= (limits?.grants ?? 64))
-      throw new RunnerCallError({
-        code: "busy",
-        message: "Too many pending port connections.",
-      });
-    if (this.count("active") >= (limits?.streams ?? 128))
-      throw new RunnerCallError({
-        code: "busy",
-        message: "Too many open port connections.",
-      });
+    this.checkLimits();
     const processes = await this.options.sessionProcesses(input.session);
     if (!processes || processes.roots.length + (processes.marker ? 1 : 0) === 0)
       throw new RunnerCallError({
@@ -179,9 +169,25 @@ export class PortService {
         code: "unavailable",
         message: "The grant could not be recorded.",
       });
+    // Concurrent grants may have filled the caps while this one was checked.
+    this.checkLimits();
     this.record(input, host, lease, context.closed);
     if (this.options.dial) setImmediate(() => this.dialOut(input.token));
     return { accepted: true, lease };
+  }
+
+  private checkLimits(): void {
+    const limits = this.options.limits;
+    if (this.count("pending") >= (limits?.grants ?? 64))
+      throw new RunnerCallError({
+        code: "busy",
+        message: "Too many pending port connections.",
+      });
+    if (this.count("active") >= (limits?.streams ?? 128))
+      throw new RunnerCallError({
+        code: "busy",
+        message: "Too many open port connections.",
+      });
   }
 
   private record(
@@ -278,6 +284,9 @@ export class PortService {
   ) {
     grant.teardown.add(() => stream.destroy());
     stream.once("close", () => grant.release());
+    // A carrier that failed already (bad coalesced bytes, early close) must
+    // not cost a dial to the target.
+    if (stream.destroyed) return;
     let target: Socket;
     try {
       target = await this.dial(grant);

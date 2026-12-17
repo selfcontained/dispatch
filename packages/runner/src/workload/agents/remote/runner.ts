@@ -4,6 +4,7 @@ import { createPortTunnel, createRunnerTunnel } from "./tunnel.js";
 import { PortService } from "../../../core/ports/service.js";
 import {
   platformPortOwnership,
+  procOwnership,
   type PortOwnership,
 } from "../../../core/ports/ownership.js";
 import { PORT_FRAME_VERSION } from "@dispatch/runner-client/transport/port-stream";
@@ -909,7 +910,13 @@ export async function runRemoteRunner(
   // Port grants bind to the control connection that asked; each granted
   // stream dials its own outbound carrier.
   const ports = new PortService({
-    ownership: updateOptions.portOwnership ?? platformPortOwnership(),
+    // Remote runners run as root while workloads run as config.uid; read
+    // what container root cannot (no CAP_SYS_PTRACE) as the workload.
+    ownership:
+      updateOptions.portOwnership ??
+      (process.platform === "linux"
+        ? procOwnership("/proc", { uid: config.uid, run: asWorkload })
+        : platformPortOwnership()),
     sessionProcesses: (session) => supervisor.sessionProcesses(session),
     deniedPorts: () => {
       const origin = mcpEndpoint?.origin;
