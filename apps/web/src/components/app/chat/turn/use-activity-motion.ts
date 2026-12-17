@@ -231,6 +231,9 @@ export function useReadingPosition(
         ? new ResizeObserver(measure)
         : undefined;
     if (card.parentElement) observer?.observe(card.parentElement);
+    // Earlier messages can move this turn without resizing the turn itself.
+    const feed = card.closest('[data-testid="chat-feed"]');
+    if (feed) observer?.observe(feed);
     observer?.observe(scroll);
     return () => {
       card.removeAttribute("data-activity-pinned");

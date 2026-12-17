@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useReadingPosition } from "./use-activity-motion";
 
@@ -12,13 +18,15 @@ function Reader({ open = true }: { open?: boolean }) {
   );
   return (
     <div data-chat-scroll data-testid="scroll">
-      <div ref={reveal} data-testid="transcript">
-        Progress paragraphs
+      <div data-testid="chat-feed">
+        <div ref={reveal} data-testid="transcript">
+          Progress paragraphs
+        </div>
+        <div ref={dock} data-testid="dock">
+          Activity controls
+        </div>
+        <div ref={end} data-testid="end" />
       </div>
-      <div ref={dock} data-testid="dock">
-        Activity controls
-      </div>
-      <div ref={end} data-testid="end" />
     </div>
   );
 }
@@ -26,6 +34,7 @@ function Reader({ open = true }: { open?: boolean }) {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 it("clips expanded progress at the sticky dock, restores it at the end, and clears clipping on close", () => {
@@ -61,4 +70,46 @@ it("clips expanded progress at the sticky dock, restores it at the end, and clea
   expect(transcript.style.clipPath).toBe("inset(0 0 600px 0)");
   view.rerender(<Reader open={false} />);
   expect(transcript.style.clipPath).toBe("");
+});
+
+it("refreshes the clip when earlier content grows without scrolling or resizing the turn", () => {
+  let earlierHeight = 0;
+  let resize!: () => void;
+  const observe = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe = observe;
+      disconnect() {}
+    }
+  );
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      const top = this.dataset.testid === "dock" ? 400 : 0;
+      const bottom =
+        this.dataset.testid === "transcript" ? 1000 + earlierHeight : 480;
+      return {
+        x: 0,
+        y: top,
+        top,
+        bottom,
+        left: 0,
+        right: 400,
+        width: 400,
+        height: bottom - top,
+        toJSON: () => ({}),
+      };
+    }
+  );
+  render(<Reader />);
+  const transcript = screen.getByTestId("transcript");
+  expect(observe).toHaveBeenCalledWith(screen.getByTestId("chat-feed"));
+  expect(transcript.style.clipPath).toBe("inset(0 0 600px 0)");
+  earlierHeight = 145;
+  act(() => resize());
+  expect(transcript.style.clipPath).toBe("inset(0 0 745px 0)");
+  expect(screen.getByTestId("scroll").scrollTop).toBe(0);
 });
