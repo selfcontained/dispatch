@@ -1,0 +1,1 @@
+Fix merge-risk explanations failing, and new assessments being skipped, for agents on local runners since 2.0. The local runner's pull request details now name the same GitHub credential its status reads do, so saved assessments can be explained and new ones are recorded again.
