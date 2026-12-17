@@ -10,11 +10,13 @@ import { recordedDiffDirectory } from "./workspace-target.js";
 
 export type DiffStatsAgent = ComparisonBaseAgent;
 
-export type DiffStatsChangedEvent = {
-  type: "agent.diff_state_changed";
-  agentId: string;
-  diffStats: DiffStats | null;
-};
+export type DiffStatsChangedEvent =
+  | {
+      type: "agent.diff_state_changed";
+      agentId: string;
+      diffStats: DiffStats | null;
+    }
+  | { type: "agent.checkout_changed"; agentId: string };
 
 type ComputeDiffStats = (
   worktreePath: string,
@@ -62,6 +64,11 @@ const DEFAULT_FRESHNESS_MS = 3_000;
  * in-flight map dedupes simultaneous signals so we don't fan out git
  * subprocesses across tabs.
  *
+ * It is also how the app learns a checkout changed: each read carries the
+ * runner's checkout revision, and a new one publishes
+ * `agent.checkout_changed`. Nothing watches the filesystem; the reads the
+ * app already makes are the only cost.
+ *
  * `signal` returns a promise that resolves once the (possibly shared)
  * compute settles, so callers can await if they care. ACP callers
  * just fire-and-forget.
@@ -70,6 +77,12 @@ export class DiffStatsRefresher {
   private readonly cache = new Map<string, DiffStats | null>();
   private readonly inFlight = new Map<string, Promise<void>>();
   private readonly lastSignaledAt = new Map<string, number>();
+  private readonly revisions = new Map<string, string>();
+  /** Agents owed one more refresh once the current window allows it. */
+  private readonly deferred = new Map<
+    string,
+    { timer?: ReturnType<typeof setTimeout> }
+  >();
   /** Bumped by clear(); a refresh started under an older one is discarded. */
   private readonly generation = new Map<string, number>();
 
@@ -109,18 +122,24 @@ export class DiffStatsRefresher {
   /**
    * Schedule a refresh for the given agent. No-op when a recent compute is
    * still warm; shares the in-flight promise when one is running.
+   *
+   * `trailing` is for signals that report a write, such as agent activity:
+   * one that cannot refresh now is followed by a single refresh when the
+   * window allows, so the last write of a burst is never left unread.
    */
-  signal(agentId: string): Promise<void> {
+  signal(agentId: string, options: { trailing?: boolean } = {}): Promise<void> {
     this.signals += 1;
     const existing = this.inFlight.get(agentId);
     if (existing) {
       this.dedupedSignals += 1;
+      if (options.trailing) this.defer(agentId);
       return existing;
     }
 
     const last = this.lastSignaledAt.get(agentId) ?? 0;
     const now = Date.now();
     if (now - last < this.freshnessMs) {
+      if (options.trailing) this.defer(agentId);
       return Promise.resolve();
     }
     this.lastSignaledAt.set(agentId, now);
@@ -131,6 +150,31 @@ export class DiffStatsRefresher {
     });
     this.inFlight.set(agentId, promise);
     return promise;
+  }
+
+  private defer(agentId: string): void {
+    if (this.deferred.has(agentId)) return;
+    const entry: { timer?: ReturnType<typeof setTimeout> } = {};
+    this.deferred.set(agentId, entry);
+    const run = () => {
+      if (this.deferred.get(agentId) !== entry) return;
+      // A refresh that began before this write may not have seen it.
+      const running = this.inFlight.get(agentId);
+      if (running) {
+        void running.then(run, run);
+        return;
+      }
+      const wait =
+        (this.lastSignaledAt.get(agentId) ?? 0) + this.freshnessMs - Date.now();
+      if (wait > 0) {
+        entry.timer = setTimeout(run, wait);
+        entry.timer.unref?.();
+        return;
+      }
+      this.deferred.delete(agentId);
+      void this.signal(agentId);
+    };
+    run();
   }
 
   /**
@@ -163,8 +207,11 @@ export class DiffStatsRefresher {
   clear(agentId: string): void {
     this.generation.set(agentId, (this.generation.get(agentId) ?? 0) + 1);
     this.cache.delete(agentId);
+    this.revisions.delete(agentId);
     this.lastSignaledAt.delete(agentId);
     this.inFlight.delete(agentId);
+    clearTimeout(this.deferred.get(agentId)?.timer);
+    this.deferred.delete(agentId);
   }
 
   private async refresh(agentId: string): Promise<void> {
@@ -216,13 +263,31 @@ export class DiffStatsRefresher {
     const previous = this.cache.has(agentId)
       ? this.cache.get(agentId)
       : undefined;
+    const previousRevision = this.revisions.get(agentId);
+    const revision =
+      "revision" in computation ? computation.revision : undefined;
     this.cache.set(agentId, nextStats);
-    if (statsEqual(previous, nextStats)) return;
-    this.publishEvent({
-      type: "agent.diff_state_changed",
-      agentId,
-      diffStats: nextStats,
-    });
+    if (revision === undefined) this.revisions.delete(agentId);
+    else this.revisions.set(agentId, revision);
+
+    const statsChanged = !statsEqual(previous, nextStats);
+    if (statsChanged)
+      this.publishEvent({
+        type: "agent.diff_state_changed",
+        agentId,
+        diffStats: nextStats,
+      });
+    // The first read has nothing to be stale against, unless it follows a
+    // clear(): then the agent's views are of the directory it left. A runner
+    // that reports no revision is compared by its totals.
+    const checkoutChanged =
+      previous === undefined
+        ? generation > 0
+        : revision !== undefined && previousRevision !== undefined
+          ? revision !== previousRevision
+          : statsChanged;
+    if (checkoutChanged)
+      this.publishEvent({ type: "agent.checkout_changed", agentId });
   }
 }
 

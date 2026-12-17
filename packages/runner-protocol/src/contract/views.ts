@@ -47,6 +47,11 @@ export const stats = nullable(
     excluded: object(totals),
     computedAt: integer,
     outcome: optional(literal("success", "partial")),
+    /**
+     * Changes whenever the checkout's visible state does, including edits
+     * that leave the totals alone. Absent from runners that predate it.
+     */
+    revision: optional(string),
   })
 );
 

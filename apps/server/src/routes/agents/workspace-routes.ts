@@ -5,7 +5,7 @@ import type { AgentRouteDeps } from "./shared.js";
 
 export async function registerAgentWorkspaceRoutes(
   app: FastifyInstance,
-  deps: Pick<AgentRouteDeps, "agentManager" | "observeCheckout">
+  deps: Pick<AgentRouteDeps, "agentManager">
 ): Promise<void> {
   app.get("/api/v1/agents/:id/workspace", async (request, reply) => {
     const { id } = request.params as { id: string };
@@ -33,7 +33,6 @@ export async function registerAgentWorkspaceRoutes(
       return reply
         .code(409)
         .send({ error: "Workspace changed. Reopen Files to continue." });
-    deps.observeCheckout?.(agent);
     reply.header("Cache-Control", "no-store");
     const path = typeof query.path === "string" ? query.path : "";
     const view: WorkspaceView =

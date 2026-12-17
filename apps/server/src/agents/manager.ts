@@ -392,7 +392,7 @@ type PreparedCreateInputs = {
  * directly — keeps the refresher's wiring at the server-composition level.
  */
 export type DiffStatsRefresherHandle = {
-  signal: (agentId: string) => Promise<void>;
+  signal: (agentId: string, options?: { trailing?: boolean }) => Promise<void>;
   clear: (agentId: string) => void;
 };
 
@@ -1052,8 +1052,9 @@ export class AgentManager {
       await this.recordUsage(agentId);
     }
     {
-      // Runner activity can change the worktree; the refresher throttles Git reads.
-      void this.diffStatsRefresher?.signal(agentId);
+      // Runner activity can change the worktree; the refresher throttles Git
+      // reads and follows a burst with one last read.
+      void this.diffStatsRefresher?.signal(agentId, { trailing: true });
     }
     if (event.type === "turn" && event.state === "settled") {
       this.hostRecycler.settled(agentId);
