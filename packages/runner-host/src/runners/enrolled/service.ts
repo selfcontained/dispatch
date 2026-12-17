@@ -50,7 +50,10 @@ import {
   portConnectInput,
   type PortConnection,
 } from "@dispatch/runner-client/transport/port-connect";
-import type { PortLease } from "@dispatch/runner-client/transport/port-stream";
+import {
+  PORT_FRAME_VERSION,
+  type PortLease,
+} from "@dispatch/runner-client/transport/port-stream";
 import { PortTokenStore } from "./port-tokens.js";
 import {
   advertisedHost,
@@ -613,10 +616,19 @@ export class RemoteRunnerService {
         code: "unavailable",
         message: "The session runner is unavailable.",
       });
-    if (!peer.description.capabilities.previewTunnel)
+    const tunnel = peer.description.capabilities.previewTunnel;
+    if (!tunnel)
       throw new RunnerCallError({
         code: "unsupported",
         message: "This runner cannot forward ports. Update it to use previews.",
+      });
+    // Either side may be newer: a different frame version would dial a
+    // subprotocol or speak frames the other cannot parse.
+    if (tunnel.version !== PORT_FRAME_VERSION)
+      throw new RunnerCallError({
+        code: "unsupported",
+        message:
+          "This runner's preview protocol doesn't match this server. Update both to the same version.",
       });
     const token = mintPortToken();
     const input = portConnectInput(

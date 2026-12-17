@@ -28,8 +28,13 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import { LocalRunnerSession } from "@dispatch/runner-client/session";
 import {
+  RUNNER_PORT_TUNNEL_PROTOCOL,
+  RUNNER_TUNNEL_PROTOCOL,
+} from "@dispatch/runner-protocol/distribution";
+import {
   openCallerPortStream,
   portPreface,
+  PORT_FRAME_VERSION,
   PORT_WINDOW,
 } from "@dispatch/runner-client/transport/port-stream";
 import {
@@ -77,8 +82,9 @@ const ownership: PortOwnership = {
     world.sessionOwns && session.roots.includes(1) && lease.pid === LEASE.pid,
 };
 
+/** `true` advertises this build's frame version; a number, that version. */
 const description = (
-  previewTunnel: boolean,
+  previewTunnel: boolean | number,
   id: string
 ): RunnerDescription => ({
   runnerId: runnerIdFromWire(id),
@@ -86,7 +92,13 @@ const description = (
   build: { version: "test" },
   protocol: 1,
   engines: [],
-  capabilities: previewTunnel ? { previewTunnel: { version: 1 } } : {},
+  capabilities: previewTunnel
+    ? {
+        previewTunnel: {
+          version: previewTunnel === true ? PORT_FRAME_VERSION : previewTunnel,
+        },
+      }
+    : {},
 });
 
 type Carrier = {
@@ -209,7 +221,9 @@ async function localCarrier(previewTunnel = true): Promise<Carrier> {
   } as Carrier & { child: LocalRunnerSession };
 }
 
-async function enrolledCarrier(previewTunnel = true): Promise<Carrier> {
+async function enrolledCarrier(
+  previewTunnel: boolean | number = true
+): Promise<Carrier> {
   const enrolled = memoryEnrollment();
   const service = new RemoteRunnerService({
     registry: enrolled.registry,
@@ -666,6 +680,30 @@ describe("an enrolled runner approved after startup", () => {
       await carrier.close();
     }
   });
+});
+
+it("refuses an enrolled runner on another preview frame version", async () => {
+  const carrier = await enrolledCarrier(PORT_FRAME_VERSION + 1);
+  try {
+    const error = await connector(carrier)
+      .connectPort(carrier.runnerId, {
+        sessionId: SESSION,
+        host: "127.0.0.1",
+        port: 80,
+      })
+      .catch((error: unknown) => error);
+    expect(error).toBeInstanceOf(RunnerCallError);
+    expect((error as RunnerCallError).code).toBe("unsupported");
+    expect((error as RunnerCallError).message).toMatch(/doesn't match/);
+  } finally {
+    await carrier.close();
+  }
+});
+
+it("names the preview tunnel subprotocol after the frame version", () => {
+  expect(RUNNER_PORT_TUNNEL_PROTOCOL).toBe(
+    `${RUNNER_TUNNEL_PROTOCOL}.preview-tunnel.${PORT_FRAME_VERSION}`
+  );
 });
 
 it("refuses this server's own internal ports on the built-in runner", async () => {
