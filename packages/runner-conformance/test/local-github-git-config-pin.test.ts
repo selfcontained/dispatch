@@ -64,7 +64,7 @@ it("local GitHub reads run only gh reads and leave HOME untouched", async () => 
     await localPullRequestStatus(run, null)
       .read(target)
       .catch(() => {});
-    const evidence = localPullRequestEvidence(run);
+    const evidence = localPullRequestEvidence(run, null);
     await evidence.details(target);
     await evidence.diff({ ...target, head: "a".repeat(40) });
     expect(calls.length).toBeGreaterThan(0);

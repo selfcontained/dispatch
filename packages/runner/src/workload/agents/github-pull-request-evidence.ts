@@ -69,6 +69,11 @@ export class GitHubPullRequestEvidence {
     return { token, credentialContext };
   }
 
+  /** The credential scope `status` and `details` name, without a read. */
+  async credentialContext(signal: AbortSignal) {
+    return (await this.credential(signal)).credentialContext;
+  }
+
   async status(target: GitHubPullRequestTarget, signal: AbortSignal) {
     const { token, credentialContext } = await this.credential(signal);
     const result = await this.run(

@@ -209,20 +209,34 @@ export async function readPullRequestDetails(
 
 /**
  * The local runner's merge-risk evidence: the user's own `gh`, with main's
- * commands. Reads are not scoped to a credential, so details name none and
- * a diff without a base compares from the pull request's current base.
+ * commands. Details name the same credential scope the local status read
+ * does (`localPullRequestStatus`), because the server keys assessments and
+ * their explanations by it; a diff without a base compares from the pull
+ * request's current base.
  */
-export function localPullRequestEvidence(run: CommandRunner = runCommand) {
+export function localPullRequestEvidence(
+  run: CommandRunner = runCommand,
+  credential: Pick<
+    GitHubPullRequestEvidence,
+    "credentialContext"
+  > | null = nativeGitHubEvidence()
+) {
   return {
-    async details(
-      target: GitHubPullRequestTarget
-    ): Promise<Omit<
-      GitHubPullRequestDetails,
-      "credentialContext" | "baseRefOid"
-    > | null> {
-      const details = await readPullRequestDetails(target, run);
+    async details(target: GitHubPullRequestTarget): Promise<
+      | (Omit<GitHubPullRequestDetails, "credentialContext" | "baseRefOid"> & {
+          credentialContext?: string;
+        })
+      | null
+    > {
+      const [details, credentialContext] = await Promise.all([
+        readPullRequestDetails(target, run),
+        credential
+          ?.credentialContext(AbortSignal.timeout(12_000))
+          .catch(() => undefined),
+      ]);
       if (!details) return null;
       return {
+        ...(credentialContext && { credentialContext }),
         number: details.number,
         title: details.title,
         body: details.body,
