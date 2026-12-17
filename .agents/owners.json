@@ -134,6 +134,7 @@
         "apps/server/test/default-branch-client-routing.test.ts",
         "apps/server/test/comparison-base-parity.test.ts",
         "apps/server/test/launch-admission.test.ts",
+        "apps/server/test/launch-gate.test.ts",
         "apps/server/test/launch-model-scope.test.ts",
         "packages/runner/test/local-bindings.test.ts",
         "packages/runner/test/__snapshots__/acp-host-env.test.ts.snap",
