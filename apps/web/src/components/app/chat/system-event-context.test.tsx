@@ -246,7 +246,7 @@ it("renders accepted deliveries as a compact expandable receipt with a one-line 
     name: /Scheduled delivery Check CI/,
   });
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
-  expect(screen.getByText("Accepted by agent")).toBeTruthy();
+  expect(screen.getByText("Delivered to agent")).toBeTruthy();
   expect(screen.getByText(/Review open/).classList.contains("truncate")).toBe(
     true
   );

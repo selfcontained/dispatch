@@ -99,7 +99,7 @@ function ScheduleConfirmation({
     fallbackText;
   const receipt =
     deliveryStatus === "accepted"
-      ? "Accepted by agent"
+      ? "Delivered to agent"
       : deliveryStatus === "discarded"
         ? "Discarded by schedule"
         : deliveryStatus === "uncertain"
