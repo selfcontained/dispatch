@@ -476,6 +476,7 @@ export function PreviewPane({
     <Button
       ref={toggle}
       size="sm"
+      variant="ghost"
       aria-label="Markup"
       pressed={markup}
       disabled={busy || !!editor || state !== "ready" || !frameOrigin}
