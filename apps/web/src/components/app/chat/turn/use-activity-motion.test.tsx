@@ -19,13 +19,15 @@ function Reader({ open = true }: { open?: boolean }) {
   return (
     <div data-chat-scroll data-testid="scroll">
       <div data-testid="chat-feed">
-        <div ref={reveal} data-testid="transcript">
-          Progress paragraphs
+        <div data-testid="activity-wrapper">
+          <div ref={reveal} data-testid="transcript">
+            Progress paragraphs
+          </div>
+          <div ref={dock} data-testid="dock">
+            Activity controls
+          </div>
+          <div ref={end} data-testid="end" />
         </div>
-        <div ref={dock} data-testid="dock">
-          Activity controls
-        </div>
-        <div ref={end} data-testid="end" />
       </div>
     </div>
   );
@@ -88,7 +90,12 @@ it("refreshes the clip when earlier content grows without scrolling or resizing 
   );
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
-      const top = this.dataset.testid === "dock" ? 400 : 0;
+      const top =
+        this.dataset.testid === "dock"
+          ? 400
+          : this.dataset.testid === "transcript"
+            ? earlierHeight
+            : 0;
       const bottom =
         this.dataset.testid === "transcript" ? 1000 + earlierHeight : 480;
       return {
