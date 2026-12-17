@@ -142,6 +142,8 @@ describe.skipIf(!supported)("managed preview over the local carrier", () => {
   let auth: PreviewSessionAuth;
   let manager: PreviewProxyManager;
   const leases = memoryLeases();
+  /** Sessions the proxy asked the runner to connect for. */
+  const dialed: string[] = [];
   const live = new Set<string>();
 
   beforeAll(async () => {
@@ -253,7 +255,12 @@ describe.skipIf(!supported)("managed preview over the local carrier", () => {
     manager = new PreviewProxyManager({
       leases: leases.store,
       ports,
-      connector: directory,
+      connector: {
+        connectPort: (runnerId, input, signal) => {
+          dialed.push(input.sessionId);
+          return directory.connectPort(runnerId, input, signal);
+        },
+      },
       auth,
       tls: { cert, key },
       listenHosts: ["127.0.0.1"],
@@ -383,8 +390,13 @@ describe.skipIf(!supported)("managed preview over the local carrier", () => {
     const port = await wake("prv_tunnel_other", STRANGER);
     const { cookie } = login();
     const before = (await stats()).requests;
+    const asked = dialed.filter((id) => id === STRANGER).length;
     const reply = await get(port, "/hello", cookie);
-    expect(reply.status).toBeGreaterThanOrEqual(400);
+    // The runner's refusal, not an earlier auth or host gate.
+    expect(reply.status).toBe(502);
+    expect(dialed.filter((id) => id === STRANGER).length).toBeGreaterThan(
+      asked
+    );
     expect((await stats()).requests).toBe(before + 1);
     expect(leases.records.get("prv_tunnel_other")!.lease).toBeNull();
   });
