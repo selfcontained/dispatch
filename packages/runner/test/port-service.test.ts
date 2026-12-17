@@ -241,6 +241,33 @@ describe("port.connect grants", () => {
     );
   });
 
+  it("refuses, without an unhandled rejection, when the peer read throws", async () => {
+    const { port, accepted } = await target();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const ports = service(
+        scripted({
+          peers: async () => {
+            throw Object.assign(new Error("stdout maxBuffer length exceeded"), {
+              code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+            });
+          },
+        })
+      );
+      const started = Date.now();
+      await refused(open(ports, port), "forbidden");
+      // An ERROR frame, not the caller's handshake timeout.
+      expect(Date.now() - started).toBeLessThan(2_000);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(accepted[0]!.destroyed || accepted[0]!.readableEnded).toBe(true);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
   it("waits for the listener to accept from its backlog", async () => {
     const { port } = await target();
     let calls = 0;

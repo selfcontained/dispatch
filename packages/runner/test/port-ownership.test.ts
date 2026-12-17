@@ -161,6 +161,22 @@ describe("reading /proc as the workload", () => {
           })
         ).toBe(true);
         expect(calls.map(([bin]) => bin)).toEqual(["/bin/ls", "/bin/cat"]);
+        // A failed workload read (timeout, output cap) is unreadable, not empty.
+        const failing = procOwnership(root, {
+          uid: process.getuid!(),
+          run: async () => {
+            throw Object.assign(new Error("maxBuffer"), {
+              code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+            });
+          },
+        });
+        expect(await failing.listeners("127.0.0.1", 8080)).toBeNull();
+        expect(
+          await failing.listeners("127.0.0.1", 8080, {
+            pid: 77,
+            startTime: "555",
+          })
+        ).toBeNull();
         chmodSync(join(pid, "fd"), 0o755);
         chmodSync(join(pid, "environ"), 0o644);
       } finally {

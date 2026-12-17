@@ -303,7 +303,13 @@ export class PortService {
     grant.teardown.add(() => target.destroy());
     target.on("error", () => target.destroy());
     if (stream.destroyed) return target.destroy();
-    const verified = await this.verifyPeer(grant, target);
+    let verified: true | string;
+    try {
+      verified = await this.verifyPeer(grant, target);
+    } catch {
+      // serve() runs detached: a rejection here would end the runner.
+      verified = "The connected peer cannot be verified.";
+    }
     if (verified !== true) {
       target.destroy();
       return stream.refuse("forbidden", verified);

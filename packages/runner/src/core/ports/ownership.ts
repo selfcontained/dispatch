@@ -248,18 +248,27 @@ export function procOwnership(
     }
     return false;
   };
-  /** Read fd directories as the workload: pids holding one of these links. */
-  const workloadHolders = async (names: string[], links: Set<string>) => {
+  /**
+   * Read fd directories as the workload: pids holding one of these links.
+   * Null when a read fails (timeout, output cap, spawn), so callers fail closed.
+   */
+  const workloadHolders = async (
+    names: string[],
+    links: Set<string>
+  ): Promise<number[] | null> => {
     const out: number[] = [];
     const retry = await workloadPids(names);
     for (let offset = 0; offset < retry.length; offset += 128) {
       const dirs = retry
         .slice(offset, offset + 128)
         .map((pid) => join(root, pid, "fd"));
-      const listing = parseFdListing(
-        await asWorkload("/bin/ls", ["-l", "--", ...dirs]),
-        dirs
-      );
+      let text: string;
+      try {
+        text = await asWorkload("/bin/ls", ["-l", "--", ...dirs]);
+      } catch {
+        return null;
+      }
+      const listing = parseFdListing(text, dirs);
       for (const [pid, held] of listing)
         if (held.some((link) => links.has(link))) out.push(pid);
     }
@@ -273,13 +282,14 @@ export function procOwnership(
   const holders = async (
     inodes: Set<number>,
     likely?: ProcessLease
-  ): Promise<ProcessLease[]> => {
+  ): Promise<ProcessLease[] | null> => {
     const links = new Set([...inodes].map((inode) => `socket:[${inode}]`));
     if (likely) {
       const name = String(likely.pid);
       let held = await holds(name, links);
+      // An unreadable hint falls through to the full scan, which decides.
       if (held === "denied")
-        held = (await workloadHolders([name], links)).length > 0;
+        held = Boolean((await workloadHolders([name], links))?.length);
       if (
         held &&
         (await procStat(likely.pid, root))?.startTime === likely.startTime
@@ -302,7 +312,9 @@ export function procOwnership(
         else if (held) await add(Number(name));
       })
     );
-    for (const pid of await workloadHolders(unreadable, links)) await add(pid);
+    const theirs = await workloadHolders(unreadable, links);
+    if (!theirs) return null;
+    for (const pid of theirs) await add(pid);
     return found.sort((a, b) => a.pid - b.pid);
   };
   return {
