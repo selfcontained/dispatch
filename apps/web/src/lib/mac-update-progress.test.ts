@@ -64,6 +64,9 @@ describe("update continuity", () => {
         detail: "Offline 0:30",
       });
       expect(view?.percent).toBeUndefined();
+      expect(view?.completedSteps).toBe(
+        Math.min(4, MAC_APP_UPDATE_STEPS.indexOf(step))
+      );
       expect(view?.detail).not.toContain("Step");
     }
   );

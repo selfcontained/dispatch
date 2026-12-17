@@ -32,6 +32,7 @@ export type UpdateProgressView = {
   detail: string;
   elapsed: string;
   percent?: number;
+  completedSteps?: number;
   tint: Tint;
   badge?: { tone: BadgeTone; text: string };
   results: [StepKind, string][];
@@ -110,13 +111,20 @@ function Track({
   tint,
   percent,
   reduce,
+  completedSteps,
 }: {
   phase: Phase;
   tint: Tint;
   percent?: number;
   reduce: boolean;
+  completedSteps?: number;
 }) {
   const states = segmentStates(phase);
+  if (phase === "down" && completedSteps !== undefined) {
+    SEGMENTS.slice(0, 4).forEach((segment, index) => {
+      states[segment.id] = index < completedSteps ? "done" : "pending";
+    });
+  }
   return (
     <div
       className="space-y-2"
@@ -371,6 +379,7 @@ export function UpdateProgressCard({
               phase={bodyView.phase}
               tint={bodyView.tint}
               percent={bodyView.percent}
+              completedSteps={bodyView.completedSteps}
               reduce={false}
             />
           </div>

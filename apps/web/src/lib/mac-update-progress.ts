@@ -137,10 +137,19 @@ export function deriveMacUpdateProgress({
       tint: "neutral",
     };
   if (disconnected && (active || attempt || (r && !r.serviceRestored))) {
+    const lastStep = state?.progress?.step;
+    const knownPrefix = lastStep
+      ? ({ download: 0, extract: 1, prepare: 2, stop: 3 }[
+          lastStep as "download" | "extract" | "prepare" | "stop"
+        ] ?? 4)
+      : attempt?.installing
+        ? 2
+        : 0;
     const offline = attempt?.offlineAt ? now - attempt.offlineAt : 0;
     return {
       ...base,
       phase: "down",
+      completedSteps: knownPrefix,
       status:
         offline >= 120000 ? "Still reconnecting" : "Restarting · reconnecting",
       detail: `Offline ${updateClock(offline)}${offline >= 120000 ? " · retrying" : ""}`,
