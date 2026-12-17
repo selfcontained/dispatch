@@ -509,6 +509,57 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     w.wakeTurnSeq !== undefined &&
     w.wakeTurnSeq === entry.turnSeq;
 
+  async function stopHost(
+    agentId: string,
+    force: boolean,
+    expectedLaunchId?: string,
+    unattachedOnly = false
+  ): Promise<boolean> {
+    const placement = await placementOf(agentId);
+    const entry = live.get(agentId);
+    const detach = () => {
+      if (!entry || live.get(agentId) !== entry) return;
+      live.delete(agentId);
+      if (!preserving(entry))
+        failWaiting(entry, new Error("The agent stopped before delivery."));
+    };
+    try {
+      const operation = {
+        kind: "stop",
+        agentId,
+        force,
+        expectedLaunchId,
+      } as const;
+      if (unattachedOnly) {
+        // Never carry this automatic stop across a hold where the host
+        // could recover without changing its row stamp or launch ID.
+        if (
+          sessionRunnerAt(placement).connection.state !== "ready" ||
+          deps.holds?.isHeld(runnerIdAt(placement)) ||
+          connecting.has(agentId) ||
+          entry?.client.canReuseAttachment()
+        )
+          return false;
+        logger.warn(
+          { id: agentId },
+          "Reconnect grace expired; stopping unreachable agent host"
+        );
+        await requestSession(placement, operation);
+      } else {
+        await heldSessionRequest(placement, operation);
+      }
+      detach();
+    } catch (error) {
+      if (isStopDeferred(error)) detach();
+      throw error;
+    } finally {
+      if (entry && live.get(agentId) !== entry) entry.client.close();
+    }
+    const recycle = recycleHolds.get(agentId);
+    if (recycle?.restarting) await recycle.entry.events;
+    return true;
+  }
+
   /**
    * Stop and discard start runner processes, so a held runner's fence would
    * refuse them: wait for the hold, and wait again if a refusal says the
@@ -2144,30 +2195,10 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     },
 
     async stop(agentId, force = false, expectedLaunchId) {
-      const placement = await placementOf(agentId);
-      const entry = live.get(agentId);
-      const detach = () => {
-        if (!entry || live.get(agentId) !== entry) return;
-        live.delete(agentId);
-        if (!preserving(entry))
-          failWaiting(entry, new Error("The agent stopped before delivery."));
-      };
-      try {
-        await heldSessionRequest(placement, {
-          kind: "stop",
-          agentId,
-          force,
-          expectedLaunchId,
-        });
-        detach();
-      } catch (error) {
-        if (isStopDeferred(error)) detach();
-        throw error;
-      } finally {
-        if (entry && live.get(agentId) !== entry) entry.client.close();
-      }
-      const recycle = recycleHolds.get(agentId);
-      if (recycle?.restarting) await recycle.entry.events;
+      await stopHost(agentId, force, expectedLaunchId);
+    },
+    stopUnreachableHost(agentId, expectedLaunchId) {
+      return stopHost(agentId, true, expectedLaunchId, true);
     },
 
     async retryStop(agentId, force, placement, expectedLaunchId, ownerOnly) {
@@ -2304,11 +2335,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     inventoryLiveness() {
       const lists = new Map<string, Promise<Res<"session.list"> | undefined>>();
       return async (agentId) => {
-        if (
-          live.get(agentId)?.client.isConnected() ||
-          recycleHolds.get(agentId)?.restarting
-        )
-          return true;
+        if (recycleHolds.get(agentId)?.restarting) return "unknown" as const;
         const placement = await placementOf(agentId);
         const key = JSON.stringify(placement);
         let list = lists.get(key);
@@ -2326,7 +2353,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
                 sessionToWire(session.session) === agentId &&
                 session.state === "live"
             )
-          : runtime.isAlive(agentId);
+          : ("unknown" as const);
       };
     },
 

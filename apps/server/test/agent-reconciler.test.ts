@@ -99,6 +99,7 @@ const makeRuntime = (overrides: Partial<AgentRuntime> = {}): AgentRuntime => ({
   isAlive: vi.fn().mockResolvedValue(true),
   listHosted: vi.fn().mockResolvedValue([]),
   stop: vi.fn().mockResolvedValue(undefined),
+  stopUnreachableHost: vi.fn().mockResolvedValue(false),
   readLogTail: vi.fn().mockResolvedValue(""),
   ...overrides,
 });
@@ -710,8 +711,9 @@ describe("unreachable host grace", () => {
       listHosted: async () => (alive ? ["agt_hung"] : []),
       getCommands: () => null,
       isAlive: vi.fn(async () => alive),
-      stop: vi.fn(async () => {
+      stopUnreachableHost: vi.fn(async () => {
         alive = false;
+        return true;
       }),
     });
     const { reconciler, setAgentStatus, settleStream } = setup({
@@ -724,11 +726,14 @@ describe("unreachable host grace", () => {
     await reconciler.reconcileAgentStatuses();
     now = HOST_RECONNECT_GRACE_MS - 1;
     await reconciler.reconcileAgentStatuses();
-    expect(runtime.stop).not.toHaveBeenCalled();
+    expect(runtime.stopUnreachableHost).not.toHaveBeenCalled();
     expect(await maintenance.activity()).toEqual({ busy: true });
     now++;
     await reconciler.reconcileAgentStatuses();
-    expect(runtime.stop).toHaveBeenCalledWith("agt_hung", true, "launch-one");
+    expect(runtime.stopUnreachableHost).toHaveBeenCalledWith(
+      "agt_hung",
+      "launch-one"
+    );
     expect(await maintenance.activity()).toEqual({ busy: false });
     expect(setAgentStatus).toHaveBeenLastCalledWith(
       "agt_hung",
@@ -754,7 +759,7 @@ describe("unreachable host grace", () => {
     await reconciler.reconcileAgentStatuses();
     now = HOST_RECONNECT_GRACE_MS * 10;
     await reconciler.reconcileAgentStatuses();
-    expect(runtime.stop).not.toHaveBeenCalled();
+    expect(runtime.stopUnreachableHost).not.toHaveBeenCalled();
     expect(setAgentStatus).not.toHaveBeenCalled();
     expect(await gate(runtime).activity()).toEqual({ busy: true });
   });
@@ -777,7 +782,7 @@ describe("unreachable host grace", () => {
     now += HOST_RECONNECT_GRACE_MS;
     active.hostLaunchId = "launch-two";
     await reconciler.reconcileAgentStatuses();
-    expect(runtime.stop).not.toHaveBeenCalled();
+    expect(runtime.stopUnreachableHost).not.toHaveBeenCalled();
   });
 
   it("keeps an unconfirmed or failed termination running and retries", async () => {
@@ -791,11 +796,120 @@ describe("unreachable host grace", () => {
     await reconciler.reconcileAgentStatuses();
     now = HOST_RECONNECT_GRACE_MS;
     await reconciler.reconcileAgentStatuses();
-    runtime.stop = vi.fn().mockRejectedValue(new Error("runner offline"));
+    runtime.stopUnreachableHost = vi
+      .fn()
+      .mockRejectedValue(new Error("runner offline"));
     await reconciler.reconcileAgentStatuses();
-    expect(runtime.stop).toHaveBeenCalled();
+    expect(runtime.stopUnreachableHost).toHaveBeenCalled();
     expect(
       setAgentStatus.mock.calls.every((call) => call[1] === "running")
     ).toBe(true);
   });
+});
+
+it("does not count an actual ACP runner outage toward reconnect grace", async () => {
+  let now = 0;
+  let available = true;
+  const { createAcpRuntime } = await import("./helpers/acp-runtime.js");
+  const runtime = createAcpRuntime({
+    placement: async () => "runner-one",
+    config: { agentRuntime: "acp", agentStateRoot: "/tmp" } as never,
+    logger: noopLogger,
+    hostSeq: async () => ({ seq: 0, journalId: null }),
+    remote: {
+      available: () => available,
+      openStream: async () => {
+        throw new Error("transient attach failure");
+      },
+      call: async (_id, op) => {
+        if (op === "session.list")
+          return {
+            sessions: [
+              {
+                session: sessionFromWire("agt_hung"),
+                state: "live",
+                launchId: "launch-one",
+              },
+            ],
+          } as never;
+        if (op === "session.alive") return { state: "live" } as never;
+        throw new Error(`Unexpected operation ${op}`);
+      },
+    },
+  });
+  // Inject the failed attach probe: inventory and offline isAlive semantics
+  // remain real, without waiting for transport retry timers.
+  runtime.attach = vi.fn(async () => false);
+  const stop = vi.spyOn(runtime, "stopUnreachableHost");
+  const { reconciler, settleStream } = setup({
+    activeRows: [
+      {
+        id: "agt_hung",
+        status: "running",
+        updatedAt: "2026-01-01T00:00:00Z",
+        runnerId: "runner-one",
+        hostLaunchId: "launch-one",
+      },
+    ],
+    runtime,
+    now: () => now,
+  });
+  await reconciler.reconcileAgentStatuses();
+  available = false;
+  now = HOST_RECONNECT_GRACE_MS * 10;
+  expect(await runtime.isAlive("agt_hung")).toBe(true);
+  expect(await runtime.inventoryLiveness!()("agt_hung")).toBe("unknown");
+  await reconciler.reconcileAgentStatuses();
+  available = true;
+  await reconciler.reconcileAgentStatuses();
+  now += HOST_RECONNECT_GRACE_MS - 1;
+  await reconciler.reconcileAgentStatuses();
+  expect(stop).not.toHaveBeenCalled();
+  expect(settleStream).not.toHaveBeenCalled();
+});
+
+it("rechecks a recovered attachment after another host delays the probe batch", async () => {
+  let now = 0;
+  let recovered = false;
+  let delay = false;
+  let entered!: () => void;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const runtime = makeRuntime({
+    attach: vi.fn(async (id) => {
+      if (id === "agt_delayed" && delay) {
+        entered();
+        await gate;
+        return true;
+      }
+      return recovered;
+    }),
+  });
+  const rows = ["agt_hung", "agt_delayed"].map((id) => ({
+    id,
+    status: "running",
+    updatedAt: "2026-01-01T00:00:00Z",
+    hostLaunchId: "same-launch",
+    runnerId: "runner-one",
+  }));
+  const { reconciler, settleStream } = setup({
+    activeRows: rows,
+    runtime,
+    now: () => now,
+  });
+  await reconciler.reconcileAgentStatuses();
+  now = HOST_RECONNECT_GRACE_MS;
+  delay = true;
+  const pass = reconciler.reconcileAgentStatuses();
+  await pending;
+  recovered = true;
+  release();
+  await pass;
+  expect(runtime.stopUnreachableHost).not.toHaveBeenCalled();
+  expect(settleStream).not.toHaveBeenCalled();
 });

@@ -216,7 +216,7 @@ async function reconcileAgentStatuses(
       // to isAlive keeps a merely-unreachable host "running" so the next
       // reconcile pass can retry attach — it never mistakes "not attached
       // yet" for "not there".
-      const probe = attachResults.get(row.id);
+      let probe = attachResults.get(row.id);
       let alive =
         row.status === "running" || row.status === "creating"
           ? (probe?.alive ?? false)
@@ -232,14 +232,18 @@ async function reconcileAgentStatuses(
         }
         if (now() - failure.since >= HOST_RECONNECT_GRACE_MS) {
           try {
-            logger.warn(
-              { id: row.id },
-              "Reconnect grace expired; stopping unreachable agent host"
-            );
             // The runner checks the launch under its session lock. An offline
             // runner or failed stop must remain busy: never hide a live writer.
-            await runtime.stop(row.id, true, row.hostLaunchId);
-            alive = await runtime.isAlive(row.id);
+            // Other probes and the lifecycle fence may have waited since
+            // this host's failed attach. Revalidate inside the fence.
+            if (await runtime.attach(row.id)) {
+              unreachable.delete(row.id);
+              probe = { ...probe, attached: true };
+            } else if (
+              await runtime.stopUnreachableHost?.(row.id, row.hostLaunchId)
+            ) {
+              alive = await runtime.isAlive(row.id);
+            }
           } catch (err) {
             logger.warn(
               { err, id: row.id },
