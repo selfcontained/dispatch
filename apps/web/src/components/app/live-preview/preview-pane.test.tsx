@@ -512,7 +512,8 @@ it("labels the Dispatch window separately from the open route link", async () =>
   const popOut = button("Pop out preview with Markup");
   expect(popOut.textContent?.trim()).toBe("");
   expect(button("Markup").textContent?.trim()).toBe("Markup");
-  expect(button("Chat").getAttribute("aria-pressed")).toBe("true");
+  // Desktop uses the same Full screen control as small screens.
+  expect(button("Full screen")).toBeTruthy();
   const site = await screen.findByRole("link", {
     name: "Open site in a new tab",
   });

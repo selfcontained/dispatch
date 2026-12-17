@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { Maximize, MessagesSquare, Minimize } from "lucide-react";
+import { Maximize, Minimize } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { ResizeHandle } from "@/components/ui/resize-handle";
@@ -151,13 +151,12 @@ export function PreviewWorkspace({
                 </IconButton>
               ) : (
                 <IconButton
+                  ref={screenToggle}
                   size="icon-sm"
-                  label="Chat"
-                  tooltip={expanded ? "Show chat" : "Hide chat"}
-                  pressed={!expanded}
-                  onClick={() => setExpanded(!expanded)}
+                  label={expanded ? "Show chat" : "Full screen"}
+                  onClick={toggleFullScreen}
                 >
-                  <MessagesSquare />
+                  {expanded ? <Minimize /> : <Maximize />}
                 </IconButton>
               )
             }

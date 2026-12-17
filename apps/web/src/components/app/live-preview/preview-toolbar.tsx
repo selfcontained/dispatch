@@ -32,10 +32,6 @@ const HEALTH: Record<PreviewHealth, { tone: StatusDotTone; label: string }> = {
   closed: { tone: "neutral", label: "Closed" },
 };
 
-function Divider() {
-  return <div aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />;
-}
-
 // Browser-style: where the page is, then one connected group holding the
 // pane's labelled action (Markup) and its window controls, then Close.
 export function PreviewToolbar({
@@ -260,18 +256,18 @@ export function PreviewToolbar({
         </div>
       )}
       {!collapsed && (
+        // One raised control, its buttons joined by hairline seams like a
+        // split button's halves.
         <div
           role="group"
           aria-label="Preview controls"
-          className="surface-inset flex min-h-8 shrink-0 items-center gap-0.5 rounded-md p-0.5"
+          className={cn(
+            "flex h-8 shrink-0 items-stretch divide-x divide-edge overflow-hidden rounded-md border border-edge bg-fill-raised shadow-elev-control pointer-coarse:h-11",
+            "[&>*]:h-auto [&>*]:min-w-8 [&>*]:rounded-none"
+          )}
         >
           {markupControl}
-          {hasWindowControls && (
-            <>
-              <Divider />
-              {windowControls}
-            </>
-          )}
+          {hasWindowControls && windowControls}
         </div>
       )}
       {close}
