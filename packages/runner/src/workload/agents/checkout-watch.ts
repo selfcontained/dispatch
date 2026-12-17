@@ -158,9 +158,12 @@ export const watchCheckout: Open = (root, changed, closed) => {
   }
   function unavailableWatch(error: unknown, recursive: boolean) {
     // Bun 1.3.13 on Linux opens files even for a non-recursive watch; one
-    // unreadable file kills it. Poll metadata without reading file contents.
+    // unreadable file kills it. Resource exhaustion also prevents watching.
+    // Poll metadata without reading file contents in either case.
     if (
-      ["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException)?.code ?? "")
+      ["EACCES", "EPERM", "ENOSPC", "EMFILE"].includes(
+        (error as NodeJS.ErrnoException)?.code ?? ""
+      )
     ) {
       watcher?.close();
       if (!polling && !stopped) {
