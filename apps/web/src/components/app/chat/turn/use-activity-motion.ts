@@ -95,27 +95,35 @@ function unfold(
     scroll.removeEventListener("wheel", complete);
     scroll.removeEventListener("touchmove", complete);
   };
+  const settle = () => {
+    release();
+    if (!closing) {
+      clear();
+      align();
+    }
+    finish();
+  };
   const controls = animate(start, end, {
     duration: Math.abs(start - end) > 120 ? DURATION.slow : DURATION.base,
     ease: "easeInOut",
     onUpdate: draw,
-    onComplete() {
-      release();
-      if (!closing) {
-        clear();
-        align();
-      }
-      finish();
-    },
+    onComplete: settle,
   });
-  // Hand back scrolling immediately if the reader starts navigating.
-  const complete = () => controls.complete();
+  // Motion's complete() waits for its next tick. Navigation needs the full
+  // layout now, with no later scroll adjustment to override the user's jump.
+  const complete = () => {
+    controls.stop();
+    settle();
+  };
   scroll.addEventListener("wheel", complete, { passive: true, once: true });
   scroll.addEventListener("touchmove", complete, { passive: true, once: true });
-  return () => {
-    release();
-    controls.stop();
-    clear();
+  return {
+    complete,
+    cancel() {
+      release();
+      controls.stop();
+      clear();
+    },
   };
 }
 
@@ -131,6 +139,7 @@ export function useReadingPosition(
   const end = useRef<HTMLDivElement>(null);
   const reveal = useRef<HTMLDivElement>(null);
   const previous = useRef<ReadingPosition | null>(null);
+  const finishOpening = useRef<(() => void) | null>(null);
   const [back, setBack] = useState(false);
   const reduced = useReducedMotion();
   function remember() {
@@ -166,9 +175,22 @@ export function useReadingPosition(
     const before = previous.current;
     previous.current = null;
     if (before && scroll && card && marker && reveal.current && !reduced) {
-      return unfold(reveal.current, scroll, marker, before, closing, () => {
-        if (closing) close();
-      });
+      const animation = unfold(
+        reveal.current,
+        scroll,
+        marker,
+        before,
+        closing,
+        () => {
+          finishOpening.current = null;
+          if (closing) close();
+        }
+      );
+      if (!closing) finishOpening.current = animation.complete;
+      return () => {
+        finishOpening.current = null;
+        animation.cancel();
+      };
     }
     if (closing) {
       previous.current = before;
@@ -206,6 +228,7 @@ export function useReadingPosition(
     };
   }, [panel]);
   function jump() {
+    finishOpening.current?.();
     const card = dock.current,
       marker = end.current;
     const scroll = card?.closest<HTMLElement>("[data-chat-scroll]");

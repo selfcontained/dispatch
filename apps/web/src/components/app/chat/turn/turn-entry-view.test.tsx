@@ -780,6 +780,28 @@ describe("TurnEntryView", () => {
         );
       });
 
+      it("finishes unfolding before an immediate Start jump measures the transcript", () => {
+        const { container: scroll } = renderTurn(
+          STATES["streaming lead text"]!(),
+          ctx,
+          { progressText: false }
+        );
+        scroll.dataset.chatScroll = "";
+        const more = screen.getByTestId("chat-response-show-progress");
+        fireEvent.click(more);
+        const panel = document.getElementById(
+          more.getAttribute("aria-controls")!
+        )!;
+        // JSDOM has no layout. Click on the first frame, while the panel
+        // is clipped, and inspect the layout at the moment scrolling starts.
+        expect(panel.style.overflow).toBe("clip");
+        const atJump = vi.fn();
+        scroll.scrollTo = () =>
+          atJump(panel.style.height, panel.style.overflow);
+        fireEvent.click(screen.getByRole("button", { name: "Start" }));
+        expect(atJump).toHaveBeenCalledWith("", "");
+      });
+
       it("offers the peek before the agent has finished a sentence", () => {
         renderTurn(
           running([RUN_STEP], { text: "Running the suite", streaming: true }),
