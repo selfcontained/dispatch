@@ -468,6 +468,11 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
     });
     if (reply.kind !== "changes")
       throw new Error("Runner did not return checkout changes.");
+    if (
+      base !== undefined &&
+      reply.baseRef.replace(/^origin\//, "") !== base.replace(/^origin\//, "")
+    )
+      throw new Error(`Explicit review base "${base}" could not be resolved.`);
     return reply;
   }
 

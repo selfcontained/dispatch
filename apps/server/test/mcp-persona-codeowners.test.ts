@@ -156,7 +156,8 @@ beforeEach(() => vi.clearAllMocks());
 
 describe("code owner launches through the checkout boundary", () => {
   it("passes an explicit base without PR inference", async () => {
-    const { handlers, agentManager, parent } = setup();
+    const { handlers, agentManager, parent, checkout } = setup();
+    checkout.baseRef = "origin/release";
     await handlers.launchOwnerReviews(parent.id, {
       context: "Review",
       dryRun: true,
@@ -166,6 +167,20 @@ describe("code owner launches through the checkout boundary", () => {
       kind: "changes",
       baseBranch: "release",
     });
+  });
+
+  it("rejects fallback from an absent explicit base before launching owners", async () => {
+    const { handlers, agentManager, parent, checkout } = setup();
+    checkout.baseRef = "origin/main";
+    await expect(
+      handlers.launchOwnerReviews(parent.id, {
+        context: "Review",
+        base: "missing-release",
+      })
+    ).rejects.toThrow(
+      'Explicit review base "missing-release" could not be resolved.'
+    );
+    expect(agentManager.createAgent).not.toHaveBeenCalled();
   });
 
   it.each([
