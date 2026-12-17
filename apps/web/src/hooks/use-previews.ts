@@ -339,7 +339,18 @@ function closedSignature(client: QueryClient): string {
 export function useClosedPreviewIds(): ReadonlySet<string> {
   const client = useQueryClient();
   const signature = useSyncExternalStore(
-    (onChange) => client.getQueryCache().subscribe(onChange),
+    (onChange) =>
+      client.getQueryCache().subscribe((event) => {
+        // Only a preview query's settled data or removal can change the
+        // signature. Other events ("added", observer changes) fire while a
+        // card mounts its own query mid-render, and updating this hook's
+        // owner then is a render-phase update of another component.
+        if (
+          (event.type === "updated" || event.type === "removed") &&
+          event.query.queryKey[0] === PREVIEW_QUERY_PREFIX[0]
+        )
+          onChange();
+      }),
     () => closedSignature(client)
   );
   return useMemo(
