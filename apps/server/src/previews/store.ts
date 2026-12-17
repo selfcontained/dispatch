@@ -354,11 +354,16 @@ export class PreviewStore implements PreviewLeaseStore, PortQuarantineStore {
           SET attachments = (
                 SELECT jsonb_agg(
                          CASE WHEN a->>'type' = 'preview' AND a->>'previewId' = $1
+                                   -- Closed is terminal: a stale open snapshot
+                                   -- racing a close must not reopen the card.
+                                   AND a->>'status' IS DISTINCT FROM 'closed'
                               THEN a || $2::jsonb ELSE a END
                          ORDER BY ord)
                   FROM jsonb_array_elements(b.attachments) WITH ORDINALITY AS t(a, ord)),
               updated_at = NOW()
         WHERE b.attachments @> jsonb_build_array(jsonb_build_object('previewId', $1::text))
+          AND NOT b.attachments @> jsonb_build_array(
+                jsonb_build_object('previewId', $1::text, 'status', 'closed'))
         RETURNING b.id, b.stream_id`,
       [record.id, JSON.stringify(snapshot)]
     );

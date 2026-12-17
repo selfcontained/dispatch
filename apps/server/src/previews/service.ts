@@ -176,10 +176,13 @@ export class PreviewService {
       }
     }
     if (!refreshed && !created) await this.refresh(record);
-    this.deps.publishUiEvent({
-      type: "preview.updated",
-      preview: previewMetadata(record),
-    });
+    // A close may have raced this call: never announce a closed preview open.
+    const current = (await this.deps.store.get(record.id)) ?? record;
+    if (current.status === "open")
+      this.deps.publishUiEvent({
+        type: "preview.updated",
+        preview: previewMetadata(current),
+      });
     return {
       previewId: record.id,
       title: record.title,

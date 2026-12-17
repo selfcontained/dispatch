@@ -230,6 +230,24 @@ describe("PreviewStore", () => {
     });
     expect(await store.currentPosted(B)).toBeNull();
   });
+
+  it("never reopens a closed card from a stale open snapshot", async () => {
+    const { record } = await store.upsertOpen(target(5190));
+    const card = await new BlockStore(pool).insert({
+      streamId: A,
+      author: { kind: "agent", agentId: A },
+      attachments: [previewSnapshot(record)],
+    });
+    const [closed] = await store.close({ id: record.id });
+    expect(await store.refreshSnapshots(closed!)).toHaveLength(1);
+    // open_preview's refresh with the record it read before the close.
+    expect(await store.refreshSnapshots(record)).toHaveLength(0);
+    const stored = await new BlockStore(pool).getById(card.id);
+    expect(stored?.attachments[0]).toMatchObject({
+      previewId: record.id,
+      status: "closed",
+    });
+  });
 });
 
 describe("PreviewService lifecycle", () => {
@@ -264,6 +282,41 @@ describe("PreviewService lifecycle", () => {
     const again = await store.upsertOpen(target(1));
     await service.closeForRunner(RUNNER);
     expect((await store.get(again.record.id))?.status).toBe("closed");
+  });
+
+  it("open_preview racing a close neither reopens the card nor announces it open", async () => {
+    const events: Array<{ type: string }> = [];
+    // The close lands between upsertOpen and open()'s card refresh.
+    const racing = Object.create(store) as PreviewStore;
+    racing.upsertOpen = async (input) => {
+      const result = await store.upsertOpen(input);
+      const [closed] = await store.close({ id: result.record.id });
+      await store.refreshSnapshots(closed!);
+      return result;
+    };
+    const service = new PreviewService({
+      store: racing,
+      proxy: null,
+      getAgent: async (id) => ({ id, status: "running" }),
+      runnerIdFor: async () => RUNNER,
+      publishUiEvent: (event) => events.push(event),
+    });
+    const { record } = await store.upsertOpen(target(5191));
+    const card = await new BlockStore(pool).insert({
+      streamId: A,
+      author: { kind: "agent", agentId: A },
+      attachments: [previewSnapshot(record)],
+    });
+    await service.open(A, {
+      port: 5191,
+      title: record.title,
+      postToStream: false,
+    });
+    const stored = await new BlockStore(pool).getById(card.id);
+    expect(stored?.attachments[0]).toMatchObject({ status: "closed" });
+    expect(events.filter((event) => event.type === "preview.updated")).toEqual(
+      []
+    );
   });
 
   it("a waking session reports closed previews and closes ones whose agent is archiving", async () => {
