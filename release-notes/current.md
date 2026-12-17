@@ -1,6 +1,8 @@
 ## What's Changed
-* fix(runner): poll when checkout watch resources are exhausted by @selfcontained in https://github.com/selfcontained/dispatch/pull/1707
-* Stop watching agent checkouts; detect changes from existing reads by @selfcontained in https://github.com/selfcontained/dispatch/pull/1708
+* Live previews & port-forwarding proxy over the runner data tunnel by @selfcontained in https://github.com/selfcontained/dispatch/pull/1706
+* Add Design Partner task persona by @selfcontained in https://github.com/selfcontained/dispatch/pull/1709
+* Match scheduled delivery notices to compact confirmations by @selfcontained in https://github.com/selfcontained/dispatch/pull/1710
+* Keep turn activity visible while reading chat and drafting by @selfcontained in https://github.com/selfcontained/dispatch/pull/1711
 
 
-**Full Changelog**: https://github.com/selfcontained/dispatch/compare/v2.1.2...v2.1.3
+**Full Changelog**: https://github.com/selfcontained/dispatch/compare/v2.1.3...v2.1.4
