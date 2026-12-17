@@ -191,6 +191,7 @@ export async function inspectAgentCheckout(
       sessionRunner(runners, agent).call("checkout.changes", {
         target: target(agent),
         base,
+        ...(query.preferPrBase ? { preferPrBase: true } : {}),
       })
     );
     return { kind: "changes", ...changes };

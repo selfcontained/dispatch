@@ -364,11 +364,12 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
       effort?: Effort | null;
       dryRun?: boolean;
       personas?: string[];
+      base?: string;
     }
   ): Promise<OwnerReviewResult> {
     const parent = await agentManager.getAgent(parentId);
     if (!parent) throw new Error("Parent agent not found.");
-    const changes = await inspectReviewChanges(parent);
+    const changes = await inspectReviewChanges(parent, opts.base);
     const readCheckoutFile = (path: string) =>
       readAgentCheckoutFile(agentManager, parent, path);
     const owners = await readSessionOwnerRules(agentManager, parent);
@@ -459,10 +460,11 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
     return { ...result, ...selection };
   }
 
-  async function inspectReviewChanges(agent: AgentRecord) {
+  async function inspectReviewChanges(agent: AgentRecord, base?: string) {
     const reply = await agentManager.inspectCheckout(agent, {
       kind: "changes",
-      baseBranch: await agentManager.comparisonBase(agent, "review"),
+      baseBranch: base ?? (await agentManager.comparisonBase(agent, "review")),
+      ...(base === undefined ? { preferPrBase: true } : {}),
     });
     if (reply.kind !== "changes")
       throw new Error("Runner did not return checkout changes.");

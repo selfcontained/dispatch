@@ -615,6 +615,7 @@ export const operations = {
     request: object({
       target,
       base: nullable(string),
+      preferPrBase: optional(boolean),
       /** Refs tried, in order, when `base` and the checkout's own probes resolve none. */
       fallback: optional(array(string)),
     }),

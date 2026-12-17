@@ -351,6 +351,7 @@ export type McpRequestContext = UsageCallbacks & {
       model?: string;
       dryRun?: boolean;
       personas?: string[];
+      base?: string;
     }
   ) => Promise<import("../../personas/codeowners.js").OwnerReviewResult>;
   listSessionPersonas?: boolean;
