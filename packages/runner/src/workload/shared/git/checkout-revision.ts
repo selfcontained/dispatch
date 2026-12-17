@@ -54,10 +54,26 @@ export async function checkoutRevision(
             : "";
         })
     );
-    return digest(status.stdout, entries.join("\n"));
+    return digest(ownState(status.stdout), entries.join("\n"));
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The status listing without its upstream lines. Where the branch stands
+ * against its upstream moves whenever someone else commits to that upstream,
+ * which is not a change to this checkout.
+ */
+function ownState(status: string): string {
+  return status
+    .split("\0")
+    .filter(
+      (record) =>
+        !record.startsWith("# branch.upstream ") &&
+        !record.startsWith("# branch.ab ")
+    )
+    .join("\0");
 }
 
 /**

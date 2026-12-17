@@ -55,6 +55,8 @@ beforeAll(async () => {
   // A linked worktree: its Git directory lives outside the checkout.
   checkout = path.join(root, "worktree");
   git(root, "worktree", "add", "--quiet", "-b", "feature", checkout, "main");
+  // As Dispatch creates them: the branch tracks the one it was cut from.
+  git(checkout, "branch", "--quiet", "--set-upstream-to=main");
   await write("node_modules/dep/index.js", "module.exports = 1;\n");
   await write(".env", "A=1\n");
 });
@@ -76,16 +78,9 @@ it("notices edits to tracked, dirty, untracked and ignored files", async () => {
   expect(await changes(() => write(".env", "A=1\nB=2\n"))).toBe(true);
 });
 
-it("notices a commit made in the checkout", async () => {
-  expect(
-    await changes(() =>
-      git(checkout, "commit", "--quiet", "--allow-empty", "-m", "empty")
-    )
-  ).toBe(true);
-});
-
 it("holds through a sibling's commit and ref moves in the shared repository", async () => {
-  // The repository's own checkout commits to the branch this one compares to.
+  // The repository's own checkout commits to the branch this one tracks and
+  // compares to, while this one still sits level with it.
   expect(
     await changes(() =>
       git(root, "commit", "--quiet", "--allow-empty", "-m", "sibling")
@@ -96,6 +91,14 @@ it("holds through a sibling's commit and ref moves in the shared repository", as
       git(root, "update-ref", "refs/remotes/origin/main", "main")
     )
   ).toBe(false);
+});
+
+it("notices a commit made in the checkout", async () => {
+  expect(
+    await changes(() =>
+      git(checkout, "commit", "--quiet", "--allow-empty", "-m", "empty")
+    )
+  ).toBe(true);
 });
 
 it("follows the comparison point through the stats read, and nothing else", async () => {
