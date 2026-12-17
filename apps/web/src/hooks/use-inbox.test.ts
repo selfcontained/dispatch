@@ -22,6 +22,7 @@ import {
 } from "@/test-utils/blocks";
 
 import { deriveInbox, isOpenInput, useInbox } from "./use-inbox";
+import { applyPreviewClosed } from "./use-previews";
 
 const ROOT = "agt_1";
 const CHILD = "agt_child";
@@ -826,6 +827,50 @@ describe("managed preview resources", () => {
     );
     const inbox = deriveInbox([], ROOT, ROOT, [], posts, [], true, closed);
     expect(inbox.links.map((link) => link.blockId)).toEqual(["older-open"]);
+  });
+
+  it("keeps a closed preview out after its query is garbage-collected", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => {}))
+    );
+    const client = new QueryClient();
+    client.setQueryData<Agent[]>(
+      ["agents"],
+      [{ id: ROOT, parentAgentId: null } as Agent]
+    );
+    client.setQueryData(["stream", ROOT], {
+      pageParams: [undefined],
+      pages: [
+        {
+          entries: [blockEntry(managed("live", "prv_fixture0302", 0))],
+          hasMore: false,
+          nextCursor: null,
+          unreadCount: 0,
+        },
+      ],
+    });
+    const { result } = renderHook(() => useInbox(ROOT), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client }, children),
+    });
+    await act(async () => {
+      client.setQueryData(["preview", "prv_fixture0302"], {
+        id: "prv_fixture0302",
+        status: "open",
+      });
+      applyPreviewClosed(client, "prv_fixture0302", ROOT);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(result.current.links).toEqual([]);
+    // Nothing renders the card now: gcTime drops its query.
+    await act(async () => {
+      client.removeQueries({ queryKey: ["preview", "prv_fixture0302"] });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(result.current.links).toEqual([]);
+    cleanup();
+    vi.unstubAllGlobals();
   });
 
   it("removes a card once the tab learns its preview closed", async () => {

@@ -8,9 +8,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyPreviewClosed,
   applyPreviewUpdated,
+  broadcastPreviewRefresh,
   previewQueryKey,
   previewSessionQueryKey,
   usePreview,
+  usePreviewEventRelay,
   usePreviewSession,
 } from "./use-previews";
 
@@ -113,5 +115,22 @@ describe("closing a preview is terminal", () => {
       client.getQueryData<PreviewSessionResponse>(previewSessionQueryKey(ID))
         ?.status
     ).toBe("closed");
+  });
+});
+
+describe("pop-out refresh relay", () => {
+  it("re-wakes a pane waiting on its runner when the dashboard refreshes", async () => {
+    const client = new QueryClient();
+    client.setQueryData<PreviewSessionResponse>(previewSessionQueryKey(ID), {
+      status: "runner_offline",
+      preview: meta(),
+    });
+    renderHook(() => usePreviewEventRelay(), { wrapper: wrapper(client) });
+    broadcastPreviewRefresh();
+    await waitFor(() =>
+      expect(
+        client.getQueryState(previewSessionQueryKey(ID))?.isInvalidated
+      ).toBe(true)
+    );
   });
 });

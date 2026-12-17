@@ -1,6 +1,7 @@
 import {
   applyPreviewEvent,
   broadcastPreviewEvent,
+  broadcastPreviewRefresh,
   refreshPreviews,
 } from "@/hooks/use-previews";
 import { UI_STREAM_CONNECTION_QUERY_KEY } from "./use-ui-stream-connection";
@@ -664,6 +665,7 @@ export function useSSE(authState: AuthState): void {
           // Preview events are not replayed either: re-read metadata, and
           // wake again any pane that was waiting on its runner.
           refreshPreviews(queryClient);
+          broadcastPreviewRefresh();
           // The sidebar's running-step labels missed the same steps.
           refreshTurnLabels(queryClient);
           void queryClient.invalidateQueries({
@@ -953,7 +955,10 @@ export function useSSE(authState: AuthState): void {
           refreshRunnerQueries(queryClient, payload.snapshot);
           // A connection or update (not a report) changes preview
           // availability and labels for every card and pane.
-          if (payload.snapshot === undefined) refreshPreviews(queryClient);
+          if (payload.snapshot === undefined) {
+            refreshPreviews(queryClient);
+            broadcastPreviewRefresh();
+          }
           return;
         }
         if (

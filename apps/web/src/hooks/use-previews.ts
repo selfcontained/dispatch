@@ -65,19 +65,46 @@ async function flush() {
  * so a read or wake that was in flight when the close arrived (or a late,
  * out-of-order `preview.updated`) can never put it back to open.
  */
-const closedByClient = new WeakMap<QueryClient, Set<string>>();
+type Terminal = {
+  /** Ids seen closed. */
+  closed: Set<string>;
+  /** Ids closed or read back as gone (`null`): never shown again. */
+  hidden: Set<string>;
+  version: number;
+  listeners: Set<() => void>;
+};
+const terminalByClient = new WeakMap<QueryClient, Terminal>();
+
+/** Outlives the query cache: a garbage-collected query forgets nothing. */
+function terminal(client: QueryClient): Terminal {
+  let state = terminalByClient.get(client);
+  if (!state) {
+    state = {
+      closed: new Set(),
+      hidden: new Set(),
+      version: 0,
+      listeners: new Set(),
+    };
+    terminalByClient.set(client, state);
+  }
+  return state;
+}
 
 function closedIds(client: QueryClient): Set<string> {
-  let ids = closedByClient.get(client);
-  if (!ids) {
-    ids = new Set();
-    closedByClient.set(client, ids);
-  }
-  return ids;
+  return terminal(client).closed;
+}
+
+function hide(client: QueryClient, id: string): void {
+  const state = terminal(client);
+  if (state.hidden.has(id)) return;
+  state.hidden.add(id);
+  state.version++;
+  for (const listener of [...state.listeners]) listener();
 }
 
 function markClosed(client: QueryClient, id: string): void {
   closedIds(client).add(id);
+  hide(client, id);
 }
 
 /** Metadata as this tab must show it: closed stays closed. */
@@ -134,6 +161,7 @@ export function usePreview(
     queryKey: previewQueryKey(id ?? ""),
     queryFn: async () => {
       const preview = await loadPreview(id!);
+      if (!preview) hide(client, id!);
       return preview ? settledMetadata(client, preview) : preview;
     },
     enabled: isPreviewId(id),
@@ -287,6 +315,20 @@ export function refreshPreviews(client: QueryClient): void {
 // preview lifecycle events to it.
 const CHANNEL = "dispatch:previews";
 
+const REFRESH = { type: "previews.refresh" } as const;
+
+/** Tell pop-outs to run `refreshPreviews` too: they have no event stream. */
+export function broadcastPreviewRefresh(): void {
+  if (typeof BroadcastChannel === "undefined") return;
+  try {
+    const channel = new BroadcastChannel(CHANNEL);
+    channel.postMessage(REFRESH);
+    channel.close();
+  } catch {
+    // Best effort; the window also polls.
+  }
+}
+
 export function broadcastPreviewEvent(event: PreviewUiEvent): void {
   if (typeof BroadcastChannel === "undefined") return;
   try {
@@ -317,12 +359,15 @@ export function usePreviewEventRelay(): void {
     const channel = new BroadcastChannel(CHANNEL);
     channel.onmessage = ({ data }) => {
       if (isPreviewEvent(data)) applyPreviewEvent(client, data);
+      else if ((data as { type?: unknown } | null)?.type === REFRESH.type)
+        refreshPreviews(client);
     };
     return () => channel.close();
   }, [client]);
 }
 
-function closedSignature(client: QueryClient): string {
+/** Closed or gone ids still in the query cache (data set directly too). */
+function cachedClosed(client: QueryClient): string[] {
   const ids: string[] = [];
   for (const query of client
     .getQueryCache()
@@ -332,26 +377,38 @@ function closedSignature(client: QueryClient): string {
     if (data === null || data.status === "closed")
       ids.push(String(query.queryKey[1]));
   }
-  return ids.sort().join(",");
+  return ids;
 }
 
-/** Preview ids this tab knows are closed or gone. */
+/**
+ * Preview ids this tab knows are closed or gone. The terminal store keeps
+ * them after their queries are garbage-collected, so a closed card never
+ * comes back once nothing renders it.
+ */
 export function useClosedPreviewIds(): ReadonlySet<string> {
   const client = useQueryClient();
+  const state = terminal(client);
   const signature = useSyncExternalStore(
-    (onChange) =>
-      client.getQueryCache().subscribe((event) => {
-        // Only a preview query's settled data or removal can change the
-        // signature. Other events ("added", observer changes) fire while a
-        // card mounts its own query mid-render, and updating this hook's
-        // owner then is a render-phase update of another component.
+    (onChange) => {
+      state.listeners.add(onChange);
+      const unsubscribe = client.getQueryCache().subscribe((event) => {
+        // Only a preview query's settled data can add an id. Other events
+        // ("added", observer changes) fire while a card mounts its own query
+        // mid-render, and updating this hook's owner then is a render-phase
+        // update of another component.
         if (
-          (event.type === "updated" || event.type === "removed") &&
+          event.type === "updated" &&
           event.query.queryKey[0] === PREVIEW_QUERY_PREFIX[0]
         )
           onChange();
-      }),
-    () => closedSignature(client)
+      });
+      return () => {
+        state.listeners.delete(onChange);
+        unsubscribe();
+      };
+    },
+    () =>
+      [...new Set([...state.hidden, ...cachedClosed(client)])].sort().join(",")
   );
   return useMemo(
     () => new Set(signature ? signature.split(",") : []),
