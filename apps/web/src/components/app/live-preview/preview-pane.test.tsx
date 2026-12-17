@@ -419,7 +419,7 @@ it("sends an optional introduction with all notes and retains the draft on retry
     previewId: PREVIEW_ID,
     title: "Shop",
     port: 3000,
-    path: "/shop?token=%5Bredacted%5D&view=list",
+    startPath: "/shop?token=%5Bredacted%5D&view=list",
   });
   expect(raw).not.toMatch(/private|41234|127\.0\.0\.1/);
   expect(feedbackText(evidence.notes, "  \n ")).toBe(

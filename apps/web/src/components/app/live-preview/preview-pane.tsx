@@ -377,7 +377,7 @@ export function PreviewPane({
     previewId: target.previewId,
     title,
     port: preview?.port ?? 0,
-    path: redactUrl(preview?.path ?? "/"),
+    startPath: redactUrl(preview?.path ?? "/"),
   };
   const send = useSendFeedback(target.agentId, source, (status) => {
     setNotes([]);

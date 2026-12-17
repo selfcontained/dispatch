@@ -40,8 +40,12 @@ export type FeedbackSource = {
   previewId: string;
   title: string;
   port: number;
-  /** The frame's logical path, redacted. */
-  path: string;
+  /**
+   * The path the preview was opened at, redacted: not where the notes were
+   * made. Each note's `context.url` is the current page when the inspector
+   * is installed.
+   */
+  startPath: string;
 };
 
 export function useSendFeedback(
