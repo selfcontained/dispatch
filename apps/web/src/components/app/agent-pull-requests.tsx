@@ -1,3 +1,5 @@
+import { useNow } from "@/components/runner-engines/provider-usage";
+import { formatRelativeTime } from "@/lib/format";
 import { MERGE_RISK } from "@/lib/merge-risk-presentation";
 import { useId, useRef, useState } from "react";
 import { AgentLinkControls, AgentMetadataLink } from "./agent-link-controls";
@@ -796,6 +798,7 @@ export function PullRequestRow({
   const risk =
     pr.mergeRisk?.displayState === "disabled" ? undefined : pr.mergeRisk;
   const [open, setOpen] = useState(false);
+  useNow(open);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const closeFocusRef = useRef<HTMLButtonElement | null>(null);
   const contentId = useId();
@@ -1057,12 +1060,7 @@ export function PullRequestRow({
                 <Hint label={pr.ci?.checkedAt}>
                   <span>
                     Last checked{" "}
-                    {pr.ci
-                      ? new Date(pr.ci.checkedAt).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })
-                      : "Never"}
+                    {pr.ci ? formatRelativeTime(pr.ci.checkedAt) : "Never"}
                   </span>
                 </Hint>
                 {refresh && <RefreshPullRequest refresh={refresh} />}
