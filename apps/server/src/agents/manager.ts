@@ -4190,18 +4190,29 @@ export class AgentManager {
       // can be waiting on that same update's hold, which ends only once the
       // resumes are done.
       if (opts.recycle?.drain) return await launch();
+      let waited = false;
       return await this.launchGate.run(
         { runner: placement, engine: agent.type, agentId: agent.id },
         async () => {
           if (opts.recycle && !opts.recycle.mayStart())
             throw new RecycleSuperseded();
+          // A stop that came before this launch joined the queue did not
+          // find it there: a launch that waited checks it is still wanted.
+          if (
+            waited &&
+            (this.stoppingOrArchiving.has(agent.id) ||
+              (await this.getAgent(agent.id))?.status !== "creating")
+          )
+            throw new LifecycleSuperseded("Agent startup was cancelled.");
           return launch();
         },
-        (ahead) =>
+        (ahead) => {
+          waited = true;
           this.logger.info(
             { agentId: agent.id, engine: agent.type, runner: placement, ahead },
             "Launch waiting for an engine start slot"
-          )
+          );
+        }
       );
     } finally {
       await steps.settled();

@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  DEFAULT_LAUNCH_CONCURRENCY,
   LAUNCH_CONCURRENCY,
   LaunchGate,
   type LaunchLane,
@@ -43,13 +42,30 @@ function start(gate: LaunchGate, at: LaunchLane, started: string[]) {
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 describe("LaunchGate", () => {
-  it("limits codex to two concurrent startups by default", () => {
-    expect(LAUNCH_CONCURRENCY.codex).toBe(2);
-    expect(DEFAULT_LAUNCH_CONCURRENCY).toBeGreaterThan(0);
+  it("applies one limit of two to every engine by default", async () => {
+    expect(LAUNCH_CONCURRENCY).toBe(2);
+    const gate = new LaunchGate();
+    const started: string[] = [];
+    const launches = ["codex", "claude", "opencode"].flatMap((engine) =>
+      [1, 2, 3].map((n) =>
+        start(gate, lane(`${engine}-${n}`, { engine }), started)
+      )
+    );
+    await settle();
+    expect(started.sort()).toEqual([
+      "claude-1",
+      "claude-2",
+      "codex-1",
+      "codex-2",
+      "opencode-1",
+      "opencode-2",
+    ]);
+    for (const launch of launches) launch.finish();
+    await Promise.all(launches.map((launch) => launch.result));
   });
 
   it("runs up to the limit at once and admits the rest in arrival order", async () => {
-    const gate = new LaunchGate(() => 2);
+    const gate = new LaunchGate(2);
     const started: string[] = [];
     const a = start(gate, lane("a"), started);
     const b = start(gate, lane("b"), started);
@@ -77,7 +93,7 @@ describe("LaunchGate", () => {
   });
 
   it("keeps runners and engines independent", async () => {
-    const gate = new LaunchGate(() => 1);
+    const gate = new LaunchGate(1);
     const started: string[] = [];
     const a = start(gate, lane("a"), started);
     const b = start(gate, lane("b", { engine: "claude" }), started);
@@ -93,7 +109,7 @@ describe("LaunchGate", () => {
   });
 
   it("frees the slot when a startup fails", async () => {
-    const gate = new LaunchGate(() => 1);
+    const gate = new LaunchGate(1);
     const started: string[] = [];
     const a = start(gate, lane("a"), started);
     const b = start(gate, lane("b"), started);
@@ -108,7 +124,7 @@ describe("LaunchGate", () => {
   });
 
   it("drops a cancelled agent's waiting launch without touching running ones", async () => {
-    const gate = new LaunchGate(() => 1);
+    const gate = new LaunchGate(1);
     const started: string[] = [];
     const a = start(gate, lane("a"), started);
     const b = start(gate, lane("b"), started);

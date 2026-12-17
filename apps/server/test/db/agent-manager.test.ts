@@ -4951,7 +4951,7 @@ describe("AgentManager", () => {
             });
           })
       );
-      const gate = new LaunchGate((engine) => (engine === "codex" ? 2 : 9));
+      const gate = new LaunchGate(2);
       const gated = new AgentManager(pool, noopLogger, testConfig, {
         runtime: spy,
         launchGate: gate,
@@ -4998,10 +4998,59 @@ describe("AgentManager", () => {
       expect(gate.load(runner, "codex")).toEqual({ active: 0, waiting: 0 });
     });
 
+    it("does not start a waiting launch whose agent stopped before it joined the queue", async () => {
+      const spy = createSpyRuntime();
+      const first = deferred();
+      spy.launch.mockImplementationOnce(async (input) => {
+        await first.promise;
+        return { sessionId: `sess_${input.agentId}`, resumed: false };
+      });
+      const gate = new LaunchGate(1);
+      const gated = new AgentManager(pool, noopLogger, testConfig, {
+        runtime: spy,
+        launchGate: gate,
+      });
+      const holder = await gated.createAgent(
+        { cwd: "/tmp", useWorktree: false, type: "codex" },
+        { detachLaunch: true }
+      );
+      await vi.waitFor(() => expect(spy.launch).toHaveBeenCalledTimes(1));
+      const late = await gated.createAgent(
+        { cwd: "/tmp", useWorktree: false, type: "codex" },
+        { detachLaunch: true }
+      );
+      await vi.waitFor(() =>
+        expect(gate.load(defaultRunnerId(), "codex")).toEqual({
+          active: 1,
+          waiting: 1,
+        })
+      );
+      // A stop the queue never heard about: only the row says so.
+      await pool.query("UPDATE agents SET status = 'stopped' WHERE id = $1", [
+        late.id,
+      ]);
+      first.resolve();
+      await vi.waitFor(async () =>
+        expect(await gated.getAgent(holder.id)).toMatchObject({
+          status: "running",
+        })
+      );
+      await vi.waitFor(() =>
+        expect(gate.load(defaultRunnerId(), "codex")).toEqual({
+          active: 0,
+          waiting: 0,
+        })
+      );
+      expect(spy.launch).toHaveBeenCalledTimes(1);
+      expect(await gated.getAgent(late.id)).toMatchObject({
+        status: "stopped",
+      });
+    });
+
     it("frees the slot when a launch fails", async () => {
       const spy = createSpyRuntime();
       spy.launch.mockRejectedValueOnce(new Error("handshake timed out"));
-      const gate = new LaunchGate(() => 1);
+      const gate = new LaunchGate(1);
       const gated = new AgentManager(pool, noopLogger, testConfig, {
         runtime: spy,
         launchGate: gate,

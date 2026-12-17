@@ -1,5 +1,6 @@
 /**
- * How many engine startups may run at once on one runner, per engine.
+ * How many engine startups may run at once on one runner, for each engine.
+ * The same limit applies to every engine.
  *
  * Starting an engine (spawning its host and completing the ACP handshake)
  * is the expensive part of a launch, and several at once on one machine
@@ -10,11 +11,7 @@
  * turn, first come first served. Their startup deadlines only begin once
  * they start.
  */
-export const LAUNCH_CONCURRENCY: Readonly<Record<string, number>> = {
-  codex: 2,
-  claude: 3,
-};
-export const DEFAULT_LAUNCH_CONCURRENCY = 2;
+export const LAUNCH_CONCURRENCY = 2;
 
 export type LaunchLane = {
   /** The runner the host starts on. */
@@ -34,10 +31,7 @@ type Lane = { active: number; waiting: Waiter[] };
 export class LaunchGate {
   private readonly lanes = new Map<string, Lane>();
 
-  constructor(
-    private readonly limit: (engine: string) => number = (engine) =>
-      LAUNCH_CONCURRENCY[engine] ?? DEFAULT_LAUNCH_CONCURRENCY
-  ) {}
+  constructor(private readonly limit: number = LAUNCH_CONCURRENCY) {}
 
   /**
    * Run `start` once a slot on the lane's runner and engine is free, and
@@ -91,7 +85,7 @@ export class LaunchGate {
       state = { active: 0, waiting: [] };
       this.lanes.set(key, state);
     }
-    const limit = Math.max(1, this.limit(lane.engine));
+    const limit = Math.max(1, this.limit);
     if (state.active < limit && state.waiting.length === 0) {
       state.active++;
       return Promise.resolve();
