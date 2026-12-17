@@ -48,8 +48,8 @@ A preview works when the dev server:
   `::1` (`host: "localhost"` is treated as `127.0.0.1`);
 - was **started by the agent's own session**: the runner checks that the
   listening socket belongs to the session's process tree, and pins that
-  process. Workers that accept on its socket are allowed (`gunicorn`, Node
-  `cluster`, `uvicorn --reload`). If the server is
+  process. Its workers in the session may take its connections (`gunicorn`,
+  Node `cluster`, `uvicorn --reload`). If the server is
   replaced (a restart or a watch-mode reload), the preview shows blocked until
   the agent calls `open_preview` for that port again;
 - **works without browser cookies**;

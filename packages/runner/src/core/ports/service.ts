@@ -384,12 +384,11 @@ export class PortService {
       if (peers === null)
         return refusal("The connected peer cannot be verified.");
       if (peers.some((peer) => sameLease(peer, grant.lease))) return true;
-      // A server that listens in one process and accepts in another
-      // (uvicorn --reload, gunicorn, cluster): the accepting worker shares
-      // the leased listening socket. It must hold this port's listener and
-      // belong to the session; anything else is a different server.
+      // A server whose workers take its connections (uvicorn --reload,
+      // gunicorn, cluster): the worker must be in the session while the
+      // pinned process still listens; anything else is a different server.
       for (const peer of peers)
-        if (await this.sharesListener(grant, peer)) return true;
+        if (await this.servedBySession(grant, peer)) return true;
       if (peers.length)
         return refusal("The listener changed hands before connecting.");
       // Not accepted yet: the kernel holds it in the listen backlog. A busy
@@ -403,16 +402,18 @@ export class PortService {
     }
   }
 
-  /** Whether `peer` is a session process that holds the grant's listener. */
-  private async sharesListener(
+  /**
+   * Whether `peer` is a session process that took the connection while the
+   * leased process still holds this port's listener. Workers may share the
+   * listening socket (uvicorn --reload, gunicorn) or be handed accepted
+   * sockets without ever holding it (Node cluster's round-robin).
+   */
+  private async servedBySession(
     grant: Grant,
     peer: ProcessLease
   ): Promise<boolean> {
     const ownership = this.options.ownership;
-    const holders = await ownership.listeners(grant.host, grant.port, peer);
-    if (!holders?.some((holder) => sameLease(holder, peer))) return false;
-    // The leased process must still hold it too: a worker outliving a
-    // replaced server is not the pinned one's.
+    // A worker outliving a replaced server is not the pinned one's.
     const leased = await ownership.listeners(
       grant.host,
       grant.port,

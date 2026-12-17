@@ -7,6 +7,9 @@ import {
   type Server,
   type Socket,
 } from "node:net";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { duplexPair } from "node:stream";
 import {
@@ -229,7 +232,7 @@ describe("port.connect grants", () => {
     expect(ports.size).toEqual({ pending: 0, active: 0 });
   });
 
-  it("accepts a session worker that shares the leased listening socket", async () => {
+  it("accepts a session worker taking connections for the leased listener", async () => {
     // uvicorn --reload, gunicorn, cluster: the parent listens, a child accepts.
     const WORKER: ProcessLease = { pid: LEASE.pid + 1, startTime: "300" };
     const { port } = await target();
@@ -246,7 +249,11 @@ describe("port.connect grants", () => {
     stream.destroy();
     // Repeat dials of the pinned parent reach its worker too.
     (await open(service(shared()), port, { expectedLease: LEASE })).destroy();
-    // A worker outside the session, or one not holding this port's listener.
+    // Node cluster's round-robin: the worker never holds the listener.
+    (
+      await open(service(shared({ listeners: async () => [LEASE] })), port)
+    ).destroy();
+    // A worker outside the session is refused.
     await refused(
       open(
         service(
@@ -258,11 +265,14 @@ describe("port.connect grants", () => {
       ),
       "forbidden"
     );
+    // So is one left behind once the pinned process stopped listening.
+    let checks = 0;
     await refused(
       open(
         service(
           shared({
-            listeners: async () => [LEASE],
+            // The grant sees the lease; the peer check no longer does.
+            listeners: async () => (++checks === 1 ? [LEASE] : [WORKER]),
           })
         ),
         port
@@ -481,6 +491,59 @@ describe.runIf(process.platform === "linux")(
         stream.destroy();
       }
     );
+
+    it("reaches a Node cluster worker handed connections round-robin", async () => {
+      // The primary alone listens and accepts, then hands each socket over.
+      const dir = await mkdtemp(join(tmpdir(), "port-cluster-"));
+      onTestFinished(() => rm(dir, { recursive: true, force: true }));
+      const file = join(dir, "server.cjs");
+      await writeFile(
+        file,
+        [
+          'const cluster = require("node:cluster");',
+          'const net = require("node:net");',
+          "cluster.schedulingPolicy = cluster.SCHED_RR;",
+          "if (cluster.isPrimary) {",
+          "  cluster.fork();",
+          '  cluster.on("listening", (_w, address) => console.log(address.port));',
+          "} else {",
+          '  net.createServer((s) => s.pipe(s)).listen(0, "127.0.0.1");',
+          "}",
+        ].join("\n")
+      );
+      const proc = spawn(process.execPath, [file], {
+        env: { PATH: process.env.PATH },
+        detached: true,
+      });
+      onTestFinished(() => {
+        try {
+          process.kill(-proc.pid!, "SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      });
+      const port = Number(
+        await new Promise<string>((resolve) =>
+          createInterface({ input: proc.stdout! }).once("line", resolve)
+        )
+      );
+      const ports = new PortService({
+        ownership: procOwnership(),
+        sessionProcesses: async () => ({ roots: [proc.pid!] }),
+        deniedPorts: () => [],
+      });
+      for (const word of ["one", "two"]) {
+        const t = token();
+        const { lease } = await ports.calls["port.connect"](
+          { session: SESSION, token: t, host: "127.0.0.1", port },
+          context()
+        );
+        expect(lease.pid).toBe(proc.pid);
+        const stream = await present(ports, t);
+        expect(await echo(stream, word)).toBe(word);
+        stream.destroy();
+      }
+    });
 
     it("grants only the owning session's listener and verifies the peer", async () => {
       const mine = await child();
