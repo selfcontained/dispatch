@@ -10,25 +10,22 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useReadingPosition } from "./use-activity-motion";
 
 const close = () => undefined;
-function Reader({ open = true }: { open?: boolean }) {
-  const { dock, end, reveal } = useReadingPosition(
-    open ? "text" : null,
+function Reader() {
+  const { dock, end, reveal, back, jump } = useReadingPosition(
+    "text",
     false,
     close
   );
   return (
-    <div data-chat-scroll data-testid="scroll">
-      <div data-testid="chat-feed">
-        <div data-testid="activity-wrapper">
-          <div ref={reveal} data-testid="transcript">
-            Progress paragraphs
-          </div>
-          <div ref={dock} data-testid="dock">
-            Activity controls
-          </div>
-          <div ref={end} data-testid="end" />
-        </div>
+    <div data-chat-scroll data-testid="chat-scroll">
+      <div ref={reveal} data-testid="reader">
+        <div>Progress paragraphs</div>
       </div>
+      <div ref={dock}>
+        <button onClick={jump}>{back ? "Latest" : "Start"}</button>
+      </div>
+      <div ref={end} />
+      <div data-testid="attachment">Image attachment</div>
     </div>
   );
 }
@@ -39,84 +36,65 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("clips expanded progress at the sticky dock, restores it at the end, and clears clipping on close", () => {
-  let pinned = true;
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+function dimensions() {
+  let height = 1000;
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
     function (this: HTMLElement) {
-      const bounds =
-        this.dataset.testid === "transcript"
-          ? { top: 0, bottom: 1000 }
-          : this.dataset.testid === "dock"
-            ? { top: pinned ? 400 : 1000, bottom: pinned ? 480 : 1080 }
-            : { top: 0, bottom: 1100 };
-      return {
-        ...bounds,
-        x: 0,
-        y: bounds.top,
-        left: 0,
-        right: 400,
-        width: 400,
-        height: bounds.bottom - bounds.top,
-        toJSON: () => bounds,
-      };
+      return this.dataset.testid === "reader" ? height : 1200;
     }
   );
-  const view = render(<Reader />);
-  const transcript = screen.getByTestId("transcript");
-  expect(transcript.style.clipPath).toBe("inset(0 0 600px 0)");
-  pinned = false;
-  fireEvent.scroll(screen.getByTestId("scroll"));
-  expect(transcript.style.clipPath).toBe("inset(0 0 0px 0)");
-  pinned = true;
-  fireEvent.scroll(screen.getByTestId("scroll"));
-  expect(transcript.style.clipPath).toBe("inset(0 0 600px 0)");
-  view.rerender(<Reader open={false} />);
-  expect(transcript.style.clipPath).toBe("");
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(200);
+  return (next: number) => {
+    height = next;
+  };
+}
+
+it("scrolls progress inside the reader while leaving the chat and attachments in normal flow", () => {
+  dimensions();
+  render(<Reader />);
+  const reader = screen.getByTestId("reader");
+  const chat = screen.getByTestId("chat-scroll");
+  reader.scrollTo = vi.fn();
+  expect(reader.scrollTop).toBe(1000);
+  fireEvent.click(screen.getByRole("button", { name: "Start" }));
+  expect(reader.scrollTo).toHaveBeenCalledWith(
+    expect.objectContaining({ top: 0 })
+  );
+  reader.scrollTop = 100;
+  fireEvent.scroll(reader);
+  fireEvent.click(screen.getByRole("button", { name: "Latest" }));
+  expect(reader.scrollTo).toHaveBeenLastCalledWith(
+    expect.objectContaining({ top: 1000 })
+  );
+  expect(chat.scrollTop).toBe(0);
+  expect(reader.style.clipPath).toBe("");
+  expect(screen.getByTestId("attachment").previousElementSibling).not.toBe(
+    reader
+  );
 });
 
-it("refreshes the clip when earlier content grows without scrolling or resizing the turn", () => {
-  let earlierHeight = 0;
+it("follows new text at the end and preserves the reader's place while reviewing earlier text", () => {
+  const setHeight = dimensions();
   let resize!: () => void;
-  const observe = vi.fn();
   vi.stubGlobal(
     "ResizeObserver",
     class {
       constructor(callback: () => void) {
         resize = callback;
       }
-      observe = observe;
+      observe() {}
       disconnect() {}
     }
   );
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-    function (this: HTMLElement) {
-      const top =
-        this.dataset.testid === "dock"
-          ? 400
-          : this.dataset.testid === "transcript"
-            ? earlierHeight
-            : 0;
-      const bottom =
-        this.dataset.testid === "transcript" ? 1000 + earlierHeight : 480;
-      return {
-        x: 0,
-        y: top,
-        top,
-        bottom,
-        left: 0,
-        right: 400,
-        width: 400,
-        height: bottom - top,
-        toJSON: () => ({}),
-      };
-    }
-  );
   render(<Reader />);
-  const transcript = screen.getByTestId("transcript");
-  expect(observe).toHaveBeenCalledWith(screen.getByTestId("chat-feed"));
-  expect(transcript.style.clipPath).toBe("inset(0 0 600px 0)");
-  earlierHeight = 145;
+  const reader = screen.getByTestId("reader");
+  setHeight(1200);
   act(() => resize());
-  expect(transcript.style.clipPath).toBe("inset(0 0 745px 0)");
-  expect(screen.getByTestId("scroll").scrollTop).toBe(0);
+  expect(reader.scrollTop).toBe(1200);
+  reader.scrollTop = 100;
+  fireEvent.scroll(reader);
+  setHeight(1400);
+  act(() => resize());
+  expect(reader.scrollTop).toBe(100);
+  expect(screen.getByRole("button", { name: "Latest" })).toBeTruthy();
 });

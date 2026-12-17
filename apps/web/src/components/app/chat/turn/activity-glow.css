@@ -82,24 +82,7 @@
   }
 }
 
-.dispatch-live-dock {
-  position: sticky;
-  bottom: var(--activity-inset, 1rem);
-  z-index: 1;
-  isolation: isolate;
-}
-/* Keep scrolling text behind the rounded card, without painting a scrim
- * over the dock padding or attachments below it. */
+/* The reader scrolls above its controls; attachments follow in normal flow. */
 .dispatch-live-dock .dispatch-placeholder {
   background: hsl(var(--surface));
-}
-
-/* Latest already goes to the end of this turn. Keep the feed jump
- * available for other messages without covering the sticky controls. */
-[data-chat-scroll]:has([data-activity-pinned]) + .dispatch-chat-jump {
-  bottom: 9rem;
-}
-[data-chat-scroll]:has([data-live-reader="text"] [data-activity-pinned])
-  + .dispatch-chat-jump:not(:has([data-pending="true"])) {
-  display: none;
 }

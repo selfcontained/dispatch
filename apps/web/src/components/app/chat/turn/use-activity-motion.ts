@@ -63,7 +63,7 @@ function unfold(
   finish: () => void
 ) {
   const inner = panel.firstElementChild as HTMLElement;
-  const full = inner.getBoundingClientRect().height;
+  const full = panel.getBoundingClientRect().height;
   const start = Math.min(before.height, scroll.clientHeight);
   // Hold on to the visible part of a finished answer while its lead closes.
   const answer =
@@ -99,6 +99,7 @@ function unfold(
     release();
     if (!closing) {
       clear();
+      panel.scrollTop = panel.scrollHeight;
       align();
     }
     finish();
@@ -127,9 +128,8 @@ function unfold(
   };
 }
 
-/** The transcript is part of the post, above the sticky card. Its end marker
- * stays in normal flow so it can locate the latest paragraph even while the
- * card is pinned. Measure only when the reader opens or closes a disclosure. */
+/** Keep the bounded reader and its controls together in normal chat flow.
+ * Only the transcript scrolls while reading earlier progress. */
 export function useReadingPosition(
   panel: string | null,
   closing: boolean,
@@ -148,7 +148,6 @@ export function useReadingPosition(
     if (!scroll || !card) return;
     const { bottom, top } = card.getBoundingClientRect();
     const box = reveal.current?.getBoundingClientRect();
-    const inner = reveal.current?.firstElementChild?.getBoundingClientRect();
     const edge =
       scroll.getBoundingClientRect().bottom -
       parseFloat(getComputedStyle(scroll).paddingBottom || "0");
@@ -161,11 +160,10 @@ export function useReadingPosition(
       0,
       Math.min(Math.min(feedEnd, edge) - bottom, scroll.clientHeight / 3)
     );
-    card.style.setProperty("--activity-inset", inset + "px");
     previous.current = {
       bottom: edge - inset,
       height: box ? Math.max(0, top - box.top) : 0,
-      offset: inner ? Math.max(0, inner.bottom - top) : 0,
+      offset: 0,
     };
   }
   useLayoutEffect(() => {
@@ -199,72 +197,40 @@ export function useReadingPosition(
       scroll.scrollTop += marker.getBoundingClientRect().top - before.bottom;
   }, [panel, closing, reduced, close]);
   useLayoutEffect(() => {
-    const card = dock.current,
-      marker = end.current;
-    const scroll = card?.closest<HTMLElement>("[data-chat-scroll]");
-    if (!panel || !scroll || !card || !marker) return;
     const transcript = reveal.current;
+    if (!panel || !transcript) return;
+    let following = true;
     const measure = () => {
-      const rect = card.getBoundingClientRect();
-      const view = scroll.getBoundingClientRect();
-      if (transcript) {
-        // The dock stays visible while the transcript scrolls. End its
-        // painted area at the dock so later paragraphs never appear below
-        // the controls or through their padding.
-        const overlap = Math.max(
-          0,
-          transcript.getBoundingClientRect().bottom - rect.top
-        );
-        transcript.style.clipPath = `inset(0 0 ${overlap}px 0)`;
-      }
-      const pinned = marker.getBoundingClientRect().top - rect.bottom > 24;
-      setBack(pinned);
-      card.toggleAttribute(
-        "data-activity-pinned",
-        pinned && rect.bottom > view.top && rect.top < view.bottom
-      );
+      following =
+        transcript.scrollHeight -
+          transcript.clientHeight -
+          transcript.scrollTop <=
+        24;
+      setBack(!following);
     };
+    const resize = () => {
+      if (following) transcript.scrollTop = transcript.scrollHeight;
+      measure();
+    };
+    transcript.scrollTop = panel === "text" ? transcript.scrollHeight : 0;
     measure();
-    scroll.addEventListener("scroll", measure);
+    transcript.addEventListener("scroll", measure);
     const observer =
       typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(measure)
+        ? new ResizeObserver(resize)
         : undefined;
-    if (card.parentElement) observer?.observe(card.parentElement);
-    // Earlier messages can move this turn without resizing the turn itself.
-    const feed = card.closest('[data-testid="chat-feed"]');
-    if (feed) observer?.observe(feed);
-    observer?.observe(scroll);
+    observer?.observe(transcript);
+    if (transcript.firstElementChild)
+      observer?.observe(transcript.firstElementChild);
     return () => {
-      card.removeAttribute("data-activity-pinned");
-      transcript?.style.removeProperty("clip-path");
-      scroll.removeEventListener("scroll", measure);
+      transcript.removeEventListener("scroll", measure);
       observer?.disconnect();
     };
   }, [panel]);
   function jump() {
     finishOpening.current?.();
-    const card = dock.current,
-      marker = end.current;
-    const scroll = card?.closest<HTMLElement>("[data-chat-scroll]");
-    if (!scroll || !card || !marker) return;
-    const header = scroll
-      .closest('[data-testid="chat-pane"]')
-      ?.querySelector<HTMLElement>('[data-testid="request-context-overlay"]');
-    const top =
-      scroll.getBoundingClientRect().top + (header?.offsetHeight ?? 0);
-    const post =
-      card.closest('[data-testid="chat-message"]') ?? card.parentElement!;
-    const result = card.parentElement?.querySelector("[data-answer-start]");
-    const distance = back
-      ? Math.min(
-          marker.getBoundingClientRect().top -
-            card.getBoundingClientRect().bottom,
-          result ? result.getBoundingClientRect().top - top - 4 : Infinity
-        )
-      : post.getBoundingClientRect().top - top - 4;
-    scroll.scrollTo({
-      top: scroll.scrollTop + distance,
+    reveal.current?.scrollTo({
+      top: back ? reveal.current.scrollHeight : 0,
       behavior: reduced ? "instant" : "smooth",
     });
   }
