@@ -22,6 +22,7 @@ import {
 } from "@dispatch/runner-host";
 
 import { withTestWorkspaceRunner } from "../helpers/test-workspace-runner.js";
+import { LaunchGate } from "../../src/agents/launch-gate.js";
 import { createAcpRuntime } from "../helpers/acp-runtime.js";
 import { fakeSessionHost } from "../helpers/fake-session-host.js";
 import { createMcpHandlers } from "../../src/server/mcp-handlers.js";
@@ -4936,6 +4937,91 @@ describe("AgentManager", () => {
       }
     });
   });
+  describe("launch gate", () => {
+    it("starts at most the engine's limit at once and drops a stopped launch from the queue", async () => {
+      const spy = createSpyRuntime();
+      const pending: Array<{ id: string; release: () => void }> = [];
+      spy.launch.mockImplementation(
+        (input) =>
+          new Promise((resolve) => {
+            pending.push({
+              id: input.agentId,
+              release: () =>
+                resolve({ sessionId: `sess_${input.agentId}`, resumed: false }),
+            });
+          })
+      );
+      const gate = new LaunchGate((engine) => (engine === "codex" ? 2 : 9));
+      const gated = new AgentManager(pool, noopLogger, testConfig, {
+        runtime: spy,
+        launchGate: gate,
+      });
+      const ids: string[] = [];
+      for (let i = 0; i < 4; i++)
+        ids.push(
+          (
+            await gated.createAgent(
+              { cwd: "/tmp", useWorktree: false, type: "codex" },
+              { detachLaunch: true }
+            )
+          ).id
+        );
+      const runner = defaultRunnerId();
+      await vi.waitFor(() => {
+        expect(gate.load(runner, "codex")).toEqual({ active: 2, waiting: 2 });
+      });
+      expect(pending).toHaveLength(2);
+      const [stopped, waiting] = ids.filter(
+        (id) => !pending.some((launch) => launch.id === id)
+      );
+
+      // Stopped while waiting: it never reaches the runtime.
+      await gated.stopAgent(stopped!, { force: true });
+      expect(gate.load(runner, "codex")).toEqual({ active: 2, waiting: 1 });
+
+      pending[0]!.release();
+      await vi.waitFor(() => expect(pending).toHaveLength(3));
+      expect(pending[2]!.id).toBe(waiting);
+      pending[1]!.release();
+      pending[2]!.release();
+      const launched = ids.filter((id) => id !== stopped);
+      await vi.waitFor(async () => {
+        for (const id of launched)
+          expect(await gated.getAgent(id)).toMatchObject({ status: "running" });
+      });
+      expect(
+        spy.launch.mock.calls.map(([input]) => input.agentId).sort()
+      ).toEqual([...launched].sort());
+      expect(await gated.getAgent(stopped!)).toMatchObject({
+        status: "stopped",
+      });
+      expect(gate.load(runner, "codex")).toEqual({ active: 0, waiting: 0 });
+    });
+
+    it("frees the slot when a launch fails", async () => {
+      const spy = createSpyRuntime();
+      spy.launch.mockRejectedValueOnce(new Error("handshake timed out"));
+      const gate = new LaunchGate(() => 1);
+      const gated = new AgentManager(pool, noopLogger, testConfig, {
+        runtime: spy,
+        launchGate: gate,
+      });
+      await expect(
+        gated.createAgent({ cwd: "/tmp", useWorktree: false, type: "codex" })
+      ).rejects.toThrow("handshake timed out");
+      const next = await gated.createAgent({
+        cwd: "/tmp",
+        useWorktree: false,
+        type: "codex",
+      });
+      expect(next.status).toBe("running");
+      expect(gate.load(defaultRunnerId(), "codex")).toEqual({
+        active: 0,
+        waiting: 0,
+      });
+    });
+  });
+
   describe("stopAgent", () => {
     it("keeps lifecycle controls working when schedule cancellation fails", async () => {
       const agent = await manager.createAgent({

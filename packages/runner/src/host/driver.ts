@@ -859,6 +859,11 @@ export class AcpDriver {
     const sessionCapabilities = unstableSessionCapabilities();
     let initializing = true;
     let abandoned = false;
+    // The handshake request in flight, so a timeout can name where it stalled.
+    let handshakeStep = { method: "initialize", since: Date.now() };
+    const enterStep = (method: string) => {
+      handshakeStep = { method, since: Date.now() };
+    };
     const handshake = (async () => {
       const initialized = await conn.initialize({
         protocolVersion: acp.PROTOCOL_VERSION,
@@ -956,6 +961,7 @@ export class AcpDriver {
         try {
           // session/resume, not session/load: load replays the history as
           // updates and the recorder would write every turn again.
+          enterStep("session/resume");
           const resumed = await conn.resumeSession({
             sessionId: launch.sessionId,
             cwd: launch.cwd,
@@ -998,6 +1004,7 @@ export class AcpDriver {
         }
       }
       if (!session) {
+        enterStep("session/new");
         const res = await conn.newSession({
           cwd: launch.cwd,
           mcpServers,
@@ -1017,6 +1024,7 @@ export class AcpDriver {
         if (!model) throw new Error(message);
         if (model.currentValue !== launch.model) {
           try {
+            enterStep("session/set_config_option");
             const result = await conn.setSessionConfigOption({
               sessionId: session.sessionId,
               configId: model.id,
@@ -1060,6 +1068,7 @@ export class AcpDriver {
             throw new Error(
               "Antigravity does not offer the required default permission mode."
             );
+          enterStep("session/set_config_option");
           const result = await conn.setSessionConfigOption({
             sessionId: session.sessionId,
             configId: mode.id,
@@ -1075,6 +1084,7 @@ export class AcpDriver {
             );
           }
         } else {
+          enterStep("session/set_mode");
           await conn.setSessionMode({
             sessionId: session.sessionId,
             modeId: engine.id === "codex" ? "read-only" : "default",
@@ -1114,7 +1124,7 @@ export class AcpDriver {
           () =>
             resolve({
               ok: false,
-              reason: `the engine did not complete the ACP handshake within ${HANDSHAKE_TIMEOUT_MS / 1000}s`,
+              reason: `the engine did not complete the ACP handshake within ${HANDSHAKE_TIMEOUT_MS / 1000}s (no reply to ${handshakeStep.method} after ${((Date.now() - handshakeStep.since) / 1000).toFixed(1)}s)`,
             }),
           HANDSHAKE_TIMEOUT_MS
         )).unref?.()
