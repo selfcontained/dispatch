@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { createCheckoutWorkload } from "../src/workload/agents/checkout-worker.js";
 import {
   checkoutRevision,
   listedFiles,
@@ -75,18 +76,54 @@ it("notices edits to tracked, dirty, untracked and ignored files", async () => {
   expect(await changes(() => write(".env", "A=1\nB=2\n"))).toBe(true);
 });
 
-it("notices commits and ref moves made outside the checkout directory", async () => {
+it("notices a commit made in the checkout", async () => {
   expect(
     await changes(() =>
       git(checkout, "commit", "--quiet", "--allow-empty", "-m", "empty")
     )
   ).toBe(true);
-  const base = git(root, "rev-parse", "main");
+});
+
+it("holds through a sibling's commit and ref moves in the shared repository", async () => {
+  // The repository's own checkout commits to the branch this one compares to.
   expect(
     await changes(() =>
-      git(root, "update-ref", "refs/remotes/origin/main", base)
+      git(root, "commit", "--quiet", "--allow-empty", "-m", "sibling")
     )
-  ).toBe(true);
+  ).toBe(false);
+  expect(
+    await changes(() =>
+      git(root, "update-ref", "refs/remotes/origin/main", "main")
+    )
+  ).toBe(false);
+});
+
+it("follows the comparison point through the stats read, and nothing else", async () => {
+  const read = async (base: string) =>
+    (
+      (await createCheckoutWorkload().run(
+        "checkout.stats",
+        {
+          directory: checkout,
+          request: { base, uncommitted: true, exclude: [] },
+        },
+        {}
+      )) as { revision?: string } | null
+    )?.revision;
+  const forkPoint = git(checkout, "merge-base", "HEAD", "main");
+  git(root, "branch", "--force", "fork", forkPoint);
+  git(root, "branch", "--force", "tip", git(checkout, "rev-parse", "HEAD"));
+
+  const againstMain = await read("main");
+  expect(againstMain).toMatch(/^[0-9a-f]{32}$/);
+  expect(await read("main")).toBe(againstMain);
+  // Same comparison point under another name.
+  expect(await read("fork")).toBe(againstMain);
+  // The base moves on, but the point this checkout forked from does not.
+  git(root, "commit", "--quiet", "--allow-empty", "-m", "base moves on");
+  expect(await read("main")).toBe(againstMain);
+  // A different comparison point is a different diff.
+  expect(await read("tip")).not.toBe(againstMain);
 });
 
 it("ignores writes inside an ignored directory", async () => {

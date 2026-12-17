@@ -9,11 +9,15 @@ const GIT_TIMEOUT_MS = 5_000;
 const STAT_LIMIT = 2_000;
 
 /**
- * A digest that changes whenever the checkout's visible state does: the
- * branch, the refs, and every changed, untracked or ignored file, each with
- * its metadata so a second edit to an already-dirty file counts. Ignored
+ * A digest that changes whenever this checkout's own state does: its HEAD
+ * and branch, and every changed, untracked or ignored file, each with its
+ * metadata so a second edit to an already-dirty file counts. Ignored
  * directories stay collapsed, so dependency trees are never walked, and no
  * index lock is taken against whoever is working in the checkout.
+ *
+ * Refs are left out on purpose: a linked worktree shares them with every
+ * other checkout of the repository, so a sibling's commit or a fetch would
+ * read as a change here. `revisionAgainst` adds the one that matters.
  *
  * Undefined when Git cannot answer; callers then compare totals instead.
  */
@@ -22,28 +26,22 @@ export async function checkoutRevision(
   run: CommandRunner = runCommand
 ): Promise<string | undefined> {
   try {
-    const git = ["--no-optional-locks", "-C", directory];
-    const [status, refs] = await Promise.all([
-      run(
-        "git",
-        [
-          ...git,
-          "status",
-          "--porcelain=v2",
-          "--branch",
-          "--no-ahead-behind",
-          "-z",
-          "--untracked-files=all",
-          "--ignored=matching",
-        ],
-        { allowedExitCodes: [0], timeoutMs: GIT_TIMEOUT_MS }
-      ),
-      run(
-        "git",
-        [...git, "for-each-ref", "--format=%(objectname) %(refname)"],
-        { allowedExitCodes: [0], timeoutMs: GIT_TIMEOUT_MS }
-      ),
-    ]);
+    const status = await run(
+      "git",
+      [
+        "--no-optional-locks",
+        "-C",
+        directory,
+        "status",
+        "--porcelain=v2",
+        "--branch",
+        "--no-ahead-behind",
+        "-z",
+        "--untracked-files=all",
+        "--ignored=matching",
+      ],
+      { allowedExitCodes: [0], timeoutMs: GIT_TIMEOUT_MS }
+    );
     const entries = await Promise.all(
       listedFiles(status.stdout)
         .slice(0, STAT_LIMIT)
@@ -56,17 +54,27 @@ export async function checkoutRevision(
             : "";
         })
     );
-    return createHash("sha256")
-      .update(status.stdout)
-      .update("\0")
-      .update(refs.stdout)
-      .update("\0")
-      .update(entries.join("\n"))
-      .digest("hex")
-      .slice(0, 32);
+    return digest(status.stdout, entries.join("\n"));
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The revision of a checkout as compared against `mergeBase`: the views
+ * change when the comparison point does, and at no other ref's movement.
+ */
+export function revisionAgainst(
+  revision: string,
+  mergeBase: string | undefined
+): string {
+  return digest(revision, mergeBase ?? "");
+}
+
+function digest(...parts: string[]): string {
+  const hash = createHash("sha256");
+  for (const part of parts) hash.update(part).update("\0");
+  return hash.digest("hex").slice(0, 32);
 }
 
 /** Fields that precede the path in each `--porcelain=v2` record kind. */

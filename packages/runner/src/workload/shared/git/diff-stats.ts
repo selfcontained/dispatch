@@ -20,10 +20,11 @@ export type {
   DiffTotals,
 } from "@dispatch/runner-protocol/diff-types";
 
+/** `mergeBase` is the commit the stats, and every diff view, compare against. */
 export type DiffStatsComputation =
-  | { kind: "success"; stats: DiffStats }
+  | { kind: "success"; stats: DiffStats; mergeBase?: string }
   | { kind: "no-data"; stats: null }
-  | { kind: "partial"; stats: DiffStats; error: unknown }
+  | { kind: "partial"; stats: DiffStats; error: unknown; mergeBase?: string }
   | { kind: "failure"; stats: null; error: unknown };
 
 const GIT_TIMEOUT_MS = 15_000;
@@ -190,8 +191,13 @@ export async function getDiffStatsComputation(
       computedAt: Date.now(),
     };
     return probeErrors.length > 0
-      ? { kind: "partial", stats, error: probeErrors[0] }
-      : { kind: "success", stats };
+      ? {
+          kind: "partial",
+          stats,
+          error: probeErrors[0],
+          mergeBase: mergeBaseSha,
+        }
+      : { kind: "success", stats, mergeBase: mergeBaseSha };
   } catch (error) {
     recordError(error);
     return { kind: "failure", stats: null, error };
