@@ -44,11 +44,7 @@ export function PreviewWindow() {
           target={target}
           agentName={agent?.name ?? "Agent"}
           running={agent?.status === "running"}
-          viewControl={
-            <span className="mr-2 hidden max-w-[35%] truncate text-body-sm text-muted-foreground sm:block">
-              Dispatch {agent && `· ${agent.name}`}
-            </span>
-          }
+          viewControl={null}
           onClose={() => window.close()}
         />
       </section>

@@ -486,15 +486,7 @@ export function PreviewPane({
       }}
     >
       <Pencil />
-      <span
-        className={cn(
-          notes.length > 0 &&
-            !mobileToolbar &&
-            "hidden [@container(min-width:440px)]:inline"
-        )}
-      >
-        Markup
-      </span>
+      Markup
     </Button>
   );
   // The listener may have gone idle or moved: wake it again, then remount.
@@ -511,10 +503,20 @@ export function PreviewPane({
       <PreviewToolbar
         title={title}
         host={runsOn}
+        health={
+          status === "closed"
+            ? "closed"
+            : state === "ready"
+              ? "live"
+              : state === "loading"
+                ? "loading"
+                : "failed"
+        }
+        dimensions={dimensions}
         openUrl={canOpen ? openUrl : null}
         canReload={status !== "closed"}
         viewControl={viewControl}
-        markupControl={mobileToolbar && markupControl}
+        markupControl={markupControl}
         fullScreen={fullScreen}
         collapsed={collapsed}
         compactActions={compactActions}
@@ -551,7 +553,7 @@ export function PreviewPane({
       )}
       <div
         className={cn(
-          "relative mx-1.5 mb-1.5 min-h-0 flex-1 overflow-hidden rounded-lg border border-primary/line-strong bg-background",
+          "relative mx-1.5 mb-1.5 min-h-0 flex-1 overflow-hidden rounded-lg border border-border bg-background",
           collapsed && "hidden"
         )}
       >
@@ -659,12 +661,9 @@ export function PreviewPane({
         className={cn(
           "flex min-h-[50px] shrink-0 items-center gap-2 px-2 pb-1.5 [container-type:inline-size]",
           editor && mobileToolbar && "invisible",
-          (collapsed ||
-            (mobileToolbar && !markup && !notes.length && !receipt)) &&
-            "hidden"
+          (collapsed || (!markup && !notes.length && !receipt)) && "hidden"
         )}
       >
-        {!mobileToolbar && markupControl}
         {notes.length > 0 && (
           <Popover open={list} onOpenChange={setList}>
             <PopoverTrigger asChild>
@@ -751,14 +750,12 @@ export function PreviewPane({
         ) : (
           <span
             role="status"
-            className="ml-auto min-w-0 text-label-sm text-muted-foreground"
+            className="min-w-0 flex-1 px-1.5 text-label-sm text-muted-foreground"
           >
             {receipt ||
-              (markup
-                ? inspecting
-                  ? "Pick an element or drag a box"
-                  : "Pin a point or drag a box"
-                : dimensions)}
+              (inspecting
+                ? "Pick an element or drag a box"
+                : "Pin a point or drag a box")}
           </span>
         )}
       </footer>

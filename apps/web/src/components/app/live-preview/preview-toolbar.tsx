@@ -3,9 +3,9 @@ import {
   AppWindow,
   ChevronDown,
   ChevronUp,
+  Copy,
   Ellipsis,
   ExternalLink,
-  Monitor,
   RotateCw,
   X,
 } from "lucide-react";
@@ -16,13 +16,32 @@ import {
   ActionMenuSeparator,
   ActionMenuTrigger,
 } from "@/components/ui/action-menu";
-import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/ui/copy-button";
 import { IconButton } from "@/components/ui/icon-button";
 import { RowButton } from "@/components/ui/row-button";
-import { Hint } from "@/components/ui/tooltip";
+import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
+import { useCopyText } from "@/hooks/use-copy";
+
+export type PreviewHealth = "live" | "loading" | "failed" | "closed";
+
+const HEALTH: Record<PreviewHealth, { tone: StatusDotTone; label: string }> = {
+  live: { tone: "success", label: "Live" },
+  loading: { tone: "warning", label: "Loading" },
+  failed: { tone: "danger", label: "Not reachable" },
+  closed: { tone: "neutral", label: "Closed" },
+};
+
+function Divider() {
+  return <div aria-hidden="true" className="mx-0.5 h-5 w-px bg-border" />;
+}
+
+// Browser-style: where the page is, the pane's one labelled action
+// (Markup), the window controls, then Close on its own.
 export function PreviewToolbar({
   title,
   host,
+  health,
+  dimensions,
   openUrl,
   canReload,
   viewControl,
@@ -41,6 +60,9 @@ export function PreviewToolbar({
   title: string;
   /** Where it runs: runner and target port, never the proxy's port. */
   host: string;
+  health: PreviewHealth;
+  /** The frame's size, `563 × 563`; empty until it is measured. */
+  dimensions: string;
   /** `/api/v1/previews/<id>/open`; null when it would only fail. */
   openUrl: string | null;
   canReload: boolean;
@@ -57,6 +79,25 @@ export function PreviewToolbar({
   editing: boolean;
   noteCount: number;
 }) {
+  const [, copy] = useCopyText();
+  // The stable, waking route: the same link the chat card copies.
+  const link = openUrl && new URL(openUrl, window.location.origin).href;
+  const name = title === "Preview" ? host : title;
+  const status = HEALTH[health];
+  const where = (
+    <>
+      <StatusDot tone={status.tone} title={status.label} aria-hidden="true" />
+      <span className="sr-only">{status.label}: </span>
+      <span className="min-w-0 shrink truncate text-body-sm font-medium text-foreground">
+        {name}
+      </span>
+      {host && name !== host && (
+        <span className="min-w-0 truncate font-mono text-label-sm text-muted-foreground [@container(max-width:420px)]:hidden">
+          {host}
+        </span>
+      )}
+    </>
+  );
   const close = (
     <IconButton
       size="icon-sm"
@@ -67,127 +108,126 @@ export function PreviewToolbar({
       <X />
     </IconButton>
   );
-  const label = (
-    <span className="min-w-0">
-      <span className="flex items-center gap-1.5 text-body-sm font-semibold text-primary">
-        <Monitor className="size-icon-md shrink-0 [@container(max-width:315px)]:hidden" />
-        Preview
-        {onCollapse &&
-          (collapsed ? (
-            <ChevronDown className="size-icon-sm" />
-          ) : (
-            <ChevronUp className="size-icon-sm" />
-          ))}
-      </span>
-      <span className="block truncate text-label-sm" title={host}>
-        {title === "Preview" ? host : title}
-        {!onCollapse && title !== "Preview" && host && (
-          <span className="text-muted-foreground"> · {host}</span>
+  const menu = (onPopOut || openUrl || canReload) && (
+    <ActionMenu label="Preview options" title={host}>
+      <ActionMenuTrigger asChild>
+        <IconButton label="Preview options" size="icon-sm">
+          <Ellipsis />
+        </IconButton>
+      </ActionMenuTrigger>
+      <ActionMenuContent align="end">
+        {onPopOut && (
+          <ActionMenuItem
+            className="flex items-center gap-2 text-foreground disabled-state"
+            onSelect={onPopOut}
+            disabled={busy || editing}
+          >
+            <AppWindow /> Pop out with Markup
+          </ActionMenuItem>
         )}
-      </span>
-    </span>
+        {openUrl && (
+          <ActionMenuItem
+            className="flex items-center gap-2 text-foreground"
+            onSelect={() =>
+              window.open(openUrl, "_blank", "noopener,noreferrer")
+            }
+          >
+            <ExternalLink /> Open site in new tab
+          </ActionMenuItem>
+        )}
+        {link && (
+          <ActionMenuItem
+            className="flex items-center gap-2 text-foreground"
+            onSelect={() => copy(link)}
+          >
+            <Copy /> Copy link
+          </ActionMenuItem>
+        )}
+        {canReload && (
+          <>
+            {(onPopOut || openUrl) && <ActionMenuSeparator />}
+            <ActionMenuItem
+              className="flex items-center gap-2 text-foreground disabled-state"
+              onSelect={onReload}
+              disabled={busy || editing}
+            >
+              <RotateCw /> Reload preview
+            </ActionMenuItem>
+          </>
+        )}
+      </ActionMenuContent>
+    </ActionMenu>
   );
+  const compact = compactActions || fullScreen;
+  const windowControls = compact ? (
+    <>
+      {!fullScreen && viewControl}
+      {menu}
+    </>
+  ) : (
+    <>
+      {viewControl}
+      {onPopOut && (
+        <IconButton
+          size="icon-sm"
+          label="Pop out preview with Markup"
+          tooltip="Pop out"
+          disabled={busy || editing}
+          onClick={onPopOut}
+        >
+          <AppWindow />
+        </IconButton>
+      )}
+      {openUrl && (
+        <IconButton size="icon-sm" label="Open site in a new tab" asChild>
+          <a href={openUrl} target="_blank" rel="noopener noreferrer">
+            <ExternalLink />
+          </a>
+        </IconButton>
+      )}
+    </>
+  );
+  const hasWindowControls =
+    (!fullScreen && !!viewControl) ||
+    (compact ? !!menu : !!onPopOut || !!openUrl);
+
   return (
-    <header className="flex min-h-12 shrink-0 items-center gap-1 px-1.5 [container-type:inline-size]">
+    <header className="flex h-12 shrink-0 items-center gap-1 px-1.5 [container-type:inline-size]">
       {onCollapse ? (
         <RowButton
           aria-label={collapsed ? "Expand preview" : "Collapse preview"}
           aria-expanded={!collapsed}
-          className="min-w-0 flex-1 px-1.5"
+          className="h-8 min-w-0 flex-1 gap-2 px-2"
           onClick={onCollapse}
         >
-          {label}
+          {where}
+          {collapsed ? (
+            <ChevronDown className="size-icon-sm shrink-0 text-muted-foreground" />
+          ) : (
+            <ChevronUp className="size-icon-sm shrink-0 text-muted-foreground" />
+          )}
           {collapsed && noteCount > 0 && (
-            <span className="ml-auto shrink-0 text-label-sm">
+            <span className="ml-auto shrink-0 text-label-sm text-muted-foreground">
               {noteCount} {noteCount === 1 ? "note" : "notes"}
             </span>
           )}
         </RowButton>
+      ) : fullScreen ? (
+        <div className="mr-auto">{viewControl}</div>
       ) : (
-        !fullScreen && <div className="min-w-0 flex-1 pl-1.5">{label}</div>
-      )}
-      {viewControl}
-      {!collapsed && markupControl}
-      {compactActions && !collapsed ? (
-        <>
-          {(onPopOut || openUrl || canReload) && (
-            <ActionMenu label="Preview options" title={host}>
-              <ActionMenuTrigger asChild>
-                <IconButton label="Preview options" size="icon-sm">
-                  <Ellipsis />
-                </IconButton>
-              </ActionMenuTrigger>
-              <ActionMenuContent align="end">
-                {onPopOut && (
-                  <ActionMenuItem
-                    className="flex items-center gap-2 text-foreground disabled-state"
-                    onSelect={onPopOut}
-                    disabled={busy || editing}
-                  >
-                    <AppWindow /> Pop out with Markup
-                  </ActionMenuItem>
-                )}
-                {openUrl && (
-                  <ActionMenuItem
-                    className="flex items-center gap-2 text-foreground"
-                    onSelect={() =>
-                      window.open(openUrl, "_blank", "noopener,noreferrer")
-                    }
-                  >
-                    <ExternalLink /> Open site in new tab
-                  </ActionMenuItem>
-                )}
-                {canReload && (
-                  <>
-                    {(onPopOut || openUrl) && <ActionMenuSeparator />}
-                    <ActionMenuItem
-                      className="flex items-center gap-2 text-foreground disabled-state"
-                      onSelect={onReload}
-                      disabled={busy || editing}
-                    >
-                      <RotateCw /> Reload preview
-                    </ActionMenuItem>
-                  </>
-                )}
-              </ActionMenuContent>
-            </ActionMenu>
-          )}
-          {close}
-        </>
-      ) : (
-        <>
-          {onPopOut && (
-            <Hint label="Open a Dispatch window with Markup">
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label="Pop out preview with Markup"
-                disabled={busy || editing}
-                onClick={onPopOut}
-              >
-                <AppWindow /> Pop out
-              </Button>
-            </Hint>
-          )}
-          {!collapsed && (
-            <>
-              {openUrl && (
-                <Hint label="Open site in a new tab">
-                  <Button variant="ghost" size="sm" asChild>
-                    <a
-                      href={openUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label="Open site in a new tab"
-                    >
-                      <ExternalLink /> Open site
-                    </a>
-                  </Button>
-                </Hint>
+        <div
+          className="surface-inset mr-1 flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md pl-2.5 pr-0.5"
+          title={[host, dimensions].filter(Boolean).join(" · ") || undefined}
+        >
+          {where}
+          {!compact && (
+            <span className="ml-auto flex shrink-0 items-center">
+              {link && (
+                <CopyButton size="icon-xs" label="Copy link" text={link} />
               )}
               {canReload && (
                 <IconButton
-                  size="icon-sm"
+                  size="icon-xs"
                   label="Reload preview"
                   disabled={busy || editing}
                   onClick={onReload}
@@ -195,11 +235,23 @@ export function PreviewToolbar({
                   <RotateCw />
                 </IconButton>
               )}
+            </span>
+          )}
+        </div>
+      )}
+      {!collapsed && (
+        <>
+          {markupControl}
+          {hasWindowControls && (
+            <>
+              <Divider />
+              {windowControls}
             </>
           )}
-          {close}
+          <Divider />
         </>
       )}
+      {close}
     </header>
   );
 }

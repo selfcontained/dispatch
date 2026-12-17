@@ -143,21 +143,22 @@ export function PreviewWorkspace({
               ) : narrow ? (
                 <IconButton
                   ref={screenToggle}
+                  size="icon-sm"
                   label="Full screen"
-                  tone="primary"
                   onClick={toggleFullScreen}
                 >
                   <Maximize />
                 </IconButton>
               ) : (
-                <Button
-                  size="sm"
-                  variant="ghost"
+                <IconButton
+                  size="icon-sm"
+                  label="Chat"
+                  tooltip={expanded ? "Show chat" : "Hide chat"}
                   pressed={!expanded}
                   onClick={() => setExpanded(!expanded)}
                 >
-                  <MessagesSquare /> Chat
-                </Button>
+                  <MessagesSquare />
+                </IconButton>
               )
             }
           />

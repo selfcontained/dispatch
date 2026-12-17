@@ -336,6 +336,21 @@ async function add(layer: HTMLElement, text: string) {
   fireEvent.click(button("Save note"));
 }
 
+it("shows the feedback bar only while marking up or holding notes", async () => {
+  renderPane();
+  const frame = await screen.findByTitle("Live preview of Shop");
+  fireEvent.load(frame);
+  const bar = () => document.querySelector("footer") as HTMLElement;
+  expect(bar().classList.contains("hidden")).toBe(true);
+  // Status lives in the address pill; the bar isn't needed for it.
+  screen.getByText("Live:");
+  fireEvent.click(button("Markup"));
+  expect(bar().classList.contains("hidden")).toBe(false);
+  screen.getByText("Pin a point or drag a box");
+  fireEvent.click(button("Markup"));
+  expect(bar().classList.contains("hidden")).toBe(true);
+});
+
 it("keeps the frame mounted, edits and deletes a note and disables sending to a stopped agent", async () => {
   const { frame, layer, stop } = await setup();
   await add(layer, "First");
@@ -493,12 +508,16 @@ it("labels the Dispatch window separately from the open route link", async () =>
       </PreviewWorkspace>
     </QueryClientProvider>
   );
+  // Icon buttons in the toolbar's window group; only Markup carries a label.
   const popOut = button("Pop out preview with Markup");
-  expect(popOut.textContent?.trim()).toBe("Pop out");
+  expect(popOut.textContent?.trim()).toBe("");
+  expect(button("Markup").textContent?.trim()).toBe("Markup");
+  expect(button("Chat").getAttribute("aria-pressed")).toBe("true");
   const site = await screen.findByRole("link", {
     name: "Open site in a new tab",
   });
-  expect(site.textContent?.trim()).toBe("Open site");
+  // The address bar copies the same stable link as the chat card.
+  expect(button("Copy link")).toBeTruthy();
   // Never the proxy's ephemeral origin: the stable, waking route.
   expect(site.getAttribute("href")).toBe(OPEN_URL);
   expect(site.getAttribute("target")).toBe("_blank");
