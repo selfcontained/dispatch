@@ -204,6 +204,7 @@ export {
 } from "./mac-app-update-types.js";
 export type {
   MacAppUpdateAction,
+  MacAppUpdateRecovery,
   MacAppUpdatePhase,
   MacAppUpdateProgress,
   MacAppUpdateSnapshot,

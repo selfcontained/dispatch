@@ -165,3 +165,62 @@ it("drops a lost download and lets terminal live reports beat stale disk progres
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+it.each(["committed", "rolledBack", "aborted", "recoveryRequired"])(
+  "replays safe %s outcome and waits for its own handoff",
+  (phase) => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "dispatch-outcome-"));
+    try {
+      const statePath = path.join(directory, "app-update-state.json");
+      const journal = {
+        id: "transaction",
+        phase,
+        oldBuild: "100",
+        targetBuild: "101",
+        error: "Readiness failed",
+        nonce: "secret",
+        appPath: "/private/app",
+      };
+      writeFileSync(
+        path.join(directory, "journal.json"),
+        JSON.stringify(journal)
+      );
+      writeFileSync(
+        path.join(directory, "service-handoff.json"),
+        JSON.stringify({ transactionId: "previous", handled: true })
+      );
+      const publish = vi.fn();
+      const bridge = new MacAppUpdateBridge(publish, statePath);
+      expect(bridge.snapshot().recovery).toEqual({
+        id: "transaction",
+        phase,
+        oldBuild: "100",
+        targetBuild: "101",
+        error: "Readiness failed",
+        serviceRestored: false,
+      });
+      expect(JSON.stringify(bridge.snapshot())).not.toContain("secret");
+      expect(JSON.stringify(bridge.snapshot())).not.toContain("/private");
+      const close = bridge.watch();
+      writeFileSync(
+        path.join(directory, "service-handoff.json"),
+        JSON.stringify({ transactionId: "transaction", handled: true })
+      );
+      watcher.callbacks.get(directory)!("rename", "service-handoff.json");
+      expect(bridge.snapshot().recovery?.serviceRestored).toBe(true);
+      expect(publish).toHaveBeenLastCalledWith({
+        type: "mac_app.update_changed",
+        update: bridge.snapshot(),
+      });
+      writeFileSync(
+        path.join(directory, "journal.json"),
+        '{"phase":"invented"}'
+      );
+      watcher.callbacks.get(directory)!("rename", "journal.json");
+      expect(bridge.snapshot().recovery).toBeUndefined();
+      close();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+);

@@ -1,0 +1,282 @@
+import type {
+  MacAppUpdateRecovery,
+  MacAppUpdateSnapshot,
+} from "@dispatch/shared";
+import type {
+  UpdateProgressPhase,
+  UpdateProgressView,
+} from "@/components/app/update-progress-card";
+
+export type MacUpdateAttempt = {
+  target: string;
+  from: string;
+  installing: boolean;
+  startedAt?: number;
+  offlineAt?: number;
+  finishedAt?: number;
+  transactionId?: string;
+  previousId?: string;
+  retrying?: boolean;
+  started?: boolean;
+  failed?: boolean;
+  done?: boolean;
+};
+export function isTerminalRecovery(r: MacAppUpdateRecovery): boolean {
+  return ["committed", "rolledBack", "aborted", "recoveryRequired"].includes(
+    r.phase
+  );
+}
+export function matchingRecovery(
+  snapshot: MacAppUpdateSnapshot | undefined,
+  attempt: MacUpdateAttempt | null
+) {
+  const r = snapshot?.recovery;
+  if (!r || !attempt) return r;
+  if (attempt.transactionId)
+    return r.id === attempt.transactionId ? r : undefined;
+  return r.id !== attempt.previousId ? r : undefined;
+}
+export function updateClock(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+/** Pure derivation. Only the caller's injected clock advances elapsed labels. */
+export function deriveMacUpdateProgress({
+  snapshot,
+  attempt,
+  disconnected,
+  now,
+  serverVersion,
+  dismissedId,
+}: {
+  snapshot: MacAppUpdateSnapshot | undefined;
+  attempt: MacUpdateAttempt | null;
+  disconnected: boolean;
+  now: number;
+  serverVersion?: string | null;
+  dismissedId?: string | null;
+}): (UpdateProgressView & { resultId: string | null }) | null {
+  const state = snapshot?.state;
+  const r = matchingRecovery(snapshot, attempt);
+  const active =
+    (state?.phase === "installing" || state?.phase === "downloading") &&
+    !(r && isTerminalRecovery(r) && r.serviceRestored);
+  const relevant = Boolean(attempt || active || (r && r.phase !== "staged"));
+  if (!relevant) return null;
+  const from = attempt?.from ?? state?.version ?? serverVersion ?? "Dispatch";
+  const current = serverVersion ?? state?.version ?? from;
+  const target = attempt?.target ?? state?.availableVersion ?? current;
+  const elapsed = attempt?.startedAt
+    ? updateClock((attempt.finishedAt ?? now) - attempt.startedAt)
+    : "";
+  const resultId =
+    r?.id ??
+    (attempt ? `attempt:${attempt.startedAt ?? attempt.target}` : null);
+  const base: UpdateProgressView & { resultId: string | null } = {
+    phase: "prepare",
+    title: "Updating Dispatch",
+    from,
+    target,
+    status: "Preparing server",
+    detail: "",
+    elapsed,
+    tint: "info",
+    results: [],
+    resultId,
+  };
+  const finish = (
+    phase: UpdateProgressPhase,
+    title: string,
+    status: string,
+    detail: string,
+    results: UpdateProgressView["results"]
+  ): typeof base => ({
+    ...base,
+    phase,
+    title,
+    status,
+    detail,
+    results,
+    tint:
+      phase === "success"
+        ? "success"
+        : phase === "rollback"
+          ? "warning"
+          : "neutral",
+    badge: {
+      tone:
+        phase === "success"
+          ? "success"
+          : phase === "rollback"
+            ? "warning"
+            : phase === "failed"
+              ? "danger"
+              : "neutral",
+      text:
+        phase === "success"
+          ? "Updated"
+          : phase === "rollback"
+            ? "Rolled back"
+            : phase === "failed"
+              ? "Failed"
+              : "No result",
+    },
+  });
+  const available =
+    state?.availableVersion && state.availableVersion !== current
+      ? state.availableVersion
+      : null;
+  // A previous acknowledgement must never conceal a newly running attempt.
+  if (resultId && dismissedId === resultId && !active && !attempt)
+    return {
+      ...base,
+      phase: available ? "idle" : "current",
+      title: available ? "Update available" : `Dispatch ${current}`,
+      target: available ?? current,
+      status: "Up to date",
+      tint: "neutral",
+    };
+  if (disconnected && (active || attempt || (r && !r.serviceRestored))) {
+    const offline = attempt?.offlineAt ? now - attempt.offlineAt : 0;
+    return {
+      ...base,
+      phase: "down",
+      status:
+        offline >= 120000 ? "Still reconnecting" : "Restarting · reconnecting",
+      detail: `Offline ${updateClock(offline)}${offline >= 120000 ? " · retrying" : ""}`,
+    };
+  }
+  if (r) {
+    if (r.phase === "recoveryRequired")
+      return finish(
+        "failed",
+        "Update needs attention",
+        "Recovery needs attention",
+        "Choose Retry Update Recovery on the Mac",
+        [["fail", r.error ?? "Service restoration could not finish"]]
+      );
+    if (["committed", "rolledBack", "aborted"].includes(r.phase)) {
+      if (!r.serviceRestored)
+        return {
+          ...base,
+          phase: "reconnected",
+          status: "Restoring service",
+          detail: "Waiting for restoration confirmation",
+        };
+      if (r.phase === "committed" && attempt && current !== attempt.target)
+        return {
+          ...base,
+          phase: "reconnected",
+          status: "Reading update result",
+          detail: "Refreshing the running version",
+        };
+      if (r.phase === "committed")
+        return finish(
+          "success",
+          `Updated to ${current}`,
+          `Server running ${current}`,
+          elapsed ? `Took ${elapsed}` : "Service restored",
+          [
+            ["ok", "Backup verified"],
+            ["ok", "App replaced"],
+            ["ok", "Health check passed"],
+            ["ok", "Service restored"],
+          ]
+        );
+      if (r.phase === "rolledBack")
+        return finish(
+          "rollback",
+          `Still on ${current}`,
+          "Update rolled back",
+          `${current} restored`,
+          [
+            ["ok", "Backup verified"],
+            ["fail", r.error ?? "The update could not finish"],
+            ["undo", "Previous app and state restored"],
+            ["ok", "Service restored"],
+          ]
+        );
+      return finish(
+        "failed",
+        "Update didn’t finish",
+        "Update stopped",
+        `Running ${current}`,
+        [
+          ["fail", r.error ?? "The update was aborted"],
+          ["ok", "Service restored"],
+        ]
+      );
+    }
+    if (r.phase === "restoring")
+      return {
+        ...base,
+        phase: "reconnected",
+        status: "Restoring Dispatch",
+        detail: "Restoring the previous app and state",
+      };
+  }
+  if (r && !active && !isTerminalRecovery(r) && r.phase !== "staged") {
+    return {
+      ...base,
+      phase: r.phase === "preparing" ? "prepare" : "reconnected",
+      status:
+        r.phase === "preparing" ? "Preparing server" : "Checking readiness",
+      detail: "Update in progress",
+    };
+  }
+  if (state?.error && !attempt?.retrying)
+    return finish(
+      "failed",
+      "Update didn’t finish",
+      "Update failed",
+      `Running ${current}`,
+      [["fail", state.error]]
+    );
+  if (active) {
+    const step =
+      state.progress?.step ??
+      (state.phase === "downloading" ? "download" : "prepare");
+    const phases: Record<string, UpdateProgressPhase> = {
+      download: "download",
+      extract: "extract",
+      prepare: "prepare",
+      stop: "stop",
+    };
+    const labels: Record<string, string> = {
+      download: "Downloading",
+      extract: "Extracting",
+      prepare: "Preparing server",
+      stop: "Stopping server",
+      backup: "Backing up state",
+      verify: "Verifying backup",
+      replace: "Replacing app",
+      start: "Starting server",
+      health: "Checking readiness",
+      "restore-service": "Restoring service",
+      rollback: "Restoring Dispatch",
+    };
+    return {
+      ...base,
+      phase: phases[step] ?? "reconnected",
+      status: labels[step] ?? "Installing",
+      detail: step === "download" ? `Dispatch ${target}` : "",
+      ...(step === "download" && state.progress?.percent != null
+        ? { percent: state.progress.percent }
+        : {}),
+    };
+  }
+  if (attempt?.retrying || (attempt && !attempt.started && !attempt.installing))
+    return {
+      ...base,
+      phase: "check",
+      status: "Starting update",
+      detail: `Dispatch ${target}`,
+    };
+  return finish(
+    "unknown",
+    `Running ${current}`,
+    "Result not reported",
+    "Restoration unconfirmed",
+    [["info", "No matching completed update record"]]
+  );
+}

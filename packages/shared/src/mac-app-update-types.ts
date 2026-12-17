@@ -54,4 +54,27 @@ export type MacAppUpdateState = {
 export type MacAppUpdateSnapshot = {
   connected: boolean;
   state: MacAppUpdateState | null;
+  /** Safe display projection of the native journal; never includes its nonce. */
+  recovery?: MacAppUpdateRecovery;
+};
+
+export type MacAppUpdateRecovery = {
+  id: string;
+  phase:
+    | "staged"
+    | "preparing"
+    | "backedUp"
+    | "activating"
+    | "probation"
+    | "committed"
+    | "restoring"
+    | "rolledBack"
+    | "aborted"
+    | "recoveryRequired";
+  error: string | null;
+  /** Bundle build identifiers, not display versions. */
+  oldBuild: string;
+  targetBuild: string;
+  /** True only for this journal's acknowledged service restoration. */
+  serviceRestored: boolean;
 };

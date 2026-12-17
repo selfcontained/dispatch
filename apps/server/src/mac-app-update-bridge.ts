@@ -1,5 +1,6 @@
 import { readFileSync, watch, type FSWatcher } from "node:fs";
 import path from "node:path";
+import * as z from "zod/v4";
 import { StateBodySchema } from "./routes/mac-app.js";
 import { randomUUID } from "node:crypto";
 import type {
@@ -22,6 +23,29 @@ export function macAppUpdateProgressPath(root: string): string {
 
 type ControlStream = Pick<NodeJS.WritableStream, "write" | "end">;
 
+const RecoverySchema = z.object({
+  id: z.string().min(1).max(128),
+  phase: z.enum([
+    "staged",
+    "preparing",
+    "backedUp",
+    "activating",
+    "probation",
+    "committed",
+    "restoring",
+    "rolledBack",
+    "aborted",
+    "recoveryRequired",
+  ]),
+  oldBuild: z.string().min(1).max(128),
+  targetBuild: z.string().min(1).max(128),
+  error: z.string().max(8000).nullable().optional(),
+});
+const HandoffSchema = z.object({
+  transactionId: z.string(),
+  handled: z.boolean(),
+});
+
 /**
  * Relays update commands from the web app to the macOS menu app, and the menu
  * app's update state back. The menu app holds one SSE control connection;
@@ -31,6 +55,7 @@ export class MacAppUpdateBridge {
   private control: ControlStream | null = null;
   private state: MacAppUpdateState | null = null;
   private liveTerminal = false;
+  private recovery: MacAppUpdateSnapshot["recovery"];
 
   constructor(
     private readonly publish: PublishUiEvent,
@@ -49,7 +74,14 @@ export class MacAppUpdateBridge {
       if (progressWatcher) return;
       try {
         progressWatcher = watch(directory, (_, filename) => {
-          if (filename === path.basename(this.statePath!)) this.reload();
+          if (
+            [
+              path.basename(this.statePath!),
+              "journal.json",
+              "service-handoff.json",
+            ].includes(String(filename))
+          )
+            this.reload();
         });
         progressWatcher.on("error", () => {
           progressWatcher?.close();
@@ -85,22 +117,71 @@ export class MacAppUpdateBridge {
   }
 
   private reload(): void {
+    let recovery: MacAppUpdateSnapshot["recovery"];
+    if (this.statePath) {
+      const directory = path.dirname(this.statePath);
+      try {
+        const journal = RecoverySchema.parse(
+          JSON.parse(readFileSync(path.join(directory, "journal.json"), "utf8"))
+        );
+        let serviceRestored = false;
+        try {
+          const handoff = HandoffSchema.parse(
+            JSON.parse(
+              readFileSync(path.join(directory, "service-handoff.json"), "utf8")
+            )
+          );
+          serviceRestored =
+            handoff.transactionId === journal.id && handoff.handled;
+        } catch {
+          /* Restoration is unconfirmed until a matching record arrives. */
+        }
+        recovery = {
+          id: journal.id,
+          phase: journal.phase,
+          oldBuild: journal.oldBuild,
+          targetBuild: journal.targetBuild,
+          error: journal.error ?? null,
+          serviceRestored,
+        };
+      } catch {
+        /* Missing/malformed records are not outcomes. */
+      }
+    }
+    const recoveryChanged =
+      JSON.stringify(recovery) !== JSON.stringify(this.recovery);
+    this.recovery = recovery;
     const state = this.readState();
-    if (!state) return;
+    if (!state) {
+      if (recoveryChanged) this.changed();
+      return;
+    }
     // An idle disk snapshot is not evidence that the menu is connected.
     if (
       !this.control &&
       (state.phase === "idle" || state.phase === "downloading")
-    )
+    ) {
+      if (recoveryChanged) this.changed();
       return;
-    if (this.control && this.liveTerminal) return;
-    if (JSON.stringify(state) === JSON.stringify(this.state)) return;
+    }
+    if (this.control && this.liveTerminal) {
+      if (recoveryChanged) this.changed();
+      return;
+    }
+    if (JSON.stringify(state) === JSON.stringify(this.state)) {
+      if (recoveryChanged) this.changed();
+      return;
+    }
     this.state = state;
     this.changed();
   }
 
   snapshot(): MacAppUpdateSnapshot {
-    return { connected: this.control !== null, state: this.state };
+    return {
+      connected: this.control !== null,
+      state: this.state,
+      ...(this.recovery ? { recovery: this.recovery } : {}),
+    };
   }
 
   /** Returns the detach callback for the stream's close event. */
