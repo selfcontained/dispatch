@@ -124,6 +124,38 @@ describe("PreviewSessionAuth", () => {
     expect(await pending).toMatchObject({ ok: false });
   });
 
+  it("lets another token's logout race a lookup, but not a logout of all", async () => {
+    const { auth, validate } = make();
+    const held = () => {
+      let release!: () => void;
+      validate.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = () =>
+              resolve({ expiresAt: new Date(Date.now() + 3_600_000) });
+          })
+      );
+      return () => release();
+    };
+    const settle = async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    let release = held();
+    const desktop = auth.authenticate({ cookie: cookie(COOKIE, "desktop") });
+    await settle();
+    auth.invalidate({ tokenHash: sessionTokenHash("phone") });
+    release();
+    expect(await desktop).toMatchObject({ ok: true });
+
+    release = held();
+    const other = auth.authenticate({ cookie: cookie(COOKIE, "other") });
+    await settle();
+    auth.invalidate({ all: true });
+    release();
+    expect(await other).toMatchObject({ ok: false });
+  });
+
   it("rechecks tags of open connections", async () => {
     const { auth, validate } = make();
     const result = await auth.authenticate({ cookie: cookie(COOKIE, "tok") });

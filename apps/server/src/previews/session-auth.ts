@@ -77,7 +77,13 @@ export class PreviewSessionAuth {
   /** Live session tokens by hash, for the periodic recheck of open streams. */
   private readonly live = new Map<string, string>();
   private readonly listeners = new Set<(tag: string | null) => void>();
-  private generation = 0;
+  /** Invalidation events so far; lookups compare against their start. */
+  private events = 0;
+  /** The last event that invalidated every session. */
+  private allAt = 0;
+  /** The last event per token hash, kept only while lookups are in flight. */
+  private readonly tokenAt = new Map<string, number>();
+  private pending = 0;
   private passwordSetCache: boolean | null = null;
   private readonly unsubscribe: () => void;
 
@@ -111,7 +117,9 @@ export class PreviewSessionAuth {
 
   /** Drop cached answers synchronously and tell open connections. */
   invalidate(event: SessionInvalidation): void {
-    this.generation++;
+    this.events++;
+    if ("all" in event) this.allAt = this.events;
+    else if (this.pending > 0) this.tokenAt.set(event.tokenHash, this.events);
     if ("all" in event) {
       this.cache.clear();
       this.live.clear();
@@ -126,10 +134,10 @@ export class PreviewSessionAuth {
 
   async mode(): Promise<PreviewAuthMode> {
     if (this.passwordSetCache === null) {
-      const generation = this.generation;
+      const start = this.events;
       const set = await (this.options.passwordSet?.() ??
         isPasswordSet(this.options.pool));
-      if (generation === this.generation) this.passwordSetCache = set;
+      if (this.allAt <= start) this.passwordSetCache = set;
       if (set) return "password";
     } else if (this.passwordSetCache) return "password";
     return this.devStack ? "dev" : "refused";
@@ -158,11 +166,20 @@ export class PreviewSessionAuth {
     const cached = this.cache.get(hash);
     if (cached && cached.until > now) return true;
     if (cached) this.cache.delete(hash);
-    const generation = this.generation;
-    const result = await (this.options.validate?.(token) ??
-      validateSessionWithExpiry(this.options.pool, token));
-    // An invalidation raced the lookup: its answer may predate the logout.
-    if (generation !== this.generation) return false;
+    const start = this.events;
+    this.pending++;
+    let result: Awaited<ReturnType<typeof validateSessionWithExpiry>>;
+    let raced: boolean;
+    try {
+      result = await (this.options.validate?.(token) ??
+        validateSessionWithExpiry(this.options.pool, token));
+    } finally {
+      // Only an invalidation of this token, or of all, races its lookup:
+      // that answer may predate the logout. Another token's logout does not.
+      raced = this.allAt > start || (this.tokenAt.get(hash) ?? 0) > start;
+      if (--this.pending === 0) this.tokenAt.clear();
+    }
+    if (raced) return false;
     if (!result) return false;
     const remaining = result.expiresAt.getTime() - this.now();
     if (remaining <= 0) return false;
