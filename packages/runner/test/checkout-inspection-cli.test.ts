@@ -231,6 +231,24 @@ JSON
     });
   });
 
+  it("rejects an unavailable open PR base instead of using main", async () => {
+    writeFileSync(
+      path.join(bin, "gh"),
+      `#!/bin/sh
+cat <<'JSON'
+{"number":1,"url":"https://example.invalid/pr/1","title":"Test PR","state":"OPEN","isDraft":false,"headRefName":"feature","baseRefName":"missing-release"}
+JSON
+`
+    );
+    await expect(
+      inspect(checkout, {
+        kind: "changes",
+        baseBranch: "feature",
+        preferPrBase: true,
+      })
+    ).rejects.toThrow('Could not resolve open PR base "missing-release".');
+  });
+
   it("uses the active branch's valid recorded base before inference", async () => {
     git(repo, "branch", "-m", "main", "trunk");
     git(checkout, "config", "branch.feature.runnerReviewBase", "trunk");

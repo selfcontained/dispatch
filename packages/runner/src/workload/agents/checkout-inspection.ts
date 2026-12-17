@@ -263,11 +263,15 @@ async function inspectChanges(
   unresolvedBase?: string,
   preferPrBase = false
 ) {
+  let selectedPrBase = false;
   if (recordedBase) baseBranch ??= await readRecordedBase(root);
   if (baseBranch === null || preferPrBase) {
     try {
       const pr = await getPrStatus({ cwd: root }, run);
-      if (!preferPrBase || pr.state === "OPEN") baseBranch = pr.baseRefName;
+      if (!preferPrBase || pr.state === "OPEN") {
+        baseBranch = pr.baseRefName;
+        selectedPrBase = preferPrBase;
+      }
     } catch {
       // No usable PR; the base helpers fall back to the upstream or repository default.
     }
@@ -275,10 +279,14 @@ async function inspectChanges(
   const options = {
     runCommand: run,
     allowUpstreamFallback: baseBranch === null,
+    ...(selectedPrBase ? { fallback: [] } : {}),
   };
   await refreshRemoteBaseRef(root, baseBranch, options);
   const baseRef =
-    (await resolveBaseRef(root, baseBranch, options)) ?? unresolvedBase;
+    (await resolveBaseRef(root, baseBranch, options)) ??
+    (selectedPrBase ? undefined : unresolvedBase);
+  if (selectedPrBase && !baseRef)
+    throw new Error(`Could not resolve open PR base "${baseBranch}".`);
   if (!baseRef) throw new Error("Could not resolve checkout base.");
   const [{ stdout: head }, { stdout: base }] = await Promise.all([
     run("git", ["rev-parse", "--verify", "HEAD"], { cwd: root }),
