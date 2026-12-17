@@ -88,8 +88,11 @@
   z-index: 1;
   isolation: isolate;
 }
-/* The card provides its own opaque background. A dock-wide scrim would
- * paint outside its rounded bounds and cover attachments below it. */
+/* Keep scrolling text behind the rounded card, without painting a scrim
+ * over the dock padding or attachments below it. */
+.dispatch-live-dock .dispatch-placeholder {
+  background: hsl(var(--surface));
+}
 
 /* Latest already goes to the end of this turn. Keep the feed jump
  * available for other messages without covering the sticky controls. */
