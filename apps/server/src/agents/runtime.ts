@@ -199,6 +199,13 @@ export type AgentRuntime = {
     force: boolean,
     expectedLaunchId?: string
   ): Promise<void>;
+  /** Stop an unreachable launch only if still unattached, ready, and unheld.
+   * Never queue this automatic stop across a runner hold.
+   */
+  stopUnreachableHost?(
+    agentId: string,
+    expectedLaunchId: string
+  ): Promise<"stopped" | "recovered" | "deferred">;
   /** Retry a persisted stop without touching the current live channel. */
   retryStop?(
     agentId: string,
@@ -235,7 +242,8 @@ export type AgentRuntime = {
     placement: string | null,
     agentIds: string[]
   ): Promise<Res<"session.sample">["samples"]>;
-  inventoryLiveness?(): (agentId: string) => Promise<boolean>;
+  /** Batch inventory evidence; unknown must preserve intent without starting a stop timer. */
+  inventoryLiveness?(): (agentId: string) => Promise<boolean | "unknown">;
   /** Events in seq order, each delivered once. Listeners run serially per agent. */
   onEvent(listener: RuntimeEventListener): () => void;
   /** Tail of the host's log, for error messages. */

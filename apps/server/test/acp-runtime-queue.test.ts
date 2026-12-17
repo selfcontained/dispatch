@@ -2644,3 +2644,63 @@ it("keeps retained hosts reconnecting while the server requires a runner update"
     )
   ).toBe("retry");
 });
+
+it("does not queue an unreachable-host stop across an update hold", async () => {
+  const call = vi.fn();
+  const wait = vi.fn();
+  const runtime = createAcpRuntime({
+    placement: async () => "test-runner",
+    config: { agentRuntime: "acp", agentStateRoot: "/tmp" } as never,
+    logger,
+    hostSeq: async () => ({ seq: 0, journalId: null }),
+    remote: { available: () => true, call, openStream: vi.fn() },
+    holds: {
+      isHeld: () => true,
+      wait,
+      onRelease: () => () => {},
+      current: () => undefined,
+      countWith: () => () => {},
+      isResuming: () => false,
+    },
+  });
+  expect(await runtime.stopUnreachableHost!(agentId, "same-launch")).toBe(
+    "deferred"
+  );
+  expect(wait).not.toHaveBeenCalled();
+  expect(call).not.toHaveBeenCalled();
+});
+
+it("preserves a same-launch attachment that recovers while stop resolves placement", async () => {
+  const fixture = await fastFailingHost();
+  let pendingPlacement = false;
+  let entered!: () => void;
+  let release!: () => void;
+  const enteredPlacement = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const runtime = createAcpRuntime({
+    localRunner: scriptedSessionRunner(fixture.stateRoot, agentId),
+    placement: async () => {
+      if (pendingPlacement) {
+        pendingPlacement = false;
+        entered();
+        await gate;
+      }
+      return null;
+    },
+    config: { agentRuntime: "acp", agentStateRoot: fixture.stateRoot } as never,
+    logger,
+    hostSeq: async () => ({ seq: 0, journalId: null }),
+  });
+  pendingPlacement = true;
+  const stopping = runtime.stopUnreachableHost!(agentId, "same-launch");
+  await enteredPlacement;
+  expect(await runtime.attach(agentId)).toBe(true);
+  release();
+  expect(await stopping).toBe("recovered");
+  expect(await runtime.attach(agentId)).toBe(true);
+  runtime.disownRunnerHost?.(agentId);
+});

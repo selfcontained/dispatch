@@ -1876,7 +1876,7 @@ export class AgentManager {
       // from being restored. Its state is unknown, not exited: the
       // reconciler checks it again, as for an agent still pending.
       let attachedToHost: boolean;
-      let alive: boolean;
+      let alive: boolean | "unknown";
       try {
         attachedToHost =
           !row.preparationPending && (await this.runtime.attach(row.id));
