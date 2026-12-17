@@ -173,7 +173,7 @@ export type PreviewAttachmentResolver = {
 };
 
 export const LEGACY_PREVIEW_ATTACHMENT_ERROR =
-  'preview attachments take a previewId from open_preview, not a url. For a runnable dev server, call open_preview({ port, title }) (it posts the card), or attach { type: "preview", previewId }. For an external site, use { type: "link", url, title }.';
+  'preview attachments take only a previewId from open_preview: no url or title. For a runnable dev server, call open_preview({ port, title }) (it posts the card), or attach { type: "preview", previewId }. For an external site, use { type: "link", url, title }.';
 
 /** What an agent hands `post`. */
 export type PostInput = {
