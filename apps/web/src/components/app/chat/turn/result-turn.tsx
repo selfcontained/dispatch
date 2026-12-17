@@ -52,8 +52,11 @@ function ResultTurnImpl({
   retry,
   signIn,
   renderText,
+  inlineProgress,
 }: {
   turn: Turn;
+  /** An already open reader should keep its place when the answer lands. */
+  inlineProgress?: boolean;
   retry?: ResultRetry;
   /** Only while the turn's retry is open: the offer ends with the retry. */
   signIn?: ResultSignIn;
@@ -70,7 +73,11 @@ function ResultTurnImpl({
     return (
       <div className="space-y-2" data-testid="harness-result">
         {turn.content && !echoesError ? (
-          <ResultBody turn={turn} renderText={renderText} />
+          <ResultBody
+            turn={turn}
+            renderText={renderText}
+            inlineProgress={inlineProgress}
+          />
         ) : null}
         <p
           className="flex min-w-0 items-center gap-2 text-label-sm text-muted-foreground"
@@ -96,10 +103,20 @@ function ResultTurnImpl({
       // line has come to rest, sliding up as it fades in. A CSS keyframe,
       // not a framer animation, so it runs on phones too, where the pane
       // keeps framer's layout work off.
-      className="space-y-2 animate-message-in motion-reduce:animate-none"
+      className={
+        inlineProgress
+          ? "space-y-2"
+          : "space-y-2 animate-message-in motion-reduce:animate-none"
+      }
       data-testid="harness-result"
     >
-      {showContent ? <ResultBody turn={turn} renderText={renderText} /> : null}
+      {showContent ? (
+        <ResultBody
+          turn={turn}
+          renderText={renderText}
+          inlineProgress={inlineProgress}
+        />
+      ) : null}
       {error && signIn ? (
         <Alert
           className="min-w-0"
@@ -159,8 +176,11 @@ export const ResultTurn = memo(ResultTurnImpl);
 function ResultBody({
   turn,
   renderText,
+  inlineProgress,
 }: {
   turn: Turn;
+  /** An already open reader should keep its place when the answer lands. */
+  inlineProgress?: boolean;
   renderText?: (text: string) => ReactNode;
 }): JSX.Element {
   const showProgressText = useAtomValue(chatShowProgressTextAtom);
@@ -169,7 +189,7 @@ function ResultBody({
     return <ResultText content={turn.content} renderText={renderText} />;
   return (
     <>
-      {showProgressText ? (
+      {showProgressText || inlineProgress ? (
         <ResultText content={turn.lead} muted renderText={renderText} />
       ) : (
         // A lead holding what the reply leaves out opens by default. The
@@ -196,7 +216,11 @@ function ResultBody({
           </CollapsibleContent>
         </Collapsible>
       )}
-      <ResultText content={final} renderText={renderText} />
+      <ResultText
+        content={final}
+        renderText={renderText}
+        answerStart={inlineProgress}
+      />
     </>
   );
 }
@@ -207,6 +231,7 @@ export function ResultText({
   lead,
   renderText,
   streaming,
+  answerStart,
 }: {
   content: string;
   muted?: boolean;
@@ -214,10 +239,12 @@ export function ResultText({
   lead?: boolean;
   renderText?: (text: string) => ReactNode;
   streaming?: boolean;
+  answerStart?: boolean;
 }): JSX.Element {
   return (
     <div
       className="min-w-0"
+      data-answer-start={answerStart || undefined}
       data-testid={muted || lead ? "harness-result-lead" : undefined}
     >
       <Markdown

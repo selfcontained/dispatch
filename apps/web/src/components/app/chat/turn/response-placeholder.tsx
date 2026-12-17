@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 
 import {
@@ -145,11 +146,12 @@ export function defragHistory(
   categories: ActivityCategory[],
   repackAt: ReadonlySet<number> = new Set(),
   slots = DEFAULT_SLOTS,
-  previousFills: DefragFill[] = []
+  previousFills: DefragFill[] = [],
+  dense = false
 ): { cells: DefragCell[]; fills: DefragFill[] } {
   const fills: DefragFill[] = [];
   const r = rng(seedOf(seed));
-  const count = Math.round(slots * (0.62 + r() * 0.14));
+  const count = dense ? slots : Math.round(slots * (0.62 + r() * 0.14));
   const previousMix = previousFills.at(-1)?.categories;
   const cells: DefragCell[] = Array.from({ length: count }, (_, id) => ({
     id,
@@ -250,10 +252,10 @@ export function sequenceCategories(
 }
 
 /** Measure columns against the grid width and keep row spacing independent. */
-function place(slot: number, columns: number): string {
+function place(slot: number, columns: number, pitch: number): string {
   const x = slot % columns;
   const y = Math.floor(slot / columns);
-  return `translate(calc(${x} * 100cqw / ${columns}), ${y * ROW_PITCH}px)`;
+  return `translate(calc(${x} * 100cqw / ${columns}), ${y * pitch}px)`;
 }
 const tint = (color: string, alpha: number) =>
   `color-mix(in srgb, ${color} ${alpha}%, transparent)`;
@@ -261,58 +263,27 @@ const tint = (color: string, alpha: number) =>
 // Center each empty square in its column, just like the moving cells.
 const slotSize = `clamp(0px, calc(100vw - ${CELL_GAP}px), ${MAX_CELL_SIZE}px)`;
 const slotMask = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100%25' height='100%25'%3E%3Crect style='x:calc((100%25 - ${slotSize}) / 2);width:${slotSize};height:${slotSize}' rx='1.5'/%3E%3C/svg%3E")`;
-function slotStyle(columns: number): CSSProperties {
+function slotStyle(columns: number, pitch: number): CSSProperties {
   return {
     maskImage: slotMask,
-    maskSize: `${100 / columns}% ${ROW_PITCH}px`,
+    maskSize: `${100 / columns}% ${pitch}px`,
     maskRepeat: "repeat",
   };
 }
 
-/**
- * The response placeholder while a turn runs with progress text off: a
- * quiet chasing border round a small "defrag" of the turn. Each step lights
- * a block in the colour of what it did, where the block sits (the read), then
- * moves it to the packed run at the front (the write), so the card fills
- * with the turn's history as it goes. Hovering a coloured block names its activity category.
- */
-export function ResponsePlaceholder({
-  seed,
-  steps,
-  textLength = 0,
-  lastProgressAt,
+/** Keep the arrival order, implicit thinking and compaction beats identical on both surfaces. */
+export function useResponsePieces(
+  steps: Step[],
+  textLength: number,
+  lastProgressAt?: number,
   animationPaused = false,
-  turnStartedAt,
-  reserveSummary = false,
-}: {
-  /** Hold the activity-counts line's room before there is anything to count. */
-  reserveSummary?: boolean;
-  /** Anything stable per turn: the turn's block id. */
-  seed: string;
-  steps: Step[];
-  lastProgressAt?: number;
-  /** Design Lab playback control; real turns follow the engine's steps. */
-  animationPaused?: boolean;
-  /** Wall-clock start of a live turn, used to leave its arrival quiet. */
-  turnStartedAt?: number;
-  /** Characters of progress text the turn has written; every 250 is a piece. */
-  textLength?: number;
-}): JSX.Element {
-  // Let the post fade and scroll into view before mounting the moving grid.
-  // An already-running turn reopened from history is ready immediately.
-  const quietUntil = (turnStartedAt ?? 0) + 850;
-  const [quiet, setQuiet] = useState(() => quietUntil > Date.now());
-  useEffect(() => {
-    if (!quiet) return;
-    const timer = window.setTimeout(
-      () => setQuiet(false),
-      Math.min(850, Math.max(0, quietUntil - Date.now()))
-    );
-    return () => window.clearTimeout(timer);
-  }, [quiet, quietUntil]);
-  const compactionId = activitySteps(steps).find(
-    (step) => step.kind === "compaction" && step.status === "running"
-  )?.id;
+  settled = false
+) {
+  const compactionId = settled
+    ? undefined
+    : activitySteps(steps).find(
+        (step) => step.kind === "compaction" && step.status === "running"
+      )?.id;
   const writes = Math.floor(textLength / CHARS_PER_PIECE);
   const [history, setHistory] = useChatRowState<ResponsePiece[] | null>(
     "defrag-pieces",
@@ -338,6 +309,7 @@ export function ResponsePlaceholder({
     return () => clearTimeout(timer);
   }, [compactionId, animationPaused, setPulseCount]);
   const thinking =
+    !settled &&
     runningTurnVerb(steps, undefined, lastProgressAt) === "thinking";
   const implicitThinking = thinking && !activeStepLabel(steps);
   const [thinkingPhase, setThinkingPhase] = useChatRowState(
@@ -393,6 +365,62 @@ export function ResponsePlaceholder({
     );
     setHistory(pieces);
   }
+  return { pieces, arrivalKeys, compactionId };
+}
+
+/**
+ * The response placeholder while a turn runs with progress text off: a
+ * quiet chasing border round a small "defrag" of the turn. Each step lights
+ * a block in the colour of what it did, where the block sits (the read), then
+ * moves it to the packed run at the front (the write), so the card fills
+ * with the turn's history as it goes. Hovering a coloured block names its activity category.
+ */
+export function ResponsePlaceholder({
+  seed,
+  steps,
+  textLength = 0,
+  lastProgressAt,
+  animationPaused = false,
+  turnStartedAt,
+  reserveSummary = false,
+  children,
+  outcome,
+}: {
+  outcome?: string;
+  /** Live command and progress controls share the compact frame. */
+  children?: ReactNode;
+  /** Hold the activity-counts line's room before there is anything to count. */
+  reserveSummary?: boolean;
+  /** Anything stable per turn: the turn's block id. */
+  seed: string;
+  steps: Step[];
+  lastProgressAt?: number;
+  /** Design Lab playback control; real turns follow the engine's steps. */
+  animationPaused?: boolean;
+  /** Wall-clock start of a live turn, used to leave its arrival quiet. */
+  turnStartedAt?: number;
+  /** Characters of progress text the turn has written; every 250 is a piece. */
+  textLength?: number;
+}): JSX.Element {
+  // Let the post fade and scroll into view before mounting the moving grid.
+  // An already-running turn reopened from history is ready immediately.
+  const quietUntil = (turnStartedAt ?? 0) + 850;
+  const [quiet, setQuiet] = useState(() => quietUntil > Date.now());
+  useEffect(() => {
+    if (!quiet) return;
+    const timer = window.setTimeout(
+      () => setQuiet(false),
+      Math.min(850, Math.max(0, quietUntil - Date.now()))
+    );
+    return () => window.clearTimeout(timer);
+  }, [quiet, quietUntil]);
+  const { pieces, arrivalKeys, compactionId } = useResponsePieces(
+    steps,
+    textLength,
+    lastProgressAt,
+    animationPaused,
+    !!outcome
+  );
   // Labels/status can change without rebuilding or advancing the grid.
   const categoryKey = pieces
     .map((piece) => `${piece.compaction ? "compact:" : ""}${piece.category}`)
@@ -450,18 +478,24 @@ export function ResponsePlaceholder({
     },
     [seed, modes, compactionId, reducedLayout]
   );
-  const sum = useActivitySum(steps);
+  // The live card already tracks its counts in the tool disclosure.
+  const sum = useActivitySum(children ? undefined : steps);
   return (
     <ResponsePlaceholderVisual
       buildLayout={buildLayout}
-      quiet={quiet}
+      quiet={quiet && !outcome}
+      settled={!!outcome}
       pieces={pieces}
       arrivalKeys={arrivalKeys}
       textLength={textLength}
       summary={sum}
       reserveSummary={reserveSummary}
-      statusLabel={compactionId ? "Compacting context" : "Preparing response"}
-    />
+      statusLabel={
+        outcome ?? (compactionId ? "Compacting context" : "Preparing response")
+      }
+    >
+      {children}
+    </ResponsePlaceholderVisual>
   );
 }
 
@@ -513,9 +547,11 @@ const EMPTY_FILLS: DefragFill[] = [];
 
 /** Shared presentation for live turns and the Design Studio. */
 export function ResponsePlaceholderVisual({
+  children,
   cells: suppliedCells,
   buildLayout,
   quiet = false,
+  settled = false,
   pieces,
   arrivalKeys,
   textLength = 0,
@@ -526,12 +562,14 @@ export function ResponsePlaceholderVisual({
   statusLabel = "Preparing response",
   fills: suppliedFills,
 }: {
+  children?: ReactNode;
   /** What the turn has done so far, in place of the progress link. */
   summary?: string;
   reserveSummary?: boolean;
   cells?: DefragCell[];
   buildLayout?: (slots: number, previous: FillHistory) => DefragLayout;
   quiet?: boolean;
+  settled?: boolean;
   pieces: ResponsePiece[];
   arrivalKeys?: ReadonlySet<string>;
   textLength?: number;
@@ -541,6 +579,10 @@ export function ResponsePlaceholderVisual({
   /** Earlier passes that filled the grid and scattered it again. */
   fills?: DefragFill[];
 }): JSX.Element {
+  const compact = !!children;
+  const rows = compact ? 3 : ROWS;
+  const pitch = compact ? 7 : ROW_PITCH;
+  const maxSize = compact ? 5 : MAX_CELL_SIZE;
   const gridRef = useRef<HTMLDivElement>(null);
   const usesMeasuredCapacity = buildLayout !== undefined;
   const [measuredColumns, setMeasuredColumns] = useState<number | null>(null);
@@ -566,8 +608,8 @@ export function ResponsePlaceholderVisual({
     INITIAL_HISTORY
   );
   const layout = useMemo(
-    () => buildLayout?.(columns * ROWS, history) ?? EMPTY_LAYOUT,
-    [buildLayout, columns, history]
+    () => buildLayout?.(columns * rows, history) ?? EMPTY_LAYOUT,
+    [buildLayout, columns, history, rows]
   );
   useLayoutEffect(() => {
     if (
@@ -577,7 +619,7 @@ export function ResponsePlaceholderVisual({
     )
       setHistory(layout.history);
   }, [measuredColumns, layout.history, history, setHistory]);
-  const newest = pieces.length - 1;
+
   const cells = suppliedCells ?? layout.cells;
   const fills = suppliedFills ?? layout.fills ?? EMPTY_FILLS;
   const reducedCells = suppliedReducedCells ?? layout.reducedCells;
@@ -587,12 +629,12 @@ export function ResponsePlaceholderVisual({
     reserveSummary ||
     fills.length > 0
   );
-  const cellSize = `clamp(0px, calc(100cqw / ${columns} - ${CELL_GAP}px), ${MAX_CELL_SIZE}px)`;
+  const cellSize = `clamp(0px, calc(100cqw / ${columns} - ${CELL_GAP}px), ${maxSize}px)`;
   useLayoutEffect(() => {
     const grid = gridRef.current;
     if (!usesMeasuredCapacity || !grid) return;
     const updateColumns = (width: number) => {
-      setMeasuredColumns(Math.max(MIN_COLUMNS, Math.floor(width / ROW_PITCH)));
+      setMeasuredColumns(Math.max(MIN_COLUMNS, Math.floor(width / pitch)));
     };
     // Measure before the first paint, before committing the first fill history.
     updateColumns(grid.getBoundingClientRect().width);
@@ -602,7 +644,7 @@ export function ResponsePlaceholderVisual({
     });
     observer.observe(grid);
     return () => observer.disconnect();
-  }, [usesMeasuredCapacity]);
+  }, [usesMeasuredCapacity, pitch]);
   const [label, setLabel] = useState<string | null>(null);
   // A pass can move the group away from a stationary mouse or touch point.
   // Dismiss before the new layout travels rather than keeping a stale anchor.
@@ -666,7 +708,15 @@ export function ResponsePlaceholderVisual({
     <div
       data-glow="halo-soft"
       data-testid="chat-response-placeholder"
-      className={`dispatch-placeholder ${quiet ? "" : "dispatch-placeholder-chase"} relative mt-3 w-full rounded-lg md:max-w-md border border-border-subtle bg-surface-subtle overflow-clip px-2 pt-2 ${hasFooter ? "pb-1" : "pb-2"} ${reducedCells ? "dispatch-defrag-reduced" : ""}`}
+      className={cn(
+        "dispatch-placeholder relative w-full rounded-lg border border-border-subtle bg-surface-subtle overflow-clip",
+        !quiet && !settled && "dispatch-placeholder-chase",
+        compact
+          ? "dispatch-live-frame px-2.5 pt-2.5 pb-1.5"
+          : "mt-3 md:max-w-md px-2 pt-2",
+        !compact && (hasFooter ? "pb-1" : "pb-2"),
+        reducedCells && "dispatch-defrag-reduced"
+      )}
     >
       {/* The status region holds only the picture; the peek control sits
           beside it, so its changing count is never announced. */}
@@ -694,7 +744,7 @@ export function ResponsePlaceholderVisual({
             className="relative w-full"
             // The container `place()` measures columns against.
             style={{
-              height: ROWS * ROW_PITCH,
+              height: rows * pitch,
               containerType: "inline-size",
             }}
           >
@@ -713,76 +763,26 @@ export function ResponsePlaceholderVisual({
             <div aria-hidden="true" className="absolute inset-0">
               <div
                 className="absolute inset-0 bg-surface-subtle"
-                style={slotStyle(columns)}
+                style={slotStyle(columns, pitch)}
               />
-              <div className="dispatch-placeholder-colors absolute inset-0">
-                {!quiet &&
-                  cells.map((c) => {
-                    const latest = c.step === newest;
-                    const piece =
-                      c.step === undefined ? undefined : pieces[c.step];
-                    const packed = reducedCells?.[c.id];
-                    const packedColor = packed
-                      ? ACTIVITY_COLORS[packed.category ?? packed.rest]
-                      : undefined;
-                    return (
-                      <span
-                        key={c.id}
-                        data-defrag-cell=""
-                        data-testid={
-                          c.category
-                            ? "chat-response-placeholder-block"
-                            : undefined
-                        }
-                        data-category={c.category}
-                        data-compaction={piece?.compaction || undefined}
-                        className={cn(
-                          "absolute left-0 top-0",
-                          reflowing
-                            ? "transition-none"
-                            : "transition-transform duration-[900ms] ease-in-out motion-reduce:transition-none"
-                        )}
-                        style={
-                          {
-                            "--neon-color": c.category
-                              ? ACTIVITY_COLORS[c.category]
-                              : undefined,
-                            width: `${100 / columns}%`,
-                            height: MAX_CELL_SIZE,
-                            transform: place(c.slot, columns),
-                            // The newest block lights where it is first, then travels.
-                            transitionDelay: latest ? "450ms" : "0ms",
-                            zIndex: latest ? 2 : 1,
-                            "--defrag-packed-transform": packed
-                              ? place(packed.slot, columns)
-                              : undefined,
-                            "--defrag-packed-color": packedColor
-                              ? tint(packedColor, 75)
-                              : undefined,
-                            "--defrag-packed-tone": packedColor,
-                          } as CSSProperties
-                        }
-                      >
-                        <span
-                          key={c.step ?? "rest"}
-                          data-neon-swatch={
-                            c.category || packed ? "" : undefined
-                          }
-                          className={`mx-auto block rounded-mark transition-[background-color] duration-500 motion-reduce:transition-none ${piece && arrivalKeys?.has(piece.key) ? "dispatch-defrag-ack" : ""}`}
-                          style={{
-                            width: cellSize,
-                            height: cellSize,
-                            background: c.category
-                              ? tint(
-                                  ACTIVITY_COLORS[c.category],
-                                  latest ? 100 : 75
-                                )
-                              : tint(ACTIVITY_COLORS[c.rest], 10),
-                          }}
-                        />
-                      </span>
-                    );
-                  })}
+              <div
+                className={cn(
+                  !settled && "dispatch-placeholder-colors",
+                  "absolute inset-0"
+                )}
+              >
+                {!quiet && (
+                  <DefragBlocks
+                    cells={cells}
+                    columns={columns}
+                    pitch={pitch}
+                    cellSize={cellSize}
+                    pieces={pieces}
+                    arrivalKeys={arrivalKeys}
+                    reducedCells={reducedCells}
+                    reflowing={reflowing}
+                  />
+                )}
               </div>
             </div>
           </div>
@@ -805,6 +805,7 @@ export function ResponsePlaceholderVisual({
           )}
         </Tooltip>
       </TooltipProvider>
+      {children}
       {hasFooter ? (
         <div className="relative mt-0.5 flex min-h-4 items-center gap-2 text-label-xs leading-4">
           {fills.length > 0 && <FillCount fills={fills} glow />}
@@ -842,4 +843,96 @@ export function ResponsePlaceholderVisual({
 
 function formatChars(n: number): string {
   return n >= 1000 ? `${(n / 1000).toFixed(1)}k chars` : `${n} chars`;
+}
+
+/** The mini reads down five rows before moving to the right. Both sizes
+ * keep the same block identities, acknowledgment, timing and theme colors. */
+export function DefragBlocks({
+  cells,
+  columns,
+  pitch,
+  cellSize,
+  pieces,
+  arrivalKeys,
+  reducedCells,
+  reflowing,
+}: {
+  cells: DefragCell[];
+  columns?: number;
+  pitch: number;
+  cellSize: string;
+  pieces: ResponsePiece[];
+  arrivalKeys?: ReadonlySet<string>;
+  reducedCells?: DefragCell[];
+  reflowing?: boolean;
+}) {
+  const newest = pieces.length - 1;
+  const position = (slot: number) =>
+    columns
+      ? place(slot, columns, pitch)
+      : `translate(${Math.floor(slot / 5) * pitch}px, ${(slot % 5) * pitch}px)`;
+  return (
+    <>
+      {cells.map((c) => {
+        const latest = c.step === newest;
+        const piece = c.step === undefined ? undefined : pieces[c.step];
+        const packed = reducedCells?.[c.id];
+        const packedColor = packed
+          ? ACTIVITY_COLORS[packed.category ?? packed.rest]
+          : undefined;
+        return (
+          <span
+            key={c.id}
+            data-defrag-cell=""
+            data-testid={
+              columns && c.category
+                ? "chat-response-placeholder-block"
+                : undefined
+            }
+            data-category={c.category}
+            data-compaction={piece?.compaction || undefined}
+            className={cn(
+              "absolute left-0 top-0",
+              reflowing
+                ? "transition-none"
+                : "transition-transform duration-[900ms] ease-in-out motion-reduce:transition-none"
+            )}
+            style={
+              {
+                "--neon-color": c.category
+                  ? ACTIVITY_COLORS[c.category]
+                  : undefined,
+                width: columns ? `${100 / columns}%` : cellSize,
+                height: columns ? pitch - CELL_GAP : cellSize,
+                transform: position(c.slot),
+                // The newest block lights where it is first, then travels.
+                transitionDelay: latest ? "450ms" : "0ms",
+                zIndex: latest ? 2 : 1,
+                "--defrag-packed-transform": packed
+                  ? position(packed.slot)
+                  : undefined,
+                "--defrag-packed-color": packedColor
+                  ? tint(packedColor, 75)
+                  : undefined,
+                "--defrag-packed-tone": packedColor,
+              } as CSSProperties
+            }
+          >
+            <span
+              key={c.step ?? "rest"}
+              data-neon-swatch={c.category || packed ? "" : undefined}
+              className={`mx-auto block rounded-mark transition-[background-color] duration-500 motion-reduce:transition-none ${piece && arrivalKeys?.has(piece.key) ? "dispatch-defrag-ack" : ""}`}
+              style={{
+                width: cellSize,
+                height: cellSize,
+                background: c.category
+                  ? tint(ACTIVITY_COLORS[c.category], latest ? 100 : 75)
+                  : tint(ACTIVITY_COLORS[c.rest], 10),
+              }}
+            />
+          </span>
+        );
+      })}
+    </>
+  );
 }

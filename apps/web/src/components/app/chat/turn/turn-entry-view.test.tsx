@@ -107,7 +107,7 @@ function renderTurn(
   const store = createStore();
   store.set(chatShowProgressTextAtom, progressText);
 
-  return render(
+  const show = (entry: StreamBlockEntry) => (
     <Provider store={store}>
       <QueryClientProvider client={client}>
         <MemoryRouter>
@@ -123,6 +123,10 @@ function renderTurn(
       </QueryClientProvider>
     </Provider>
   );
+  const viewResult = render(show(entry));
+  return Object.assign(viewResult, {
+    updateTurn: (next: StreamBlockEntry) => viewResult.rerender(show(next)),
+  });
 }
 
 describe("TurnEntryView", () => {
@@ -760,11 +764,12 @@ describe("TurnEntryView", () => {
         // The control sits outside the status region, with a stable name.
         const show = screen.getByTestId("chat-response-show-progress");
         expect(screen.getByRole("status").contains(show)).toBe(false);
-        expect(show.textContent).toBe("Show more");
+        expect(show.textContent).toBe("Looking at the testsMore");
+        const grid = placeholder();
         expect(show.getAttribute("aria-expanded")).toBe("false");
         fireEvent.click(show);
-        // Each side eases out as the other eases in.
-        await waitFor(() => expect(placeholder()).toBeNull());
+        // Reading the transcript must never restart the grid.
+        expect(placeholder()).toBe(grid);
         expect(screen.getByTestId("chat-turn-live-text").textContent).toContain(
           "Looking at the tests."
         );
@@ -775,6 +780,28 @@ describe("TurnEntryView", () => {
         );
       });
 
+      it("finishes unfolding before an immediate Start jump measures the transcript", () => {
+        const { container: scroll } = renderTurn(
+          STATES["streaming lead text"]!(),
+          ctx,
+          { progressText: false }
+        );
+        scroll.dataset.chatScroll = "";
+        const more = screen.getByTestId("chat-response-show-progress");
+        fireEvent.click(more);
+        const panel = document.getElementById(
+          more.getAttribute("aria-controls")!
+        )!;
+        // JSDOM has no layout. Click on the first frame, while the panel
+        // is clipped, and inspect the layout at the moment scrolling starts.
+        expect(panel.style.overflow).toBe("clip");
+        const atJump = vi.fn();
+        scroll.scrollTo = () =>
+          atJump(panel.style.height, panel.style.overflow);
+        fireEvent.click(screen.getByRole("button", { name: "Start" }));
+        expect(atJump).toHaveBeenCalledWith("", "");
+      });
+
       it("offers the peek before the agent has finished a sentence", () => {
         renderTurn(
           running([RUN_STEP], { text: "Running the suite", streaming: true }),
@@ -782,10 +809,104 @@ describe("TurnEntryView", () => {
           { progressText: false }
         );
         const show = screen.getByTestId("chat-response-show-progress");
-        expect(show.textContent).toBe("Show more");
+        expect(show.textContent).toBe("More");
         expect(
           screen.getByTestId("harness-activity-explainer").textContent
-        ).toBe("Show more");
+        ).toBe("More");
+      });
+
+      it("keeps the latest finished sentence and lets tools and text take turns above the grid", () => {
+        renderTurn(
+          running([RUN_STEP], {
+            text: "First, I checked the layout. The mobile draft stays visible. Now test",
+            streaming: true,
+          }),
+          ctx,
+          { progressText: false }
+        );
+        const grid = placeholder();
+        const peek = screen.getByTestId("chat-response-show-progress");
+        expect(peek.textContent).toContain("Latest");
+        expect(peek.textContent).toContain("The mobile draft stays visible");
+        expect(peek.textContent).not.toMatch(/First|Now test/);
+        fireEvent.click(peek);
+        const text = screen.getByTestId("chat-turn-live-text");
+        expect(text.textContent).toContain("Now test");
+        expect(
+          text.compareDocumentPosition(grid!) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+        const tools = screen.getByTestId("harness-activity-summary");
+        fireEvent.click(tools);
+        expect(screen.queryByTestId("chat-turn-live-text")).toBeNull();
+        expect(
+          screen.getByRole("list", { name: "activity steps" })
+        ).toBeTruthy();
+        expect(
+          screen.getByTestId("chat-response-activity-counts").textContent
+        ).toBe("1 check");
+        fireEvent.keyDown(tools, { key: "Escape" });
+        expect(
+          screen.queryByRole("list", { name: "activity steps" })
+        ).toBeNull();
+        expect(placeholder()).toBe(grid);
+      });
+
+      it("keeps the reader and grid in place until the reader closes a finished turn", () => {
+        const lead = "Looking at the tests.";
+        const text = lead + "\n\nAll tests passed.";
+        const view = renderTurn(
+          running([RUN_STEP], { text: lead, streaming: true }),
+          ctx,
+          { progressText: false }
+        );
+        fireEvent.click(screen.getByTestId("chat-response-show-progress"));
+        const grid = placeholder();
+        view.updateTurn(
+          turn({ result: { text, lead, streaming: false } }, text)
+        );
+        expect(placeholder()).toBe(grid);
+        expect(grid?.classList.contains("dispatch-placeholder-chase")).toBe(
+          false
+        );
+        expect(screen.getByTestId("harness-result-lead").textContent).toBe(
+          lead
+        );
+        expect(screen.queryByText("Show earlier updates")).toBeNull();
+        expect(
+          screen.getByTestId("harness-activity-summary").textContent
+        ).toContain("Done");
+        fireEvent.click(screen.getByTestId("chat-response-hide-progress"));
+        expect(placeholder()).toBeNull();
+        expect(screen.getByTestId("harness-result").textContent).toContain(
+          "All tests passed."
+        );
+      });
+
+      it("adds the latest sentence in place across partial and completed text updates", () => {
+        const tick = (text: string) =>
+          running([RUN_STEP], { text, streaming: true });
+        const view = renderTurn(tick(""), ctx, { progressText: false });
+        const card = placeholder();
+        expect(screen.queryByTestId("harness-activity-explainer")).toBeNull();
+        view.updateTurn(tick("Checking the"));
+        const more = screen.getByTestId("chat-response-show-progress");
+        expect(more.textContent).toBe("More");
+        view.updateTurn(tick("Checking the layout."));
+        expect(more.textContent).toBe("Checking the layoutMore");
+        view.updateTurn(
+          tick("Checking the layout. The draft stayed in place.")
+        );
+        expect(more.textContent).toBe("LatestThe draft stayed in placeMore");
+        more.focus();
+        fireEvent.click(more);
+        expect(document.activeElement).toBe(
+          screen.getByTestId("chat-response-hide-progress")
+        );
+        fireEvent.click(more);
+        expect(document.activeElement).toBe(
+          screen.getByTestId("chat-response-show-progress")
+        );
+        expect(placeholder()).toBe(card);
       });
 
       it("offers no peek before the turn has written anything", () => {

@@ -508,7 +508,7 @@ export const ChatFeed = memo(function ChatFeed({
     <div
       ref={windowed.containerRef}
       {...windowed.containerProps}
-      className="flex min-w-0 max-w-full flex-col overflow-x-hidden pb-1"
+      className="flex min-w-0 max-w-full flex-col overflow-x-clip pb-1"
       data-testid="chat-feed"
     >
       {windowed.segments.flatMap((segment) =>
