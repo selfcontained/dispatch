@@ -316,10 +316,10 @@ availability changes arrive as the existing `runners.changed`. Clients refetch
 
 ### MCP tools
 
-| Tool            | Input                                                      | Result                                               |
-| --------------- | ---------------------------------------------------------- | ---------------------------------------------------- |
-| `open_preview`  | `{ port, title, path?, host?, postToStream?, requestId? }` | `{ previewId, title, port, path, openUrl, postId? }` |
-| `close_preview` | `{ previewId }`                                            | `{ previewId, status: "closed" }`                    |
+| Tool            | Input                                                      | Result                                                       |
+| --------------- | ---------------------------------------------------------- | ------------------------------------------------------------ |
+| `open_preview`  | `{ port, title, path?, host?, postToStream?, requestId? }` | `{ previewId, title, port, path, openUrl, postId?, posted }` |
+| `close_preview` | `{ previewId }`                                            | `{ previewId, status: "closed" }`                            |
 
 - `port` is `1..65535` on the agent's runner; `title` is `1..200` characters;
   `path` is relative and starts with `/` (default `/`; `//`, `/\`, control
@@ -329,9 +329,12 @@ availability changes arrive as the existing `runners.changed`. Clients refetch
   record and `previewId` and updates its title and path. Closing and reopening
   gives a new id.
 - `postToStream` (default `true`) posts the preview card with normal post
-  routing. A call with the same `requestId` (default `"default"`) updates the
-  posted card in place and never posts twice; a new `requestId` posts a fresh
-  card. `postToStream: false` never posts.
+  routing. A call with the preview's latest `requestId` (default `"default"`)
+  reuses that card instead of posting again; a new `requestId` posts a fresh
+  card. `postToStream: false` never posts. `posted` says whether this call
+  posted a new card; `postId` is that card, or the reused one, and is absent
+  with `postToStream: false` or while a concurrent call with the same
+  `requestId` is still posting.
 - `close_preview` is owner-only. It closes the record, tears down the proxy
   listener and sockets, and keeps the port answering `410 Gone` with
   `Clear-Site-Data: "cache", "storage"` for about 60 seconds.

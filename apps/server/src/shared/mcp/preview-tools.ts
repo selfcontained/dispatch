@@ -12,9 +12,9 @@ export type PreviewToolsContext = {
 
 const OPEN_PREVIEW_DESCRIPTION =
   "Open a live preview of a dev server your session runs on its runner (loopback HTTP/1.1 + WebSocket), proxied by Dispatch to the user's browser. " +
-  "By default posts a preview card to your stream (normal post routing). Calling it again for the same port updates that preview's title/path in place and keeps its previewId; a retry with the same requestId never posts twice — pass a new requestId to post a fresh card. " +
+  "By default posts a preview card to your stream (normal post routing). Calling it again for the same port updates that preview's title/path in place and keeps its previewId; a retry with the preview's latest requestId (default \"default\") reuses its card instead of posting — pass a new requestId to post a fresh card. " +
   'postToStream: false opens (or updates) without posting; attach it later with post({ attachments: [{ type: "preview", previewId }] }). ' +
-  "Returns { previewId, title, port, path, openUrl }; openUrl is a Dispatch route, never localhost. For external sites use a link attachment instead.";
+  "Returns { previewId, title, port, path, openUrl, postId?, posted }; openUrl is a Dispatch route, never localhost. posted: false means no new card appeared here (reused, postToStream: false, or a concurrent call is still posting): to show it now, post the previewId or pass a new requestId. For external sites use a link attachment instead.";
 
 const CLOSE_PREVIEW_DESCRIPTION =
   "Close one of your previews: its proxy and open tabs stop, its cards show closed. Reopening the port later gives a new previewId.";

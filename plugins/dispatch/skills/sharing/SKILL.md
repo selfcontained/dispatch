@@ -126,12 +126,15 @@ open_preview  port: 5173, title: "Docs site", path: "/getting-started"
 Dispatch proxies that port on your runner to the user's browser through its
 runner tunnel, so the same call works on a local or a remote runner and from
 any device the user opens Dispatch on. It posts the preview card with normal
-post routing and returns `{ previewId, title, port, path, openUrl }`. `openUrl`
-is a Dispatch route (`/api/v1/previews/<id>/open`), never `localhost`.
+post routing and returns `{ previewId, title, port, path, openUrl, postId?,
+posted }`. `openUrl` is a Dispatch route (`/api/v1/previews/<id>/open`), never
+`localhost`.
 
 - **Again for the same port** updates that preview's title or path and keeps
-  its `previewId`. A retry with the same `requestId` never posts twice; a new
-  `requestId` posts a fresh card.
+  its `previewId`. A retry with its latest `requestId` reuses the card instead
+  of posting; a new `requestId` posts a fresh card. `posted: false` means no
+  new card appeared: to show it in this turn or thread, `post` the
+  `previewId` or pass a new `requestId`.
 - **With your own text:** pass `postToStream: false`, then
   `post({ text, attachments: [{ type: "preview", previewId }] })`. `post`
   accepts only your own, open `previewId`s.

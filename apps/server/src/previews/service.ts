@@ -58,6 +58,11 @@ export type OpenPreviewResult = {
   openUrl: string;
   /** The card posted (or reused) for this request; absent when not posted. */
   postId?: string;
+  /**
+   * Whether this call posted a new card. False when it reused this
+   * requestId's card, did not post, or a concurrent call is still posting.
+   */
+  posted: boolean;
 };
 
 type PreviewAgent = { id: string; status: string };
@@ -135,6 +140,7 @@ export class PreviewService {
       title,
     });
     let postId: string | undefined;
+    let postedNew = false;
     let refreshed = false;
     if (input.postToStream !== false) {
       const posted =
@@ -161,6 +167,7 @@ export class PreviewService {
           }
           await this.deps.store.markPosted(record.id, requestId, block.id);
           postId = block.id;
+          postedNew = true;
           // The new card already carries this snapshot.
           refreshed = created;
         } else {
@@ -190,6 +197,7 @@ export class PreviewService {
       path: record.path,
       openUrl: previewOpenUrl(record.id),
       ...(postId ? { postId } : {}),
+      posted: postedNew,
     };
   }
 

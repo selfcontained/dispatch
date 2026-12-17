@@ -129,6 +129,7 @@ describe("open_preview / close_preview", () => {
       port: 5173,
       path: "/guide",
       openUrl: `/api/v1/previews/${result.previewId}/open`,
+      posted: true,
     });
     expect(String(result.openUrl)).not.toContain("localhost");
     expect(h.posts).toHaveLength(1);
@@ -136,12 +137,24 @@ describe("open_preview / close_preview", () => {
     const again = await open.handler({ port: 5173, title: "Docs v2" });
     expect(again.structuredContent!.previewId).toBe(result.previewId);
     expect(again.structuredContent!.postId).toBe(result.postId);
+    // The reuse is visible to the agent: no new card appeared.
+    expect(again.structuredContent!.posted).toBe(false);
     expect(h.posts).toHaveLength(1);
     // A new requestId posts a fresh card.
-    await open.handler({ port: 5173, title: "Docs v2", requestId: "r2" });
+    const fresh = await open.handler({
+      port: 5173,
+      title: "Docs v2",
+      requestId: "r2",
+    });
+    expect(fresh.structuredContent!.posted).toBe(true);
     expect(h.posts).toHaveLength(2);
     // Retrying r2 never posts again.
-    await open.handler({ port: 5173, title: "Docs v2", requestId: "r2" });
+    const retry = await open.handler({
+      port: 5173,
+      title: "Docs v2",
+      requestId: "r2",
+    });
+    expect(retry.structuredContent!.posted).toBe(false);
     expect(h.posts).toHaveLength(2);
     expect(h.events.at(-1)).toMatchObject({
       type: "preview.updated",
