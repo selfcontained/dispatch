@@ -30,10 +30,12 @@ const STUCK_ARCHIVING_TIMEOUT_S = 30;
  * install, which can legitimately take minutes.
  */
 const CREATING_GRACE_S = 15 * 60;
+export const HOST_RECONNECT_GRACE_MS = 5 * 60_000;
 export const RECONNECT_WARNING =
   "Agent host is alive, but Dispatch cannot reconnect yet. Retrying automatically.";
 
 export type ReconcilerDeps = {
+  now?: () => number;
   pool: Pool;
   logger: FastifyBaseLogger;
   runtime: AgentRuntime;
@@ -79,16 +81,19 @@ export type Reconciler = {
 };
 
 export function createReconciler(deps: ReconcilerDeps): Reconciler {
+  const unreachable = new Map<string, { identity: string; since: number }>();
   return {
-    reconcileAgentStatuses: () => reconcileAgentStatuses(deps),
+    reconcileAgentStatuses: () => reconcileAgentStatuses(deps, unreachable),
     cleanupOrphanedHosts: (runnerIds) => cleanupOrphanedHosts(deps, runnerIds),
   };
 }
 
 async function reconcileAgentStatuses(
-  deps: ReconcilerDeps
+  deps: ReconcilerDeps,
+  unreachable: Map<string, { identity: string; since: number }>
 ): Promise<AgentRecord[]> {
   const { pool, logger, runtime, diagnostics } = deps;
+  const now = deps.now ?? Date.now;
 
   await diagnostics.maybeMaintenanceLogs();
 
@@ -98,8 +103,10 @@ async function reconcileAgentStatuses(
     updatedAt: string;
     updateStamp: string;
     lastError: string | null;
+    hostLaunchId: string | null;
+    runnerId: string | null;
   }>(
-    `SELECT id, status, updated_at AS "updatedAt", EXTRACT(EPOCH FROM updated_at)::text AS "updateStamp", last_error AS "lastError" FROM agents
+    `SELECT id, status, host_launch_id AS "hostLaunchId", runner_id AS "runnerId", updated_at AS "updatedAt", EXTRACT(EPOCH FROM updated_at)::text AS "updateStamp", last_error AS "lastError" FROM agents
       WHERE deleted_at IS NULL
         AND status IN ('running', 'stopping', 'creating', 'archiving')
         AND NOT (status = 'stopping' AND EXISTS (
@@ -107,6 +114,9 @@ async function reconcileAgentStatuses(
         ))`
   );
 
+  for (const id of unreachable.keys()) {
+    if (!result.rows.some((row) => row.id === id)) unreachable.delete(id);
+  }
   const reconciled: AgentRecord[] = [];
   const heldRows = new Set(
     result.rows
@@ -143,7 +153,7 @@ async function reconcileAgentStatuses(
             (row.status === "running" || row.status === "creating") &&
             !(
               row.status === "creating" &&
-              (Date.now() - new Date(row.updatedAt).getTime()) / 1000 <
+              (now() - new Date(row.updatedAt).getTime()) / 1000 <
                 CREATING_GRACE_S
             )
         )
@@ -173,8 +183,7 @@ async function reconcileAgentStatuses(
     )
       continue;
     const apply = async () => {
-      const stuckSeconds =
-        (Date.now() - new Date(row.updatedAt).getTime()) / 1000;
+      const stuckSeconds = (now() - new Date(row.updatedAt).getTime()) / 1000;
 
       if (row.status === "archiving") {
         if (stuckSeconds > STUCK_ARCHIVING_TIMEOUT_S) {
@@ -208,10 +217,39 @@ async function reconcileAgentStatuses(
       // reconcile pass can retry attach — it never mistakes "not attached
       // yet" for "not there".
       const probe = attachResults.get(row.id);
-      const alive =
+      let alive =
         row.status === "running" || row.status === "creating"
           ? (probe?.alive ?? false)
           : await isAlive(row.id);
+      // Give replay/boot contention a bounded recovery window. Scope it to
+      // the durable runner + launch, so a replacement never inherits a timeout.
+      if (probe && !probe.attached && alive === true && row.hostLaunchId) {
+        const identity = JSON.stringify([row.runnerId, row.hostLaunchId]);
+        let failure = unreachable.get(row.id);
+        if (failure?.identity !== identity) {
+          failure = { identity, since: now() };
+          unreachable.set(row.id, failure);
+        }
+        if (now() - failure.since >= HOST_RECONNECT_GRACE_MS) {
+          try {
+            logger.warn(
+              { id: row.id },
+              "Reconnect grace expired; stopping unreachable agent host"
+            );
+            // The runner checks the launch under its session lock. An offline
+            // runner or failed stop must remain busy: never hide a live writer.
+            await runtime.stop(row.id, true, row.hostLaunchId);
+            alive = await runtime.isAlive(row.id);
+          } catch (err) {
+            logger.warn(
+              { err, id: row.id },
+              "Could not stop unreachable agent host; retrying"
+            );
+          }
+        }
+      } else {
+        unreachable.delete(row.id);
+      }
       if (!alive || alive === "revoked") {
         const revoked = alive === "revoked";
         const logTail = revoked

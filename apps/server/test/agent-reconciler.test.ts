@@ -1,9 +1,14 @@
 import "./setup-runner-identity.js";
+import { AgentManager } from "../src/agents/manager.js";
+import { createUpdateRecoveryRuntime } from "../src/server/update-recovery-runtime.js";
 import { RunnerRevoked } from "@dispatch/runner-host";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createReconciler } from "../src/agents/reconciler.js";
+import {
+  HOST_RECONNECT_GRACE_MS,
+  createReconciler,
+} from "../src/agents/reconciler.js";
 import {
   createInertRuntime,
   type AgentRuntime,
@@ -39,6 +44,8 @@ type ActiveRow = {
   updatedAt: string;
   lastError?: string | null;
   updateStamp?: string;
+  hostLaunchId?: string;
+  runnerId?: string;
 };
 
 const minutesAgo = (minutes: number): string =>
@@ -109,6 +116,7 @@ const makeDiagnostics = (
  */
 const setup = (args: {
   activeRows: ActiveRow[];
+  now?: () => number;
   updateResumePending?: (id: string, stamp: string) => boolean;
   runtime?: AgentRuntime;
   diagnostics?: Partial<DiagnosticsRecorder>;
@@ -148,6 +156,7 @@ const setup = (args: {
 
   const reconciler = createReconciler({
     pool,
+    now: args.now,
     logger: noopLogger,
     runtime,
     diagnostics,
@@ -664,4 +673,129 @@ it("keeps a held row skipped if its claim settles during another host probe", as
   await reconciler.reconcileAgentStatuses();
   expect(runtime.attach).toHaveBeenCalledWith("agt_resuming");
   expect(setAgentStatus).not.toHaveBeenCalled();
+});
+
+describe("unreachable host grace", () => {
+  const gate = (runtime: AgentRuntime) =>
+    createUpdateRecoveryRuntime({
+      pool: { query: async () => ({ rows: [{ count: 0 }] }) } as never,
+      agentManager: {
+        runtime,
+        listAgents: async () => [],
+        isPromptHeld: () => false,
+        recoveryHostActivity: AgentManager.prototype.recoveryHostActivity,
+      } as never,
+      streamService: { inFlightDeliveryCount: 0 },
+      releaseRuntime: { hasActiveCreateJob: () => false },
+      config: { port: 12345, filesRoot: "/tmp", agentStateRoot: "/tmp" },
+      serverDir: "/tmp",
+      version: "1.0.0",
+      log: noopLogger,
+      stopWriters: async () => {},
+      shutdown: async () => {},
+    }).maintenance;
+
+  const row = () => ({
+    id: "agt_hung",
+    status: "running",
+    updatedAt: "2026-01-01T00:00:00Z",
+    hostLaunchId: "launch-one",
+    runnerId: "runner-one",
+  });
+
+  it("terminates the same unreachable launch at the deadline and settles stopped", async () => {
+    let now = 0;
+    let alive = true;
+    const runtime = makeRuntime({
+      listHosted: async () => (alive ? ["agt_hung"] : []),
+      getCommands: () => null,
+      isAlive: vi.fn(async () => alive),
+      stop: vi.fn(async () => {
+        alive = false;
+      }),
+    });
+    const { reconciler, setAgentStatus, settleStream } = setup({
+      activeRows: [row()],
+      runtime,
+      now: () => now,
+    });
+    const maintenance = gate(runtime);
+    expect(await maintenance.activity()).toEqual({ busy: true });
+    await reconciler.reconcileAgentStatuses();
+    now = HOST_RECONNECT_GRACE_MS - 1;
+    await reconciler.reconcileAgentStatuses();
+    expect(runtime.stop).not.toHaveBeenCalled();
+    expect(await maintenance.activity()).toEqual({ busy: true });
+    now++;
+    await reconciler.reconcileAgentStatuses();
+    expect(runtime.stop).toHaveBeenCalledWith("agt_hung", true, "launch-one");
+    expect(await maintenance.activity()).toEqual({ busy: false });
+    expect(setAgentStatus).toHaveBeenLastCalledWith(
+      "agt_hung",
+      "stopped",
+      "The agent is no longer running."
+    );
+    expect(settleStream).toHaveBeenCalledWith("agt_hung", "the agent stopped");
+  });
+
+  it("never stops a working attached host, even beyond the grace", async () => {
+    let now = 0;
+    const runtime = makeRuntime({
+      attach: vi.fn(async () => true),
+      isBusy: () => true,
+      listHosted: async () => ["agt_hung"],
+      getCommands: () => [],
+    });
+    const { reconciler, setAgentStatus } = setup({
+      activeRows: [row()],
+      runtime,
+      now: () => now,
+    });
+    await reconciler.reconcileAgentStatuses();
+    now = HOST_RECONNECT_GRACE_MS * 10;
+    await reconciler.reconcileAgentStatuses();
+    expect(runtime.stop).not.toHaveBeenCalled();
+    expect(setAgentStatus).not.toHaveBeenCalled();
+    expect(await gate(runtime).activity()).toEqual({ busy: true });
+  });
+
+  it("resets grace after successful attach or a replacement launch", async () => {
+    let now = 0;
+    const active = row();
+    const runtime = makeRuntime();
+    const { reconciler } = setup({
+      activeRows: [active],
+      runtime,
+      now: () => now,
+    });
+    await reconciler.reconcileAgentStatuses();
+    now = HOST_RECONNECT_GRACE_MS;
+    runtime.attach = vi.fn(async () => true);
+    await reconciler.reconcileAgentStatuses();
+    runtime.attach = vi.fn(async () => false);
+    await reconciler.reconcileAgentStatuses();
+    now += HOST_RECONNECT_GRACE_MS;
+    active.hostLaunchId = "launch-two";
+    await reconciler.reconcileAgentStatuses();
+    expect(runtime.stop).not.toHaveBeenCalled();
+  });
+
+  it("keeps an unconfirmed or failed termination running and retries", async () => {
+    let now = 0;
+    const runtime = makeRuntime();
+    const { reconciler, setAgentStatus } = setup({
+      activeRows: [row()],
+      runtime,
+      now: () => now,
+    });
+    await reconciler.reconcileAgentStatuses();
+    now = HOST_RECONNECT_GRACE_MS;
+    await reconciler.reconcileAgentStatuses();
+    runtime.stop = vi.fn().mockRejectedValue(new Error("runner offline"));
+    await reconciler.reconcileAgentStatuses();
+    expect(runtime.stop).toHaveBeenCalled();
+    expect(
+      setAgentStatus.mock.calls.every((call) => call[1] === "running")
+    ).toBe(true);
+  });
 });
