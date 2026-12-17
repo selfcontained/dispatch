@@ -18,7 +18,10 @@ From the UI, the Review dialog's **Code owners** option (offered when the
 checkout has a `.agents/owners.json`) asks the agent to make this call
 with its own briefing, alone or alongside hand-picked personas.
 
-Dispatch resolves the normal review base once and selects owners for the union
+Dispatch prefers the open PR’s base branch, falling back to the normal review
+base when no open PR is found. Pass `base: "release"` to override this selection.
+The runner resolves this base for both local and remote checkouts, then selects
+owners for the union
 of committed changes against that base, staged/unstaged changes against HEAD,
 and non-ignored untracked files. Deleted paths count; both old and new paths of
 renames count. Git errors stop selection rather than imply there are no changes.

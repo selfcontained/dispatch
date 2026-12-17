@@ -5,7 +5,7 @@ import { isRecord } from "./validation.js";
 
 /** Operations are relative to the bound session checkout. Paths never name host files. */
 export type CheckoutQuery =
-  | { kind: "changes"; baseBranch: string | null }
+  | { kind: "changes"; baseBranch: string | null; preferPrBase?: boolean }
   | { kind: "readFile" | "listFiles"; path: string }
   | { kind: "roots" }
   | {
@@ -97,7 +97,9 @@ export function isCheckoutQuery(value: unknown): value is CheckoutQuery {
     return relativePath(value.path);
   return (
     value.kind === "changes" &&
-    (value.baseBranch === null || validBranch(value.baseBranch))
+    (value.baseBranch === null || validBranch(value.baseBranch)) &&
+    (value.preferPrBase === undefined ||
+      typeof value.preferPrBase === "boolean")
   );
 }
 

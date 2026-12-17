@@ -99,7 +99,13 @@ function parseQuery(input: unknown): CheckoutQuery {
   if (
     isCheckoutQuery(input) &&
     Object.keys(input).length ===
-      (input.kind === "roots" ? 1 : input.kind === "defaultBranchFiles" ? 3 : 2)
+      (input.kind === "roots"
+        ? 1
+        : input.kind === "defaultBranchFiles"
+          ? 3
+          : input.kind === "changes" && "preferPrBase" in input
+            ? 3
+            : 2)
   )
     return input;
   throw new Error("Invalid checkout inspection query");
@@ -254,12 +260,18 @@ async function inspectChanges(
   root: string,
   baseBranch: string | null,
   recordedBase: boolean,
-  unresolvedBase?: string
+  unresolvedBase?: string,
+  preferPrBase = false
 ) {
+  let selectedPrBase = false;
   if (recordedBase) baseBranch ??= await readRecordedBase(root);
-  if (baseBranch === null) {
+  if (baseBranch === null || preferPrBase) {
     try {
-      baseBranch = (await getPrStatus({ cwd: root }, run)).baseRefName;
+      const pr = await getPrStatus({ cwd: root }, run);
+      if (!preferPrBase || pr.state === "OPEN") {
+        baseBranch = pr.baseRefName;
+        selectedPrBase = preferPrBase;
+      }
     } catch {
       // No usable PR; the base helpers fall back to the upstream or repository default.
     }
@@ -267,10 +279,14 @@ async function inspectChanges(
   const options = {
     runCommand: run,
     allowUpstreamFallback: baseBranch === null,
+    ...(selectedPrBase ? { fallback: [] } : {}),
   };
   await refreshRemoteBaseRef(root, baseBranch, options);
   const baseRef =
-    (await resolveBaseRef(root, baseBranch, options)) ?? unresolvedBase;
+    (await resolveBaseRef(root, baseBranch, options)) ??
+    (selectedPrBase ? undefined : unresolvedBase);
+  if (selectedPrBase && !baseRef)
+    throw new Error(`Could not resolve open PR base "${baseBranch}".`);
   if (!baseRef) throw new Error("Could not resolve checkout base.");
   const [{ stdout: head }, { stdout: base }] = await Promise.all([
     run("git", ["rev-parse", "--verify", "HEAD"], { cwd: root }),
@@ -670,7 +686,8 @@ export async function inspectCheckout(
           root,
           validated.baseBranch,
           recordedBase,
-          unresolvedBase
+          unresolvedBase,
+          validated.preferPrBase
         )
       : {
           kind: "readFile",

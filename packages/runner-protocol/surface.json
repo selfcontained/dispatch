@@ -4573,6 +4573,9 @@
           "base": {
             "nullable": "string"
           },
+          "preferPrBase": {
+            "optional": "boolean"
+          },
           "fallback": {
             "optional": {
               "array": "string"

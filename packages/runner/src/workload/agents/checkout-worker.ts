@@ -400,7 +400,7 @@ async function work<K extends WorkerOp>(
       };
     }
     case "checkout.changes": {
-      const { base, fallback } =
+      const { base, fallback, preferPrBase } =
         request as Input<"checkout.changes">["request"];
       // Each fallback in order, as the last ref tried after the probes.
       const refs = fallback?.length ? fallback : [undefined];
@@ -409,7 +409,7 @@ async function work<K extends WorkerOp>(
         try {
           const reply = await inspectCheckout(
             directory,
-            { kind: "changes", baseBranch: base },
+            { kind: "changes", baseBranch: base, preferPrBase },
             { recordedBase: false, unresolvedBase }
           );
           if (reply.kind !== "changes")

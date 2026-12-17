@@ -155,6 +155,34 @@ function setup(parentChanges: Record<string, unknown> = {}) {
 beforeEach(() => vi.clearAllMocks());
 
 describe("code owner launches through the checkout boundary", () => {
+  it("passes an explicit base without PR inference", async () => {
+    const { handlers, agentManager, parent, checkout } = setup();
+    checkout.baseRef = "origin/release";
+    await handlers.launchOwnerReviews(parent.id, {
+      context: "Review",
+      dryRun: true,
+      base: "release",
+    });
+    expect(agentManager.inspectCheckout).toHaveBeenCalledWith(parent, {
+      kind: "changes",
+      baseBranch: "release",
+    });
+  });
+
+  it("rejects fallback from an absent explicit base before launching owners", async () => {
+    const { handlers, agentManager, parent, checkout } = setup();
+    checkout.baseRef = "origin/main";
+    await expect(
+      handlers.launchOwnerReviews(parent.id, {
+        context: "Review",
+        base: "missing-release",
+      })
+    ).rejects.toThrow(
+      'Explicit review base "missing-release" could not be resolved.'
+    );
+    expect(agentManager.createAgent).not.toHaveBeenCalled();
+  });
+
   it.each([
     { cwd: "/checkout", baseBranch: "acp-runtime" },
     { cwd: "/srv/linux", baseBranch: null },
@@ -213,9 +241,9 @@ describe("code owner launches through the checkout boundary", () => {
         })),
       });
       expect(agentManager.inspectCheckout.mock.calls).toEqual([
-        [parent, { kind: "changes", baseBranch }],
+        [parent, { kind: "changes", baseBranch, preferPrBase: true }],
         [parent, { kind: "readFile", path: modernOwnersPath }],
-        [parent, { kind: "changes", baseBranch }],
+        [parent, { kind: "changes", baseBranch, preferPrBase: true }],
         [parent, { kind: "readFile", path: modernOwnersPath }],
         [parent, { kind: "readFile", path: personaFile("owner-one") }],
         [parent, { kind: "readFile", path: personaFile("owner-two") }],
@@ -533,6 +561,7 @@ describe("code owner launches through the checkout boundary", () => {
       expect(agentManager.inspectCheckout).toHaveBeenCalledWith(parent, {
         kind: "changes",
         baseBranch,
+        preferPrBase: true,
       });
     }
   );

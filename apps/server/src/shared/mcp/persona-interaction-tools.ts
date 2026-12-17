@@ -302,6 +302,14 @@ export function registerPersonaInteractionTools(
             .describe(
               "Optional subset of resolved owner persona slugs. Omit to launch all owners."
             ),
+          base: z
+            .string()
+            .min(1)
+            .max(200)
+            .optional()
+            .describe(
+              "Explicit comparison base branch. Otherwise prefer the open PR base, then the launch base."
+            ),
           dryRun: z
             .boolean()
             .default(false)
