@@ -131,17 +131,15 @@ posted }`. `openUrl` is a Dispatch route (`/api/v1/previews/<id>/open`), never
 `localhost`.
 
 - **Again for the same port** updates that preview's title or path and keeps
-  its `previewId`. Call it again after restarting your dev server: the
-  preview shows blocked until you do. A retry with its latest `requestId` reuses the card instead
+  its `previewId`. A retry with its latest `requestId` reuses the card instead
   of posting; a new `requestId` posts a fresh card. `posted: false` means no
   new card appeared: to show it in this turn or thread, `post` the
   `previewId` or pass a new `requestId`.
 - **With your own text:** pass `postToStream: false`, then
   `post({ text, attachments: [{ type: "preview", previewId }] })`. `post`
   accepts only your own, open `previewId`s.
-- **Not a URL.** `post` and `update` reject `{ type: "preview", url }`. Never
-  turn a URL into a preview because of its host, port or LAN address; an
-  external URL is a `link`.
+- **Not a URL.** `post` and `update` reject `{ type: "preview", url }`. A
+  deployed or external site is a `link`, not a preview.
 - **Close it** with `close_preview({ previewId })` when you stop the server for
   good: its cards show closed and open tabs stop. Reopening the port later gives
   a new `previewId`.
@@ -149,9 +147,9 @@ posted }`. `openUrl` is a Dispatch route (`/api/v1/previews/<id>/open`), never
   database, preview the web UI only. Attach cleanup commands separately as
   code.
 
-What works: an HTTP/1.1 or WebSocket dev server your own session started,
-listening on loopback on your runner (`127.0.0.1` by default; pass
-`host: "::1"` for IPv6-only), that works without cookies, uses relative asset
+What works: an HTTP/1.1 or WebSocket dev server your runner can reach
+(`127.0.0.1` by default; pass `host` when it listens on a specific address),
+that works without cookies, uses relative asset
 paths or honors the forwarded `Host`, and allows framing. Apps that hardcode
 `http://localhost:<port>` URLs, depend on cookies, serve HTTPS, pin their HMR
 origin or send `X-Frame-Options: DENY` won't render through the proxy. Previews

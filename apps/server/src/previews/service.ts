@@ -258,8 +258,8 @@ export class PreviewService {
 
   /**
    * Wake a preview for a browser: recheck the agent and placement, dial the
-   * target once (pinning its lease on first use), then bind or reuse the
-   * listener. Null when the preview does not exist.
+   * target once, then bind or reuse the listener. Null when the preview does
+   * not exist.
    */
   async session(
     previewId: string,

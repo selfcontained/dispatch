@@ -153,7 +153,6 @@ function plainDuplexOver(socket: net.Socket): Duplex {
 
 function carrier(
   upstreamPort: number,
-  upstreamPid: number,
   mode: () => "ok" | "refuse" | "fail"
 ): { connect: ConnectStream; attempts: () => number } {
   let attempts = 0;
@@ -162,7 +161,7 @@ function carrier(
     await sleep(2);
     signal?.throwIfAborted();
     const current = mode();
-    if (current === "refuse") throw new Error("forbidden: lease mismatch");
+    if (current === "refuse") throw new Error("tunnel refused");
     if (current === "fail") {
       const broken = new Duplex({
         read() {},
@@ -171,20 +170,14 @@ function carrier(
         },
       });
       setImmediate(() => broken.destroy(new Error("tunnel reset")));
-      return {
-        stream: broken,
-        lease: { pid: upstreamPid, startTime: "proof" },
-      };
+      return { stream: broken };
     }
     const socket = net.connect(upstreamPort, "127.0.0.1");
     await new Promise<void>((resolve, reject) => {
       socket.once("connect", resolve);
       socket.once("error", reject);
     });
-    return {
-      stream: plainDuplexOver(socket),
-      lease: { pid: upstreamPid, startTime: "proof" },
-    };
+    return { stream: plainDuplexOver(socket) };
   };
   return { connect, attempts: () => attempts };
 }
@@ -362,7 +355,7 @@ async function main() {
     const target = { host: "127.0.0.1", port: decoy.port };
 
     let mode: "ok" | "refuse" | "fail" = "ok";
-    const tunnel = carrier(upstream.port, upstream.child.pid!, () => mode);
+    const tunnel = carrier(upstream.port, () => mode);
     const client = new StreamHttpClient({
       connectStream: tunnel.connect,
       maxHttpStreams: 6,

@@ -1,0 +1,1 @@
+Previews now open for any dev server the runner can reach, including ones started by repo tools such as `repo_dev_up`, which were refused as "Preview blocked". Agents can pass `host` to `open_preview` for a server bound to a specific address. A remote runner shows "Runner needs an update" until it takes this release.

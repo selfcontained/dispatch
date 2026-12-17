@@ -18,7 +18,7 @@ async function stack(refuse = false) {
   let connects = 0;
   const connect: ConnectStream = async () => {
     connects++;
-    if (refuse) throw new Error("forbidden");
+    if (refuse) throw new Error("refused");
     const [client, server] = duplexPair();
     server.on("data", (chunk: Buffer) => {
       requests.push(chunk.toString());
@@ -26,7 +26,7 @@ async function stack(refuse = false) {
         "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:5173/next\r\nSet-Cookie: a=1\r\nContent-Length: 0\r\n\r\n"
       );
     });
-    return { stream: client, lease: { pid: 1, startTime: "t" } };
+    return { stream: client };
   };
   const client = new StreamHttpClient({ connectStream: connect });
   const listener: BrowserListener = new BrowserListener({

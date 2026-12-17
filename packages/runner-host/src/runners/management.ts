@@ -23,7 +23,6 @@ export type RunnerAdministration = Pick<
   | "revoke"
   | "artifactEndpoint"
   | "listenerOrigin"
-  | "listenerPort"
   | "listenerInstall"
   | "addresses"
   | "connectCommand"
@@ -71,7 +70,6 @@ export function createManagedRunnerDirectory(
           "revoke",
           "artifactEndpoint",
           "listenerOrigin",
-          "listenerPort",
           "listenerInstall",
           "addresses",
           "connectCommand",

@@ -2,15 +2,13 @@
  * The managed-preview proxy end to end over the real tunnel: a browser-facing
  * TLS listener (`PreviewProxyManager`) forwards through
  * `runnerDirectory(...).connectPort` to the built-in runner's real
- * `PortService` on its Unix socket (the local carrier), which verifies with
- * the platform's real socket ownership that the target listener belongs to
- * the session, then splices to a loopback HTTP/1.1 + WebSocket dev server
- * running as a separate Node process.
+ * `PortService` on its Unix socket (the local carrier), which splices to a
+ * loopback HTTP/1.1 + WebSocket dev server running as a separate Node
+ * process that no agent session started.
  *
  * Checks keep-alive, a vite-hmr WebSocket round trip, that no browser cookie
- * reaches the app, that the listener's lease is pinned, that another
- * session's preview is refused by the runner, and that logging out cuts
- * live access, WebSockets included.
+ * reaches the app, that any agent's preview of the server is served, and
+ * that logging out cuts live access, WebSockets included.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
@@ -25,14 +23,12 @@ import { fastifyCookie } from "@fastify/cookie";
 import type { Pool } from "pg";
 import {
   runnerIdFromWire,
-  sessionToWire,
   type RunnerDescription,
 } from "../../../packages/runner-protocol/src/contract/index.js";
 import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
 import { PORT_FRAME_VERSION } from "../../../packages/runner-client/src/transport/port-stream.js";
 import { serveSocket } from "../../../packages/runner/src/local/socket-server.js";
 import { PortService } from "../../../packages/runner/src/core/ports/service.js";
-import { platformPortOwnership } from "../../../packages/runner/src/core/ports/ownership.js";
 import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
 import { runnerIdentities } from "../../../packages/runner-host/src/runners/identity.js";
 import { deleteSession } from "../../../apps/server/src/auth.js";
@@ -40,13 +36,13 @@ import { PreviewProxyManager } from "../../../apps/server/src/previews/proxy-man
 import { PreviewSessionAuth } from "../../../apps/server/src/previews/session-auth.js";
 import type {
   PortQuarantineStore,
-  PreviewLeaseStore,
   PreviewRecord,
+  PreviewRecordStore,
 } from "../../../apps/server/src/previews/store.js";
 
 const RUNNER = "rnr_local";
 const AGENT = "agt_preview_owner";
-const STRANGER = "agt_preview_stranger";
+const OTHER_AGENT = "agt_preview_other";
 const COOKIE = "dispatch_session";
 const SECRET = randomBytes(32).toString("hex");
 const fixture = fileURLToPath(
@@ -82,18 +78,12 @@ const description: RunnerDescription = {
   capabilities: { previewTunnel: { version: PORT_FRAME_VERSION } },
 };
 
-function memoryLeases() {
+function memoryPreviews() {
   const records = new Map<string, PreviewRecord>();
-  const store: PreviewLeaseStore = {
+  const store: PreviewRecordStore = {
     async get(id) {
       const record = records.get(id);
       return record ? { ...record } : null;
-    },
-    async pinLease(id, lease) {
-      const record = records.get(id);
-      if (!record || record.status !== "open") return null;
-      record.lease ??= lease;
-      return record.lease;
     },
   };
   const add = (id: string, agentId: string, port: number) =>
@@ -107,7 +97,6 @@ function memoryLeases() {
       path: "/",
       title: id,
       status: "open",
-      lease: null,
       postRequestId: null,
       postedBlockId: null,
       createdAt: new Date(),
@@ -135,13 +124,12 @@ describe.skipIf(!supported)("managed preview over the local carrier", () => {
   let dir = "";
   let cert = "";
   let upstream: ChildProcess;
-  let bystander: ChildProcess;
   let upstreamPort = 0;
   let served: { close(): void };
   let session: LocalRunnerSession;
   let auth: PreviewSessionAuth;
   let manager: PreviewProxyManager;
-  const leases = memoryLeases();
+  const previews = memoryPreviews();
   /** Sessions the proxy asked the runner to connect for. */
   const dialed: string[] = [];
   const live = new Set<string>();
@@ -174,14 +162,10 @@ describe.skipIf(!supported)("managed preview over the local carrier", () => {
     cert = readFileSync(join(dir, "cert.pem"), "utf8");
     const key = readFileSync(join(dir, "key.pem"), "utf8");
 
-    // The dev server is its own process: the runner's ownership check walks
-    // from the listening socket's process up to the session's roots.
+    // The dev server is its own process, outside any agent session.
     upstream = spawn(process.execPath, [fixture], {
       env: { ...process.env, DECOY_PORT: "1" },
       stdio: ["ignore", "pipe", "inherit"],
-    });
-    bystander = spawn(process.execPath, ["-e", "setInterval(() => {}, 1e6)"], {
-      stdio: "ignore",
     });
     upstreamPort = await new Promise<number>((resolve, reject) => {
       let buffered = "";
@@ -211,17 +195,7 @@ describe.skipIf(!supported)("managed preview over the local carrier", () => {
 
     const socketPath = join(dir, "runner.sock");
     const nonce = randomUUID();
-    const service = new PortService({
-      ownership: platformPortOwnership(),
-      sessionProcesses: async (handle) => {
-        const id = sessionToWire(handle);
-        if (id === AGENT) return { roots: [upstream.pid!] };
-        // Another live session, whose process tree does not hold the target.
-        if (id === STRANGER) return { roots: [bystander.pid!] };
-        return null;
-      },
-      deniedPorts: () => [],
-    });
+    const service = new PortService({});
     served = await serveSocket(
       socketPath,
       nonce,
@@ -248,12 +222,9 @@ describe.skipIf(!supported)("managed preview over the local carrier", () => {
       validate: async (token) =>
         live.has(token) ? { expiresAt: new Date(Date.now() + 60_000) } : null,
     });
-    const directory = runnerDirectory({
-      child: () => session as never,
-      internalPorts: () => manager.activePorts(),
-    });
+    const directory = runnerDirectory({ child: () => session as never });
     manager = new PreviewProxyManager({
-      leases: leases.store,
+      previews: previews.store,
       ports,
       connector: {
         connectPort: (runnerId, input, signal) => {
@@ -275,7 +246,6 @@ describe.skipIf(!supported)("managed preview over the local carrier", () => {
     session?.close?.();
     served?.close();
     upstream?.kill("SIGTERM");
-    bystander?.kill("SIGTERM");
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -289,7 +259,7 @@ describe.skipIf(!supported)("managed preview over the local carrier", () => {
   };
 
   async function wake(id: string, agentId: string) {
-    leases.add(id, agentId, upstreamPort);
+    previews.add(id, agentId, upstreamPort);
     return (
       await manager.ensure({
         id,
@@ -345,7 +315,7 @@ describe.skipIf(!supported)("managed preview over the local carrier", () => {
     return (await direct.json()) as Stats;
   };
 
-  it("keeps the browser connection alive, pins the lease and forwards no cookie", async () => {
+  it("keeps the browser connection alive and forwards no cookie", async () => {
     const port = await wake("prv_tunnel_http1", AGENT);
     const { cookie } = login();
     const agent = new https.Agent({ keepAlive: true, maxSockets: 1 });
@@ -366,10 +336,6 @@ describe.skipIf(!supported)("managed preview over the local carrier", () => {
     } finally {
       agent.destroy();
     }
-    // The runner reported the dev server's own process as the listener.
-    expect(leases.records.get("prv_tunnel_http1")!.lease?.pid).toBe(
-      upstream.pid
-    );
     const seen = (await stats()).seen.filter((s) => s.url.startsWith("/hello"));
     expect(seen).toHaveLength(2);
     expect(seen.every((s) => s.cookie === null)).toBe(true);
@@ -386,19 +352,12 @@ describe.skipIf(!supported)("managed preview over the local carrier", () => {
     expect((await stats()).requests).toBe(before + 1);
   });
 
-  it("is refused by the runner when the session does not own the port", async () => {
-    const port = await wake("prv_tunnel_other", STRANGER);
+  it("serves another agent's preview of the same server", async () => {
+    const port = await wake("prv_tunnel_other", OTHER_AGENT);
     const { cookie } = login();
-    const before = (await stats()).requests;
-    const asked = dialed.filter((id) => id === STRANGER).length;
     const reply = await get(port, "/hello", cookie);
-    // The runner's refusal, not an earlier auth or host gate.
-    expect(reply.status).toBe(502);
-    expect(dialed.filter((id) => id === STRANGER).length).toBeGreaterThan(
-      asked
-    );
-    expect((await stats()).requests).toBe(before + 1);
-    expect(leases.records.get("prv_tunnel_other")!.lease).toBeNull();
+    expect(reply.status).toBe(200);
+    expect(dialed).toContain(OTHER_AGENT);
   });
 
   it("carries vite-hmr WebSocket frames both ways without cookies", async () => {

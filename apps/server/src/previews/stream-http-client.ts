@@ -32,14 +32,9 @@ import {
   type HeaderList,
 } from "./http1.js";
 
-export interface StreamLease {
-  pid: number;
-  startTime: string;
-}
-
 export type ConnectStream = (
   signal?: AbortSignal
-) => Promise<{ stream: Duplex; lease: StreamLease }>;
+) => Promise<{ stream: Duplex }>;
 
 export class StreamHttpError extends Error {
   constructor(
@@ -95,7 +90,6 @@ export interface UpstreamResponse {
   /** Exact decoded length when the upstream declared one. */
   bodyLength: number | null;
   sse: boolean;
-  lease: StreamLease;
 }
 
 export interface UpstreamUpgrade {
@@ -106,7 +100,6 @@ export interface UpstreamUpgrade {
   stream: Duplex;
   /** Bytes the upstream sent right after the 101 head. */
   head: Buffer;
-  lease: StreamLease;
 }
 
 type Kind = "http" | "sse" | "ws";
@@ -114,7 +107,6 @@ type Kind = "http" | "sse" | "ws";
 interface Connection {
   id: number;
   stream: Duplex;
-  lease: StreamLease;
   reader: ByteReader;
   kind: Kind;
   idleTimer: NodeJS.Timeout | null;
@@ -482,7 +474,6 @@ export class StreamHttpClient {
               ? 0
               : null,
       sse,
-      lease: conn.lease,
     };
   }
 
@@ -536,7 +527,6 @@ export class StreamHttpClient {
         headers: head.headers,
         stream: conn.stream,
         head: rest,
-        lease: conn.lease,
       };
     }
     let framing: BodyFraming;
@@ -570,7 +560,6 @@ export class StreamHttpClient {
             ? 0
             : null,
       sse: false,
-      lease: conn.lease,
     };
   }
 
@@ -728,7 +717,7 @@ export class StreamHttpClient {
     const forwardAbort = () => dial.abort(signal?.reason);
     if (signal?.aborted) forwardAbort();
     else signal?.addEventListener("abort", forwardAbort, { once: true });
-    let opened: { stream: Duplex; lease: StreamLease };
+    let opened: { stream: Duplex };
     try {
       opened = await this.connectStream(dial.signal);
     } catch (error) {
@@ -749,7 +738,6 @@ export class StreamHttpClient {
     const conn: Connection = {
       id: this.nextId++,
       stream: opened.stream,
-      lease: opened.lease,
       reader: new ByteReader(opened.stream),
       kind,
       idleTimer: null,

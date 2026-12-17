@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Duplex, duplexPair } from "node:stream";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import {
-  canonicalLoopbackHost,
+  canonicalPortHost,
   openCallerPortStream,
   parsePortPreface,
   portFrame,
@@ -318,35 +318,43 @@ describe("carrier lifecycle", () => {
 describe("destinations", () => {
   it.each([
     ["localhost", "127.0.0.1"],
+    ["LOCALHOST", "127.0.0.1"],
+    ["localhost.", "127.0.0.1"],
     ["127.0.0.1", "127.0.0.1"],
-    ["127.1.2.3", "127.1.2.3"],
+    ["192.168.1.50", "192.168.1.50"],
+    ["0.0.0.0", "0.0.0.0"],
     ["::1", "::1"],
     ["[::1]", "::1"],
     ["0:0:0:0:0:0:0:1", "::1"],
-    ["::ffff:127.0.0.1", "127.0.0.1"],
-    ["::ffff:7f00:2", "127.0.0.2"],
-    ["LOCALHOST", "127.0.0.1"],
+    ["fd00::0:1", "fd00::1"],
+    ["fe80::1%eth0", "fe80::1%eth0"],
+    ["Ubu.Local", "ubu.local"],
+    ["web_1", "web_1"],
+    ["example.com.", "example.com"],
   ])("accepts %s as %s", (host, canonical) => {
-    expect(canonicalLoopbackHost(host)).toBe(canonical);
+    expect(canonicalPortHost(host)).toBe(canonical);
   });
 
   it.each([
-    "0.0.0.0",
-    "::",
-    "169.254.169.254",
-    "fe80::1",
-    "fe80::1%lo0",
-    "::1%lo",
-    "10.0.0.1",
-    "192.168.1.1",
-    "::ffff:10.0.0.1",
-    "example.com",
-    "localhost.",
-    "127.0.0.1.nip.io",
     "",
-    "2130706433",
+    "  ",
+    "http://example.com",
+    "example.com:80",
+    "example.com/path",
+    "a b",
+    "-leading.example",
+    "trailing-.example",
+    "double..dot",
+    "x".repeat(254),
+    "[::1",
+    "fe80::1%",
+    "fe80::1%a%b",
   ])("refuses %s", (host) => {
-    expect(canonicalLoopbackHost(host)).toBeNull();
+    expect(canonicalPortHost(host)).toBeNull();
+  });
+
+  it("refuses a non-string", () => {
+    expect(canonicalPortHost(8080)).toBeNull();
   });
 });
 

@@ -57,7 +57,6 @@ import { PreviewSessionAuth } from "./previews/session-auth.js";
 import { PreviewProxyManager } from "./previews/proxy-manager.js";
 import { PreviewService } from "./previews/service.js";
 import {
-  localDatabasePort,
   previewAllowedHostnames,
   previewListenHosts,
 } from "./previews/network.js";
@@ -325,25 +324,12 @@ const { directory: appRunners, management: runnerManagement } =
     {
       child: () => runnerLifecycle.connection(),
       snapshots: runnerSnapshots,
-      // A preview on the built-in runner may never reach this controller.
-      internalPorts: () => dispatchInternalPorts(),
     }
   );
 /** Managed previews: lazily bound proxy listeners over the runner tunnel. */
 const previewStore = new PreviewStore(pool);
 let previewProxy: PreviewProxyManager | null = null;
 let previewService: PreviewService | null = null;
-function dispatchInternalPorts(): number[] {
-  const ports = [config.port];
-  const runnerPort = runnerManagement?.listenerPort();
-  if (runnerPort) ports.push(runnerPort);
-  if (process.env.DISPATCH_RUNNER_PORT)
-    ports.push(Number(process.env.DISPATCH_RUNNER_PORT));
-  const databasePort = localDatabasePort(config.databaseUrl);
-  if (databasePort) ports.push(databasePort);
-  ports.push(...(previewProxy?.activePorts() ?? []));
-  return ports.filter((port) => Number.isInteger(port) && port > 0);
-}
 // Revoking a runner closes the previews on it.
 if (runnerManagement) {
   const revoke = runnerManagement.revoke;
@@ -1279,7 +1265,7 @@ async function registerRoutes() {
     cookieSecret,
   });
   previewProxy = new PreviewProxyManager({
-    leases: previewStore,
+    previews: previewStore,
     ports: previewStore,
     // One facade for built-in and enrolled runners alike.
     connector: {

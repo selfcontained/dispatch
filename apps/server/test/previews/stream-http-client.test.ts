@@ -49,7 +49,7 @@ function harness(
       }
     });
     server.on("error", () => {});
-    return { stream: client, lease: { pid: 42, startTime: "boot" } };
+    return { stream: client };
   };
   const client = new StreamHttpClient({ connectStream: connect, ...options });
   return {

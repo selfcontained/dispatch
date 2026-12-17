@@ -12,8 +12,6 @@
  *   2. Host, Fetch Metadata and service-worker policy (preview-forwarder).
  *   3. Explicit browser session auth; the connection is tagged with the
  *      credential so logout or expiry cuts it, WebSockets and SSE included.
- *   4. The first dial pins the listener's lease atomically before any byte
- *      is forwarded; every later dial must match it.
  */
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import type { Duplex } from "node:stream";
@@ -26,16 +24,8 @@ import {
 import { canonicalHostnames, type PreviewTarget } from "./header-hygiene.js";
 import { headerValues } from "./http1.js";
 import { createPreviewForwarder } from "./preview-forwarder.js";
-import type {
-  PortQuarantineStore,
-  PreviewLease,
-  PreviewLeaseStore,
-} from "./store.js";
-import {
-  StreamHttpClient,
-  StreamHttpError,
-  type StreamLease,
-} from "./stream-http-client.js";
+import type { PortQuarantineStore, PreviewRecordStore } from "./store.js";
+import { StreamHttpClient, StreamHttpError } from "./stream-http-client.js";
 import type { PreviewAuthResult, PreviewAuthHeaders } from "./session-auth.js";
 
 /** How long the canonical allowed-host set is reused (interfaces can change). */
@@ -45,14 +35,9 @@ const HOSTNAME_CACHE_MS = 5_000;
 export type PreviewPortConnector = {
   connectPort(
     runnerId: string,
-    input: {
-      sessionId: string;
-      host: string;
-      port: number;
-      expectedLease?: PreviewLease | null;
-    },
+    input: { sessionId: string; host: string; port: number },
     signal?: AbortSignal
-  ): Promise<{ stream: Duplex; lease: PreviewLease }>;
+  ): Promise<{ stream: Duplex }>;
 };
 
 export type PreviewProxyAuth = {
@@ -74,7 +59,7 @@ export type ProxyPreview = {
 };
 
 export type PreviewProxyOptions = {
-  leases: PreviewLeaseStore;
+  previews: PreviewRecordStore;
   ports: PortQuarantineStore;
   connector: PreviewPortConnector;
   auth: PreviewProxyAuth;
@@ -166,15 +151,9 @@ function deny(status: number): Denial {
   };
 }
 
-function sameLease(a: StreamLease, b: StreamLease): boolean {
-  return a.pid === b.pid && a.startTime === b.startTime;
-}
-
 export class PreviewProxyManager {
   private readonly options: PreviewProxyOptions;
   private readonly entries = new Map<string, Entry>();
-  /** In-process single-flight gate for a preview's first (pinning) dial. */
-  private readonly firstDials = new Map<string, Promise<unknown>>();
   private readonly runnerStreams = new Map<string, number>();
   private readonly learnedHostnames = new Set<string>();
   /**
@@ -201,13 +180,6 @@ export class PreviewProxyManager {
 
   get secure(): boolean {
     return this.tls !== null;
-  }
-
-  /** Ports currently bound (active or tombstoned): internal endpoints. */
-  activePorts(): number[] {
-    return [...this.entries.values()]
-      .filter((entry) => entry.port > 0 && entry.state !== "closed")
-      .map((entry) => entry.port);
   }
 
   /** Remember a hostname an authenticated browser reached Dispatch by. */
@@ -358,7 +330,7 @@ export class PreviewProxyManager {
       }
       // A close that committed before this entry existed (e.g. during the
       // wake's probe) never saw it: re-read the preview before serving.
-      const current = await this.options.leases
+      const current = await this.options.previews
         .get(entry.preview.id)
         .catch(() => null);
       if (
@@ -418,15 +390,11 @@ export class PreviewProxyManager {
     });
   }
 
-  /**
-   * One data stream to the preview's target through its runner. The first
-   * dial of a preview (no pinned lease) is single-flight and pins the lease
-   * before returning; later dials require it.
-   */
+  /** One data stream to an open preview's target through its runner. */
   async dial(
     preview: ProxyPreview,
     signal?: AbortSignal
-  ): Promise<{ stream: Duplex; lease: StreamLease }> {
+  ): Promise<{ stream: Duplex }> {
     const runnerId = preview.runnerId;
     const max = this.options.maxRunnerStreams ?? 48;
     const inUse = this.runnerStreams.get(runnerId) ?? 0;
@@ -447,7 +415,7 @@ export class PreviewProxyManager {
       else this.runnerStreams.set(runnerId, now);
     };
     try {
-      const connection = await this.dialPinned(preview, signal);
+      const connection = await this.dialOpen(preview, signal);
       connection.stream.once("close", release);
       if (connection.stream.destroyed) release();
       return connection;
@@ -457,73 +425,21 @@ export class PreviewProxyManager {
     }
   }
 
-  private async dialPinned(
+  private async dialOpen(
     preview: ProxyPreview,
     signal?: AbortSignal
-  ): Promise<{ stream: Duplex; lease: StreamLease }> {
-    let record = await this.options.leases.get(preview.id);
+  ): Promise<{ stream: Duplex }> {
+    const record = await this.options.previews.get(preview.id);
     if (!record || record.status !== "open")
       throw new PreviewProxyError("closed", "Preview is closed.");
-    if (!record.lease) {
-      const gate = this.firstDials.get(preview.id);
-      if (gate) {
-        await gate.catch(() => {});
-        record = await this.options.leases.get(preview.id);
-        if (!record || record.status !== "open")
-          throw new PreviewProxyError("closed", "Preview is closed.");
-      }
-    }
-    const input = {
-      sessionId: preview.agentId,
-      host: preview.host,
-      port: preview.port,
-    };
-    if (record.lease)
-      return this.options.connector.connectPort(
-        preview.runnerId,
-        { ...input, expectedLease: record.lease },
-        signal
-      );
-    const first = (async () => {
-      const connection = await this.options.connector.connectPort(
-        preview.runnerId,
-        { ...input, expectedLease: null },
-        signal
-      );
-      let pinned: PreviewLease | null;
-      try {
-        pinned = await this.options.leases.pinLease(
-          preview.id,
-          connection.lease
-        );
-      } catch (error) {
-        connection.stream.destroy();
-        throw error;
-      }
-      if (!pinned) {
-        connection.stream.destroy();
-        throw new PreviewProxyError("closed", "Preview closed while dialing.");
-      }
-      if (!sameLease(pinned, connection.lease)) {
-        // Another open pinned a different listener first: never forward.
-        connection.stream.destroy();
-        throw new PreviewProxyError(
-          "blocked",
-          "The preview's listener changed; reopen the preview."
-        );
-      }
-      return connection;
-    })();
-    this.firstDials.set(preview.id, first);
-    try {
-      return await first;
-    } finally {
-      if (this.firstDials.get(preview.id) === first)
-        this.firstDials.delete(preview.id);
-    }
+    return this.options.connector.connectPort(
+      preview.runnerId,
+      { sessionId: preview.agentId, host: preview.host, port: preview.port },
+      signal
+    );
   }
 
-  /** Dial once (pinning on first use) and hang up: is the target reachable? */
+  /** Dial once and hang up: is the target reachable? */
   async probe(preview: ProxyPreview, signal?: AbortSignal): Promise<void> {
     const { stream } = await this.dial(preview, signal);
     stream.destroy();

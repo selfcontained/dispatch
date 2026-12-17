@@ -104,8 +104,6 @@ const execOptions = {
 /** A program and its leading arguments. */
 const program = object({ path: string, args: optional(array(string)) });
 const engineEvent = union(engineProgress, engineComplete);
-/** The process that owns a listening socket, by pid and kernel start time. */
-const processLease = object({ pid: integer, startTime: string });
 const loginOp = <
   const R extends typeof repeatSafe | typeof none | ReturnType<typeof key>,
 >(
@@ -1067,9 +1065,9 @@ export const operations = {
 
   /* Ports (optional `previewTunnel` capability) */
   /**
-   * Grant one byte stream to a loopback listener owned by the session's
-   * processes. The caller presents `token` on a separate data carrier; the
-   * grant expires unused after 15 seconds and is consumed once.
+   * Grant one byte stream to `host:port` as the runner reaches it. The
+   * caller presents `token` on a separate data carrier; the grant expires
+   * unused after 15 seconds and is consumed once.
    */
   "port.connect": op({
     scope: "session",
@@ -1078,14 +1076,12 @@ export const operations = {
       ...session,
       /** Opaque, single-use; never logged. */
       token: string,
-      /** A numeric loopback literal (`localhost` is read as 127.0.0.1). */
+      /** An IP literal or host name, dialed from the runner. */
       host: string,
       port: integer,
-      /** The listener this caller pinned earlier; refused if it changed. */
-      expectedLease: optional(nullable(processLease)),
     }),
-    response: object({ accepted: literal(true), lease: processLease }),
-    errors: ["forbidden", "busy", "unsupported", "not_found"],
+    response: object({ accepted: literal(true) }),
+    errors: ["busy", "unsupported", "not_found"],
     retry: none,
     timeout: "default",
     capability: "previewTunnel",

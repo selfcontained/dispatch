@@ -54,10 +54,6 @@ import { githubHandlers } from "../core/github.js";
 import { engineHandlers } from "../core/engines.js";
 import type { Platform } from "../platform/types.js";
 import { PortService } from "../core/ports/service.js";
-import {
-  platformPortOwnership,
-  type PortOwnership,
-} from "../core/ports/ownership.js";
 import { PORT_FRAME_VERSION } from "@dispatch/runner-client/transport/port-stream";
 
 export type Build = { version: string; revision?: string };
@@ -141,8 +137,6 @@ export async function runLocalRunner(
         | ((origin: () => Promise<string>) => PosixHostEntry);
       createSessions?: SessionCoreFactory;
     };
-    /** How socket owners are read; the platform's own by default. */
-    portOwnership?: PortOwnership;
   } = {}
 ): Promise<void> {
   let start: LauncherStart | undefined;
@@ -375,18 +369,7 @@ export async function runLocalRunner(
     }
   );
   toolsEndpoint.start();
-  const ports = sessions
-    ? new PortService({
-        ownership: options.portOwnership ?? platformPortOwnership(),
-        sessionProcesses: (session) => sessions.sessionProcesses(session),
-        // The runner's own agent tools endpoint, wherever it is now.
-        deniedPorts: () => {
-          const origin = mcpEndpoint?.origin;
-          return origin ? [Number(new URL(origin).port)] : [];
-        },
-        log,
-      })
-    : undefined;
+  const ports = sessions ? new PortService({ log }) : undefined;
   const socket = await serveSocket(
     socketPath,
     message.nonce,

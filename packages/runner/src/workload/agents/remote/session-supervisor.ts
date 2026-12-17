@@ -1356,18 +1356,6 @@ export async function createSessionSupervisor(
       );
       return { sessions: sessions.filter((session) => session !== null) };
     },
-    /** A bound, live session's host and its inherited marker, for port grants. */
-    async sessionProcesses(session: SessionHandle) {
-      try {
-        const key = runnerStorageKey(sessionToWire(session));
-        if (!(await bound(key))) return null;
-        const identity = await readIdentity(key);
-        if (!identity || !core.isAlive(identity)) return null;
-        return { roots: [identity.pid], marker: identity.marker };
-      } catch {
-        return null;
-      }
-    },
     async sampleSessions(
       sessions: SessionHandle[]
     ): Promise<Res<"session.sample">> {

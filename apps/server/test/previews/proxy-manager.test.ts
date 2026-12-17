@@ -2,22 +2,21 @@ import http from "node:http";
 import net from "node:net";
 import type { Duplex } from "node:stream";
 import { afterEach, beforeAll, afterAll, describe, expect, it } from "vitest";
+import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import {
   PreviewProxyError,
   PreviewProxyManager,
+  wakeFailureOf,
   type PreviewPortConnector,
   type PreviewProxyAuth,
   type ProxyPreview,
 } from "../../src/previews/proxy-manager.js";
 import type {
   PortQuarantineStore,
-  PreviewLease,
-  PreviewLeaseStore,
   PreviewRecord,
+  PreviewRecordStore,
 } from "../../src/previews/store.js";
 import { StreamHttpError } from "../../src/previews/stream-http-client.js";
-
-const LEASE: PreviewLease = { pid: 4242, startTime: "100" };
 
 let upstream: http.Server;
 let upstreamPort: number;
@@ -38,7 +37,7 @@ afterAll(async () => {
   await new Promise((resolve) => upstream.close(resolve));
 });
 
-function memoryLeases(initial: Partial<PreviewRecord> = {}) {
+function memoryPreviews(initial: Partial<PreviewRecord> = {}) {
   const records = new Map<string, PreviewRecord>();
   const add = (id: string, extra: Partial<PreviewRecord> = {}) =>
     records.set(id, {
@@ -51,7 +50,6 @@ function memoryLeases(initial: Partial<PreviewRecord> = {}) {
       path: "/",
       title: id,
       status: "open",
-      lease: null,
       postRequestId: null,
       postedBlockId: null,
       createdAt: new Date(),
@@ -60,28 +58,13 @@ function memoryLeases(initial: Partial<PreviewRecord> = {}) {
       ...initial,
       ...extra,
     });
-  let pinOverride: PreviewLease | null = null;
-  const store: PreviewLeaseStore = {
+  const store: PreviewRecordStore = {
     async get(id) {
       const record = records.get(id);
       return record ? { ...record } : null;
     },
-    async pinLease(id, lease) {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      const record = records.get(id);
-      if (!record || record.status !== "open") return null;
-      if (!record.lease) record.lease = pinOverride ?? lease;
-      return record.lease;
-    },
   };
-  return {
-    store,
-    add,
-    records,
-    pinAs: (lease: PreviewLease) => {
-      pinOverride = lease;
-    },
-  };
+  return { store, add, records };
 }
 
 function memoryPorts(quarantined: Set<number> = new Set()) {
@@ -123,19 +106,19 @@ function memoryPorts(quarantined: Set<number> = new Set()) {
   };
 }
 
-/** Stand-in tunnel: dials the real upstream and reports a fixed lease. */
-function fakeConnector(lease: PreviewLease = LEASE) {
-  const calls: Array<{ expected: PreviewLease | null | undefined }> = [];
+/** Stand-in tunnel: dials the real upstream. */
+function fakeConnector() {
+  const calls: Array<{ host: string; port: number }> = [];
   const connector: PreviewPortConnector = {
     async connectPort(_runnerId, input) {
-      calls.push({ expected: input.expectedLease });
+      calls.push({ host: input.host, port: input.port });
       await new Promise((resolve) => setTimeout(resolve, 10));
       const socket = net.connect(input.port, input.host);
       await new Promise<void>((resolve, reject) => {
         socket.once("connect", resolve);
         socket.once("error", reject);
       });
-      return { stream: socket as Duplex, lease };
+      return { stream: socket as Duplex };
     },
   };
   return { connector, calls };
@@ -175,7 +158,7 @@ afterEach(async () => {
 
 function make(
   options: {
-    leases?: ReturnType<typeof memoryLeases>;
+    previews?: ReturnType<typeof memoryPreviews>;
     ports?: ReturnType<typeof memoryPorts>;
     connector?: PreviewPortConnector;
     maxListeners?: number;
@@ -185,12 +168,12 @@ function make(
     allowedHostnames?: () => readonly string[];
   } = {}
 ) {
-  const leases = options.leases ?? memoryLeases();
+  const previews = options.previews ?? memoryPreviews();
   const ports = options.ports ?? memoryPorts();
   const connector = options.connector ?? fakeConnector().connector;
   const auth = fakeAuth();
   const manager = new PreviewProxyManager({
-    leases: leases.store,
+    previews: previews.store,
     ports: ports.store,
     connector,
     auth: auth.auth,
@@ -205,7 +188,7 @@ function make(
     drainTimeoutMs: 200,
   });
   managers.push(manager);
-  return { manager, leases, ports, auth };
+  return { manager, previews, ports, auth };
 }
 
 const preview = (id: string): ProxyPreview => ({
@@ -247,6 +230,22 @@ function get(
   });
 }
 
+describe("wakeFailureOf", () => {
+  it.each([
+    // The runner dialed and nothing answered: the dev server, not the runner.
+    ["not_found", "unreachable"],
+    ["timeout", "unreachable"],
+    ["unavailable", "runner_offline"],
+    ["fenced", "runner_offline"],
+    ["unsupported", "runner_upgrade_required"],
+    ["forbidden", "blocked"],
+  ] as const)("maps %s to %s", (code, reason) => {
+    expect(wakeFailureOf(new RunnerCallError({ code, message: "x" }))).toBe(
+      reason
+    );
+  });
+});
+
 describe("PreviewProxyManager", () => {
   it("reuses the canonical allowed hosts briefly and relearns at once", async () => {
     let builds = 0;
@@ -270,52 +269,34 @@ describe("PreviewProxyManager", () => {
     expect(builds).toBe(3);
   });
 
-  it("pins the first lease once across concurrent first dials", async () => {
-    const leases = memoryLeases();
-    leases.add("prv_pinning");
+  it("dials every connection straight through, and never a closed preview", async () => {
+    const previews = memoryPreviews();
+    previews.add("prv_open");
     const tunnel = fakeConnector();
-    const { manager } = make({ leases, connector: tunnel.connector });
+    const { manager } = make({ previews, connector: tunnel.connector });
     const connections = await Promise.all(
-      Array.from({ length: 5 }, () => manager.dial(preview("prv_pinning")))
+      Array.from({ length: 5 }, () => manager.dial(preview("prv_open")))
     );
-    // One unpinned dial; the rest waited on the gate and required its lease.
-    expect(tunnel.calls.filter((c) => !c.expected)).toHaveLength(1);
-    expect(tunnel.calls.filter((c) => c.expected)).toHaveLength(4);
-    expect(
-      tunnel.calls.every((c) => !c.expected || c.expected.pid === 4242)
-    ).toBe(true);
-    expect(leases.records.get("prv_pinning")?.lease).toEqual(LEASE);
+    expect(tunnel.calls).toHaveLength(5);
     for (const c of connections) c.stream.destroy();
-  });
-
-  it("destroys the stream when another lease was pinned or the preview closed", async () => {
-    const leases = memoryLeases();
-    leases.add("prv_raced");
-    leases.pinAs({ pid: 1, startTime: "other" });
-    const { manager } = make({ leases });
-    await expect(manager.dial(preview("prv_raced"))).rejects.toMatchObject({
-      reason: "blocked",
-    });
-    leases.add("prv_closed", { status: "closed" });
-    const tunnel = fakeConnector();
-    const second = make({ leases, connector: tunnel.connector });
-    await expect(
-      second.manager.dial(preview("prv_closed"))
-    ).rejects.toBeInstanceOf(PreviewProxyError);
-    expect(tunnel.calls).toHaveLength(0);
+    previews.add("prv_closed", { status: "closed" });
+    await expect(manager.dial(preview("prv_closed"))).rejects.toBeInstanceOf(
+      PreviewProxyError
+    );
+    expect(tunnel.calls).toHaveLength(5);
   });
 
   it("skips quarantined ports and records the port before serving", async () => {
-    const leases = memoryLeases();
-    leases.add("prv_ports");
+    const previews = memoryPreviews();
+    previews.add("prv_ports");
     const ports = memoryPorts();
     ports.refuse(2);
-    const { manager } = make({ leases, ports });
+    const { manager } = make({ previews, ports });
     const { port } = await manager.ensure(preview("prv_ports"));
     expect(ports.claims).toHaveLength(3);
     expect(ports.quarantined.has(port)).toBe(false);
     expect(ports.active.has(port)).toBe(true);
-    expect(manager.activePorts()).toEqual([port]);
+    expect(manager.stats().listeners).toBe(1);
     // Concurrent wakes share one listener.
     const again = await Promise.all([
       manager.ensure(preview("prv_ports")),
@@ -324,14 +305,13 @@ describe("PreviewProxyManager", () => {
     expect(again.map((r) => r.port)).toEqual([port, port]);
     await manager.close("prv_ports");
     expect(ports.released).toEqual([port]);
-    expect(manager.activePorts()).toEqual([]);
   });
 
   it("shares one bind across concurrent cold wakes", async () => {
-    const leases = memoryLeases();
-    leases.add("prv_cold");
+    const previews = memoryPreviews();
+    previews.add("prv_cold");
     const ports = memoryPorts();
-    const { manager } = make({ leases, ports });
+    const { manager } = make({ previews, ports });
     const results = await Promise.all([
       manager.ensure(preview("prv_cold")),
       manager.ensure(preview("prv_cold")),
@@ -345,23 +325,22 @@ describe("PreviewProxyManager", () => {
   });
 
   it("never serves a preview that closed before its bind finished", async () => {
-    const leases = memoryLeases();
+    const previews = memoryPreviews();
     // Closed in the store (e.g. during the wake's probe) before ensure ran.
-    leases.add("prv_closed_early", { status: "closed" });
+    previews.add("prv_closed_early", { status: "closed" });
     const ports = memoryPorts();
-    const { manager } = make({ leases, ports });
+    const { manager } = make({ previews, ports });
     await expect(
       manager.ensure(preview("prv_closed_early"))
     ).rejects.toMatchObject({ reason: "closed" });
-    expect(manager.activePorts()).toEqual([]);
     expect(ports.active.size).toBe(0);
   });
 
   it("serves authenticated requests, strips cookies both ways, and keeps connections alive", async () => {
-    const leases = memoryLeases();
-    leases.add("prv_http");
+    const previews = memoryPreviews();
+    previews.add("prv_http");
     const tunnel = fakeConnector();
-    const { manager } = make({ leases, connector: tunnel.connector });
+    const { manager } = make({ previews, connector: tunnel.connector });
     const { port } = await manager.ensure(preview("prv_http"));
     expect((await get(port)).status).toBe(401);
     const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
@@ -383,9 +362,9 @@ describe("PreviewProxyManager", () => {
   });
 
   it("cuts connections of an invalidated session at once", async () => {
-    const leases = memoryLeases();
-    leases.add("prv_cut");
-    const { manager, auth } = make({ leases });
+    const previews = memoryPreviews();
+    previews.add("prv_cut");
+    const { manager, auth } = make({ previews });
     const { port } = await manager.ensure(preview("prv_cut"));
     const socket = net.connect(port, "127.0.0.1");
     await new Promise((resolve) => socket.once("connect", resolve));
@@ -400,9 +379,9 @@ describe("PreviewProxyManager", () => {
   });
 
   it("drops long-lived connections whose session no longer validates", async () => {
-    const leases = memoryLeases();
-    leases.add("prv_recheck");
-    const { manager, auth } = make({ leases, recheckIntervalMs: 20 });
+    const previews = memoryPreviews();
+    previews.add("prv_recheck");
+    const { manager, auth } = make({ previews, recheckIntervalMs: 20 });
     const { port } = await manager.ensure(preview("prv_recheck"));
     const socket = net.connect(port, "127.0.0.1");
     await new Promise((resolve) => socket.once("connect", resolve));
@@ -416,10 +395,10 @@ describe("PreviewProxyManager", () => {
   });
 
   it("serves a short tombstone after an explicit close, then releases the port", async () => {
-    const leases = memoryLeases();
-    leases.add("prv_tomb");
+    const previews = memoryPreviews();
+    previews.add("prv_tomb");
     const ports = memoryPorts();
-    const { manager } = make({ leases, ports, tombstoneMs: 150 });
+    const { manager } = make({ previews, ports, tombstoneMs: 150 });
     const { port } = await manager.ensure(preview("prv_tomb"));
     await manager.close("prv_tomb", { tombstone: true });
     const gone = await get(port, { cookie: "s=good" });
@@ -434,10 +413,10 @@ describe("PreviewProxyManager", () => {
   });
 
   it("evicts tombstones, then idle listeners, and keeps panes that are open", async () => {
-    const leases = memoryLeases();
-    for (const id of ["prv_one", "prv_two", "prv_three"]) leases.add(id);
+    const previews = memoryPreviews();
+    for (const id of ["prv_one", "prv_two", "prv_three"]) previews.add(id);
     const ports = memoryPorts();
-    const { manager } = make({ leases, ports, maxListeners: 2 });
+    const { manager } = make({ previews, ports, maxListeners: 2 });
     const one = await manager.ensure(preview("prv_one"));
     await manager.ensure(preview("prv_two"));
     // prv_one has an open pane (a live connection).
@@ -459,9 +438,9 @@ describe("PreviewProxyManager", () => {
   });
 
   it("caps data streams per runner", async () => {
-    const leases = memoryLeases({ lease: LEASE });
-    leases.add("prv_cap");
-    const { manager } = make({ leases, maxRunnerStreams: 1 });
+    const previews = memoryPreviews();
+    previews.add("prv_cap");
+    const { manager } = make({ previews, maxRunnerStreams: 1 });
     const held = await manager.dial(preview("prv_cap"));
     await expect(manager.dial(preview("prv_cap"))).rejects.toBeInstanceOf(
       StreamHttpError

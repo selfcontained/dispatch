@@ -25,7 +25,7 @@ own dev stack.
    listener on the Dispatch host, and returns or redirects to its `frameUrl`:
    `<scheme>://<the host the browser used for Dispatch>:<proxy port><path>`.
 4. **Proxy.** Each browser connection to the proxy port becomes a
-   `port.connect` stream to the runner, which dials the target on loopback.
+   `port.connect` stream to the runner, which dials the target host and port.
    Remote runners dial out to Dispatch for these streams; they never open an
    inbound port.
 5. **Close.** `close_preview({ previewId })`, archiving or deleting the agent,
@@ -44,14 +44,10 @@ A preview works when the dev server:
 
 - speaks **HTTP/1.1, with WebSocket upgrades** (HMR, live reload and SSE
   included);
-- listens on **loopback** on the agent's runner: `127.0.0.1` by default, or
-  `::1` (`host: "localhost"` is treated as `127.0.0.1`);
-- was **started by the agent's own session**: the runner checks that the
-  listening socket belongs to the session's process tree, and pins that
-  process. Its workers in the session may take its connections (`gunicorn`,
-  Node `cluster`, `uvicorn --reload`). If the server is
-  replaced (a restart or a watch-mode reload), the preview shows blocked until
-  the agent calls `open_preview` for that port again;
+- is **reachable from the agent's runner**: `127.0.0.1` by default
+  (`localhost` is treated as `127.0.0.1`), or the IP address or host name the
+  agent passes as `host` when the server listens on a specific interface. A
+  restarted server needs no new `open_preview`;
 - **works without browser cookies**;
 - uses **relative asset and API paths**, or builds absolute ones from the
   forwarded `Host`/`Origin`;
@@ -60,17 +56,15 @@ A preview works when the dev server:
 
 ## Not supported in v1
 
-| Not supported                                                | Why                                                                                                                                                                         |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Untrusted third-party apps                                   | Every preview shares the Dispatch hostname, and browsers do not isolate `document.cookie` by port. Storage on a reused port can outlive a preview.                          |
-| Apps that need cookies                                       | Dispatch forwards no cookies in either direction: `Cookie` is removed upstream, and `Set-Cookie`, `Clear-Site-Data` and `Strict-Transport-Security` are removed downstream. |
-| HTTPS dev servers                                            | The runner dials plain TCP. Serve the dev server over HTTP on loopback; Dispatch provides TLS to the browser when it has TLS itself.                                        |
-| Hardcoded `http://localhost:<port>` URLs                     | The browser is not on the runner. Those requests go to the viewer's own machine.                                                                                            |
-| HMR clients pinned to a fixed origin or port                 | The page is served from the proxy origin. Configure the client to use the page's own host, or disable the fixed origin.                                                     |
-| `X-Frame-Options: DENY` or a restrictive `frame-ancestors`   | Dispatch never weakens framing policies. Use **Open in a new tab**.                                                                                                         |
-| Servers on non-loopback, unspecified or link-local addresses | The runner dials numeric loopback literals only, and refuses Dispatch's own and the runner's internal ports.                                                                |
-| Servers the session did not start                            | A process outside the session's tree, or another agent's, is refused. No override exists in v1.                                                                             |
-| Dispatch behind an external TLS terminator                   | Proxy ports are not reachable through it. Previews report `proxy_unavailable` (`external_tls`).                                                                             |
+| Not supported                                              | Why                                                                                                                                                                         |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Untrusted third-party apps                                 | Every preview shares the Dispatch hostname, and browsers do not isolate `document.cookie` by port. Storage on a reused port can outlive a preview.                          |
+| Apps that need cookies                                     | Dispatch forwards no cookies in either direction: `Cookie` is removed upstream, and `Set-Cookie`, `Clear-Site-Data` and `Strict-Transport-Security` are removed downstream. |
+| HTTPS dev servers                                          | The runner dials plain TCP. Serve the dev server over HTTP; Dispatch provides TLS to the browser when it has TLS itself.                                                    |
+| Hardcoded `http://localhost:<port>` URLs                   | The browser is not on the runner. Those requests go to the viewer's own machine.                                                                                            |
+| HMR clients pinned to a fixed origin or port               | The page is served from the proxy origin. Configure the client to use the page's own host, or disable the fixed origin.                                                     |
+| `X-Frame-Options: DENY` or a restrictive `frame-ancestors` | Dispatch never weakens framing policies. Use **Open in a new tab**.                                                                                                         |
+| Dispatch behind an external TLS terminator                 | Proxy ports are not reachable through it. Previews report `proxy_unavailable` (`external_tls`).                                                                             |
 
 For a deployed site, a staging environment or any other external URL, post a
 `link` attachment instead.
@@ -92,6 +86,8 @@ For a deployed site, a staging environment or any other external URL, post a
   port and a hostname Dispatch has served (`421`/`403` otherwise). Writes and
   WebSocket upgrades need `Origin` equal to the proxy origin; with Fetch
   Metadata, cross-site subresource reads are refused too.
+- **Targets are not filtered.** The runner dials whatever host and port the
+  agent names, with the runner's own network access.
 - **Header rewrites.** Upstream `Host` becomes `<target host>:<port>`; `Origin`
   and `Referer` from the proxy origin are rewritten to the target; same-target
   `Location` redirects are rewritten back to the proxy origin. Hop-by-hop and
@@ -115,7 +111,7 @@ no-store`, and service worker script requests are refused.
 | `runner_upgrade_required` | The runner predates the `previewTunnel` capability.                                                           |
 | `proxy_unavailable`       | Dispatch cannot serve proxy ports: `password_required`, `proxy_disabled` or `external_tls`.                   |
 | `unreachable`             | Nothing answers on the target port, the runner could not dial it, or the agent moved runners (`agent_moved`). |
-| `blocked`                 | The runner refused the target (wrong owner, internal port, recycled port) or its listener changed.            |
+| `blocked`                 | The preview's path leaves the proxy origin, or the runner refused a stale stream grant.                       |
 
 ## Element picking with `/dispatch-preview.js`
 

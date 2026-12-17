@@ -1,8 +1,8 @@
 /**
  * Wire contract for Dispatch-managed live previews.
  *
- * A preview is a logical record (`prv_…`) of a loopback dev server on an
- * agent's runner. Opening one never binds anything; a browser asks
+ * A preview is a logical record (`prv_…`) of a dev server an agent's runner
+ * can reach. Opening one never binds anything; a browser asks
  * `POST /api/v1/previews/:id/session` (or navigates to `openUrl`) to wake an
  * ephemeral proxy listener, which reaches the target only through the
  * runner's port tunnel.
