@@ -1032,10 +1032,6 @@ html[data-ios-phone] #safe-area-top {
     overscroll-behavior: none;
   }
 
-  html:not([data-ios-phone]) #root {
-    touch-action: none;
-  }
-
   /* Stop inner scroll containers from bubbling their elastic-bounce to the
      locked body. Without this, dragging in the empty space below a short
      scroll container (e.g. the agent list when only one agent is open)
