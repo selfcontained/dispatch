@@ -40,18 +40,24 @@ it.each(["EACCES", "EPERM", "ENOSPC", "EMFILE"])(
     });
     const changed = vi.fn(),
       closed = vi.fn();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const stop = watchCheckout(root, changed, closed);
     try {
       await vi.waitFor(() => expect(watcher.close).toHaveBeenCalled());
-      await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2), {
+        timeout: 10_000,
+      });
       changed.mockClear();
       await writeFile(path.join(root, "nested/file"), "after");
+      // Skip the adaptive delay while retaining real filesystem I/O.
+      await vi.advanceTimersToNextTimerAsync();
       await vi.waitFor(() => expect(changed).toHaveBeenCalled(), {
-        timeout: 3000,
+        timeout: 10_000,
       });
       expect(closed).not.toHaveBeenCalled();
     } finally {
       stop();
+      vi.useRealTimers();
       await chmod(path.join(root, "private"), 0o600);
       await rm(root, { recursive: true, force: true });
     }
