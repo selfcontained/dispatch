@@ -319,6 +319,7 @@ describe("destinations", () => {
   it.each([
     ["localhost", "127.0.0.1"],
     ["LOCALHOST", "127.0.0.1"],
+    ["localhost.", "127.0.0.1"],
     ["127.0.0.1", "127.0.0.1"],
     ["192.168.1.50", "192.168.1.50"],
     ["0.0.0.0", "0.0.0.0"],
@@ -346,6 +347,8 @@ describe("destinations", () => {
     "double..dot",
     "x".repeat(254),
     "[::1",
+    "fe80::1%",
+    "fe80::1%a%b",
   ])("refuses %s", (host) => {
     expect(canonicalPortHost(host)).toBeNull();
   });

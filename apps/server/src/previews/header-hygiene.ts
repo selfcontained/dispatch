@@ -2,7 +2,7 @@
  * Pure request/response policy for preview proxy listeners: raw Host checks,
  * Fetch Metadata + Origin policy, cookie and hop-by-hop stripping, and the
  * Host/Origin/Referer/Location rewrites between the browser-facing
- * `proxyOrigin` and the runner-side loopback target.
+ * `proxyOrigin` and the target as the runner dials it.
  *
  * Nothing here touches sockets; every function takes headers in and returns a
  * decision or a new header list.
@@ -16,7 +16,7 @@ import {
 } from "./http1.js";
 
 export interface PreviewTarget {
-  /** Numeric loopback literal on the runner, e.g. `127.0.0.1` or `::1`. */
+  /** IP address or host name the runner dials, e.g. `127.0.0.1` or `::1`. */
   host: string;
   port: number;
 }
@@ -25,10 +25,16 @@ export type PolicyDecision =
   | { ok: true }
   | { ok: false; status: 400 | 403 | 421; reason: string };
 
-/** `host:port`, bracketing IPv6 literals. */
+/**
+ * `host:port`, bracketing IPv6 literals. An IPv6 zone (`fe80::1%eth0`) only
+ * picks the runner's interface for the dial, so it never goes into an HTTP
+ * authority, where it is not valid.
+ */
 export function formatAuthority(host: string, port: number): string {
   const bare = host.replace(/^\[|\]$/g, "");
-  return isIP(bare) === 6 ? `[${bare}]:${port}` : `${bare}:${port}`;
+  return isIP(bare) === 6
+    ? `[${bare.replace(/%.*$/, "")}]:${port}`
+    : `${bare}:${port}`;
 }
 
 export function targetOrigin(target: PreviewTarget): string {
@@ -274,7 +280,7 @@ const RESPONSE_DROP = new Set([
   "cache-control",
 ]);
 
-function loopbackAliases(target: PreviewTarget): string[] {
+function targetAliases(target: PreviewTarget): string[] {
   const host = target.host.replace(/^\[|\]$/g, "");
   const aliases = [targetOrigin(target)];
   if (host === "127.0.0.1" || host === "::1")
@@ -316,7 +322,7 @@ export function buildDownstreamResponseHeaders(
       continue;
     if (lower === "location") {
       let rewritten = value;
-      for (const alias of loopbackAliases(input.target)) {
+      for (const alias of targetAliases(input.target)) {
         const rebased = rebaseUrl(value, alias, input.proxyOrigin);
         if (rebased !== null) {
           rewritten = rebased;

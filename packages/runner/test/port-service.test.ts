@@ -146,7 +146,8 @@ describe("port.connect grants", () => {
     const { port } = await target();
     const closed = servers.pop()!;
     await new Promise((resolve) => closed.close(resolve));
-    await refused(open(service(), port), "unavailable");
+    // Not `unavailable`: that reads as the runner being down.
+    await refused(open(service(), port), "not_found");
   });
 
   it("consumes a token exactly once", async () => {
@@ -222,6 +223,15 @@ describe("port.connect grants", () => {
       );
     await grant();
     await refused(grant(), "busy");
+  });
+
+  it("bounds open streams with busy", async () => {
+    const { port } = await target();
+    const ports = service({ limits: { streams: 1 } });
+    const first = await open(ports, port);
+    expect(ports.size.active).toBe(1);
+    await refused(open(ports, port), "busy");
+    first.destroy();
   });
 
   it("half-closes: the caller's FIN ends the target's input, not its output", async () => {

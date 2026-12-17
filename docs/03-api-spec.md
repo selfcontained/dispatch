@@ -224,8 +224,8 @@ semantics.
 
 ## Live Previews
 
-A live preview is a Dispatch-managed record (`prv_…`) of a loopback dev server
-on an agent's runner, proxied to the browser through the runner tunnel. Scope,
+A live preview is a Dispatch-managed record (`prv_…`) of a dev server an
+agent's runner can reach, proxied to the browser through the runner tunnel. Scope,
 non-goals and the security model are in [Live previews](live-previews.md).
 Types live in `packages/shared/src/preview-types.ts`.
 
@@ -323,8 +323,9 @@ availability changes arrive as the existing `runners.changed`. Clients refetch
 
 - `port` is `1..65535` on the agent's runner; `title` is `1..200` characters;
   `path` is relative and starts with `/` (default `/`; `//`, `/\`, control
-  characters and authority changes are rejected). `host` is a loopback literal:
-  `127.0.0.1` (default), `::1`, or `localhost` (stored as `127.0.0.1`).
+  characters and authority changes are rejected). `host` is the IP address or
+  host name the runner dials: `127.0.0.1` by default, and `localhost` is
+  stored as `127.0.0.1`.
 - Opening the same open target again (agent, runner, host, port) reuses its
   record and `previewId` and updates its title and path. Closing and reopening
   gives a new id.

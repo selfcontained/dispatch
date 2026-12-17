@@ -398,6 +398,13 @@ describe.each([
     expect(accepted).toHaveLength(1);
   });
 
+  it("reports a target with nothing listening as not_found, not unavailable", async () => {
+    const { port } = await target();
+    const server = servers.pop()!;
+    await new Promise((resolve) => server.close(resolve));
+    await rejectsWith(open(port), "not_found");
+  });
+
   it("half-closes with FIN and keeps the reverse direction open", async () => {
     const { port } = await target((socket) => {
       const chunks: Buffer[] = [];

@@ -18,16 +18,18 @@ export function canonicalPortHost(host: unknown): string | null {
   let value = host.trim().toLowerCase();
   if (value.startsWith("[") && value.endsWith("]")) value = value.slice(1, -1);
   if (!value || value.length > 253) return null;
-  if (value === "localhost") return "127.0.0.1";
   if (value.includes(":")) {
     // A zone (`fe80::1%eth0`) is the runner's to resolve; URL cannot parse it.
-    const [address, zone] = value.split("%", 2);
-    const normalized = ipv6(address!);
+    const cut = value.indexOf("%");
+    const normalized = ipv6(cut < 0 ? value : value.slice(0, cut));
     if (!normalized) return null;
-    if (zone === undefined) return normalized;
+    if (cut < 0) return normalized;
+    const zone = value.slice(cut + 1);
     return /^[a-z0-9_.-]+$/.test(zone) ? `${normalized}%${zone}` : null;
   }
-  const labels = value.replace(/\.$/, "").split(".");
+  value = value.replace(/\.$/, "");
+  if (value === "localhost") return "127.0.0.1";
+  const labels = value.split(".");
   if (labels.every((label) => /^\d+$/.test(label)))
     return labels.length === 4 && labels.every((octet) => Number(octet) <= 255)
       ? labels.map(Number).join(".")

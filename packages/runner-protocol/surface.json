@@ -6644,7 +6644,7 @@
           }
         }
       },
-      "errors": ["busy", "unsupported"],
+      "errors": ["busy", "unsupported", "not_found"],
       "retry": {
         "kind": "none"
       },

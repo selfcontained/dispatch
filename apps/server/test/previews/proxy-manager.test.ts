@@ -2,9 +2,11 @@ import http from "node:http";
 import net from "node:net";
 import type { Duplex } from "node:stream";
 import { afterEach, beforeAll, afterAll, describe, expect, it } from "vitest";
+import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import {
   PreviewProxyError,
   PreviewProxyManager,
+  wakeFailureOf,
   type PreviewPortConnector,
   type PreviewProxyAuth,
   type ProxyPreview,
@@ -228,6 +230,22 @@ function get(
   });
 }
 
+describe("wakeFailureOf", () => {
+  it.each([
+    // The runner dialed and nothing answered: the dev server, not the runner.
+    ["not_found", "unreachable"],
+    ["timeout", "unreachable"],
+    ["unavailable", "runner_offline"],
+    ["fenced", "runner_offline"],
+    ["unsupported", "runner_upgrade_required"],
+    ["forbidden", "blocked"],
+  ] as const)("maps %s to %s", (code, reason) => {
+    expect(wakeFailureOf(new RunnerCallError({ code, message: "x" }))).toBe(
+      reason
+    );
+  });
+});
+
 describe("PreviewProxyManager", () => {
   it("reuses the canonical allowed hosts briefly and relearns at once", async () => {
     let builds = 0;
@@ -278,7 +296,7 @@ describe("PreviewProxyManager", () => {
     expect(ports.claims).toHaveLength(3);
     expect(ports.quarantined.has(port)).toBe(false);
     expect(ports.active.has(port)).toBe(true);
-    expect(manager.activePorts()).toEqual([port]);
+    expect(manager.stats().listeners).toBe(1);
     // Concurrent wakes share one listener.
     const again = await Promise.all([
       manager.ensure(preview("prv_ports")),
@@ -287,7 +305,6 @@ describe("PreviewProxyManager", () => {
     expect(again.map((r) => r.port)).toEqual([port, port]);
     await manager.close("prv_ports");
     expect(ports.released).toEqual([port]);
-    expect(manager.activePorts()).toEqual([]);
   });
 
   it("shares one bind across concurrent cold wakes", async () => {
@@ -316,7 +333,6 @@ describe("PreviewProxyManager", () => {
     await expect(
       manager.ensure(preview("prv_closed_early"))
     ).rejects.toMatchObject({ reason: "closed" });
-    expect(manager.activePorts()).toEqual([]);
     expect(ports.active.size).toBe(0);
   });
 

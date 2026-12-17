@@ -1,11 +1,11 @@
 /*
- * The port data carrier: one byte stream between a caller and a loopback
- * listener on a runner, after `port.connect` granted it. Both carriers (the
+ * The port data carrier: one byte stream between a caller and a `host:port`
+ * the runner dials, after `port.connect` granted it. Both carriers (the
  * local socket's second connection and the enrolled preview tunnel) speak
  * the same frames, each a 5-byte header `[type: 1B][lenOrCredit: 4B BE]`:
  *
- *   READY  0x01  len 0        runner → caller: the target is connected and
- *                             verified; the stream is open.
+ *   READY  0x01  len 0        runner → caller: the target is connected;
+ *                             the stream is open.
  *   ERROR  0x02  len ≤ 1024   runner → caller, before READY only: UTF-8 JSON
  *                             `{code, message}`; the carrier then closes.
  *   DATA   0x03  1..65536     either way. The sender deducts `len` from its

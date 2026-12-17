@@ -182,13 +182,6 @@ export class PreviewProxyManager {
     return this.tls !== null;
   }
 
-  /** Ports currently bound (active or tombstoned). */
-  activePorts(): number[] {
-    return [...this.entries.values()]
-      .filter((entry) => entry.port > 0 && entry.state !== "closed")
-      .map((entry) => entry.port);
-  }
-
   /** Remember a hostname an authenticated browser reached Dispatch by. */
   allowHostname(hostname: string): void {
     if (this.learnedHostnames.has(hostname)) return;

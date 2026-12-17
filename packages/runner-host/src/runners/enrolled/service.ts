@@ -591,7 +591,7 @@ export class RemoteRunnerService {
   }
 
   /**
-   * A byte stream to a loopback listener of one session on this runner:
+   * A byte stream to `host:port` as this runner reaches it, for one session:
    * the grant over the control connection, the data over the runner's own
    * outbound carrier, paired by a token bound to this exact connection.
    */
@@ -1023,11 +1023,6 @@ export class RemoteRunnerService {
       caPem: this.authority.caPem,
       pin: publicKeyPin(this.authority.serverCert),
     };
-  }
-
-  /** The runner HTTPS listener's bound port, once it is listening. */
-  listenerPort(): number | undefined {
-    return this.listener ? this.port : undefined;
   }
 
   /**

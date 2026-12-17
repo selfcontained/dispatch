@@ -258,6 +258,24 @@ describe("buildUpstreamRequestHeaders", () => {
     );
   });
 
+  it("leaves an IPv6 zone out of Host, Origin and Referer", () => {
+    const zoned = { host: "fe80::1%eth0", port: 5173 };
+    const out = buildUpstreamRequestHeaders(incoming, {
+      target: zoned,
+      proxyOrigin,
+    });
+    expect(getHeader(out, "host")).toBe("[fe80::1]:5173");
+    expect(getHeader(out, "origin")).toBe("http://[fe80::1]:5173");
+    expect(getHeader(out, "referer")).toBe(
+      "http://[fe80::1]:5173/src/app.tsx?v=1"
+    );
+    const back = buildDownstreamResponseHeaders(
+      [["Location", "http://[fe80::1]:5173/next"]],
+      { target: zoned, proxyOrigin }
+    );
+    expect(getHeader(back, "location")).toBe(`${proxyOrigin}/next`);
+  });
+
   it("drops foreign Referers and keeps foreign Origins verbatim", () => {
     const out = buildUpstreamRequestHeaders(
       [

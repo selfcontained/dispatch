@@ -10,7 +10,6 @@ import { connect as netConnect, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import {
   RunnerCallError,
-  sessionToWire,
   type Req,
   type Res,
 } from "@dispatch/runner-protocol/contract";
@@ -39,7 +38,6 @@ export type PortServiceOptions = {
 
 type Grant = {
   token: string;
-  session: string;
   host: string;
   port: number;
   state: "pending" | "active";
@@ -159,7 +157,6 @@ export class PortService {
     };
     const grant: Grant & { teardown: Set<() => void> } = {
       token,
-      session: sessionToWire(input.session),
       host,
       port: input.port,
       state: "pending",
@@ -238,8 +235,10 @@ export class PortService {
     try {
       target = await this.dial(grant);
     } catch (error) {
+      // Nothing answering at the destination is the dev server's problem,
+      // not the runner's: `unavailable` would read as the runner being down.
       return stream.refuse(
-        "unavailable",
+        "not_found",
         `The target did not accept the connection (${(error as NodeJS.ErrnoException).code ?? "failed"}).`
       );
     }

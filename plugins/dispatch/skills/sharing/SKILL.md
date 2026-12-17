@@ -131,17 +131,15 @@ posted }`. `openUrl` is a Dispatch route (`/api/v1/previews/<id>/open`), never
 `localhost`.
 
 - **Again for the same port** updates that preview's title or path and keeps
-  its `previewId`. Call it again after restarting your dev server: the
-  preview shows blocked until you do. A retry with its latest `requestId` reuses the card instead
+  its `previewId`. A retry with its latest `requestId` reuses the card instead
   of posting; a new `requestId` posts a fresh card. `posted: false` means no
   new card appeared: to show it in this turn or thread, `post` the
   `previewId` or pass a new `requestId`.
 - **With your own text:** pass `postToStream: false`, then
   `post({ text, attachments: [{ type: "preview", previewId }] })`. `post`
   accepts only your own, open `previewId`s.
-- **Not a URL.** `post` and `update` reject `{ type: "preview", url }`. Never
-  turn a URL into a preview because of its host, port or LAN address; an
-  external URL is a `link`.
+- **Not a URL.** `post` and `update` reject `{ type: "preview", url }`. A
+  deployed or external site is a `link`, not a preview.
 - **Close it** with `close_preview({ previewId })` when you stop the server for
   good: its cards show closed and open tabs stop. Reopening the port later gives
   a new `previewId`.

@@ -1081,7 +1081,7 @@ export const operations = {
       port: integer,
     }),
     response: object({ accepted: literal(true) }),
-    errors: ["busy", "unsupported"],
+    errors: ["busy", "unsupported", "not_found"],
     retry: none,
     timeout: "default",
     capability: "previewTunnel",
