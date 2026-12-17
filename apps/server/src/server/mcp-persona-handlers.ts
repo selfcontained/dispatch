@@ -49,7 +49,6 @@ const CODEX_FULL_ACCESS_ARG = "--dangerously-bypass-approvals-and-sandbox";
 const CLAUDE_FULL_ACCESS_ARG = "--dangerously-skip-permissions";
 
 export type CreatePersonaHandlersDeps = {
-  ownerReviewWait?: (ms: number) => Promise<unknown>;
   reportReviewerFailure?: (
     reviewerId: string,
     launcherId: string,
@@ -454,8 +453,7 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
           },
           true
         );
-      },
-      deps.ownerReviewWait
+      }
     );
     return { ...result, ...selection };
   }

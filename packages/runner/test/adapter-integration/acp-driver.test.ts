@@ -206,7 +206,9 @@ describe("AcpDriver", () => {
       const { driver } = driverWith(fake);
       const started = driver.start(launch({}, "codex"));
       const checked = timesOut
-        ? expect(started).rejects.toThrow("handshake within 45s")
+        ? expect(started).rejects.toThrow(
+            /handshake within 45s \(no reply to initialize after 45\.0s\)/
+          )
         : started;
       try {
         await entered;

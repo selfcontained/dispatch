@@ -143,7 +143,6 @@ function setup(parentChanges: Record<string, unknown> = {}) {
   );
   const handlers = createPersonaHandlers({
     reportReviewerFailure,
-    ownerReviewWait: async () => {},
     pool: {} as any,
     agentManager: agentManager as any,
     publishUiEvent: vi.fn(),

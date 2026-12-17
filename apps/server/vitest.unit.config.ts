@@ -24,6 +24,7 @@ export default defineConfig({
       "test/diff-file-rules.test.ts",
       "test/cron.test.ts",
       "test/jobs/cron.test.ts",
+      "test/launch-gate.test.ts",
     ],
     testTimeout: 5_000,
     hookTimeout: 5_000,

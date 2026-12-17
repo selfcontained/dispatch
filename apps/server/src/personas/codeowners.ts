@@ -1,4 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises";
 import * as z from "zod/v4";
 
 import { validatePersonaSlug } from "./authoring.js";
@@ -175,18 +174,17 @@ export async function launchOwnerReviewPlan(
   launch: (
     persona: string,
     context: string
-  ) => Promise<{ agentId: string; warnings?: string[] }>,
-  wait: (ms: number) => Promise<unknown> = delay
+  ) => Promise<{ agentId: string; warnings?: string[] }>
 ): Promise<OwnerReviewResult> {
   const result: OwnerReviewResult = {
     ...plan,
     launched: [],
     failures: [],
   };
-  // Launch sequentially to preserve normal lifecycle ordering. Review agents
-  // run concurrently once started. A failure must not hide successful launches.
-  for (const [index, owner] of plan.owners.entries()) {
-    if (index > 0) await wait(250);
+  // Launch sequentially to preserve normal lifecycle ordering. Engine
+  // startups are paced by the agent manager's launch gate; review agents run
+  // concurrently once started. A failure must not hide successful launches.
+  for (const owner of plan.owners) {
     try {
       // The launch transport handles overflow losslessly, including ownership scope.
       const scope = owner.files.map((file) => JSON.stringify(file)).join("\n");

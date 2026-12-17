@@ -103,6 +103,7 @@ import {
   LaunchHostStarted,
 } from "./errors.js";
 import { admitLaunch } from "./launch-admission.js";
+import { LaunchGate } from "./launch-gate.js";
 import { type AgentEventBus, createAgentEventBus } from "./events.js";
 import { runLifecycleHook } from "./lifecycle-hooks.js";
 import {
@@ -545,6 +546,11 @@ export class AgentManager {
   ): Promise<T> {
     this.activeCreateLaunches.delete(id);
     this.ownerReviewAttempts.delete(id);
+    // A launch still waiting for a start slot never starts its host.
+    this.launchGate.cancel(
+      id,
+      () => new LifecycleSuperseded("Agent startup was cancelled.")
+    );
     this.stoppingOrArchiving.set(
       id,
       (this.stoppingOrArchiving.get(id) ?? 0) + 1
@@ -567,6 +573,7 @@ export class AgentManager {
   }
 
   private readonly activeCreateLaunches = new Map<string, string>();
+  private readonly launchGate: LaunchGate;
   private readonly ownerReviewAttempts = new Map<string, OwnerReviewAttempt>();
   private ownerReviewFailureHandler?: (
     agentId: string,
@@ -728,9 +735,12 @@ export class AgentManager {
       recoveredLaunchPollMs?: number;
       classifySteering?: import("./steering.js").ClassifySteering;
       archiveCleanupClock?: ArchiveCleanupClock;
+      /** How many engine startups run at once per runner and engine. */
+      launchGate?: LaunchGate;
     } = {}
   ) {
     this.pool = pool;
+    this.launchGate = options.launchGate ?? new LaunchGate();
     this.archiveCleanupClock = options.archiveCleanupClock;
     this.attentionHistory = new AttentionHistory(pool, logger, () => {
       for (const listener of this.attentionHistoryListeners) listener();
@@ -4133,45 +4143,77 @@ export class AgentManager {
           ? recordedFilesDir
           : null;
       if (legacyFilesDir) await ensureDeliveryDirectory(legacyFilesDir);
-      return await this.runtime.launch({
-        agentId: agent.id,
-        cwd: agent.cwd,
-        placement,
-        engine: agent.type,
-        fullAccess: agent.type === "opencode" || agent.fullAccess,
-        model:
-          (agent.type === "antigravity" ? agent.requestedModel : agent.model) ??
-          null,
-        effort:
-          (agent.type === "antigravity"
-            ? agent.requestedEffort
-            : agent.effort) ?? null,
-        speed: agent.speed ?? null,
-        systemPrompt,
-        firstText: extractPersonaContext(agent.agentArgs ?? []),
-        mcp: mcpUrl
-          ? {
-              name: "dispatch",
-              ...mcpUrl,
-              token: opts.jobRunId
-                ? createJobMcpToken(
-                    this.config.authToken,
-                    opts.jobRunId,
-                    agent.id
-                  )
-                : createAgentMcpToken(this.config.authToken, agent.id),
-            }
-          : undefined,
-        ...(legacyFilesDir && { env: { DISPATCH_FILES_DIR: legacyFilesDir } }),
-        resumeSessionId: opts.resumeSessionId,
-        ...(opts.launchId && {
-          launchId: opts.launchId,
-          beforeLaunchReconcile: () => this.assertLifecycleCurrent(agent),
-          ...((opts.recycle?.drain || opts.recycle?.requireResume) && {
-            requireResume: true,
+      const launch = () =>
+        this.runtime.launch({
+          agentId: agent.id,
+          cwd: agent.cwd,
+          placement,
+          engine: agent.type,
+          fullAccess: agent.type === "opencode" || agent.fullAccess,
+          model:
+            (agent.type === "antigravity"
+              ? agent.requestedModel
+              : agent.model) ?? null,
+          effort:
+            (agent.type === "antigravity"
+              ? agent.requestedEffort
+              : agent.effort) ?? null,
+          speed: agent.speed ?? null,
+          systemPrompt,
+          firstText: extractPersonaContext(agent.agentArgs ?? []),
+          mcp: mcpUrl
+            ? {
+                name: "dispatch",
+                ...mcpUrl,
+                token: opts.jobRunId
+                  ? createJobMcpToken(
+                      this.config.authToken,
+                      opts.jobRunId,
+                      agent.id
+                    )
+                  : createAgentMcpToken(this.config.authToken, agent.id),
+              }
+            : undefined,
+          ...(legacyFilesDir && {
+            env: { DISPATCH_FILES_DIR: legacyFilesDir },
           }),
-        }),
-      });
+          resumeSessionId: opts.resumeSessionId,
+          ...(opts.launchId && {
+            launchId: opts.launchId,
+            beforeLaunchReconcile: () => this.assertLifecycleCurrent(agent),
+            ...((opts.recycle?.drain || opts.recycle?.requireResume) && {
+              requireResume: true,
+            }),
+          }),
+        });
+      // A runner update's resumes bypass the gate: a launch holding a slot
+      // can be waiting on that same update's hold, which ends only once the
+      // resumes are done.
+      if (opts.recycle?.drain) return await launch();
+      let waited = false;
+      return await this.launchGate.run(
+        { runner: placement, engine: agent.type, agentId: agent.id },
+        async () => {
+          if (opts.recycle && !opts.recycle.mayStart())
+            throw new RecycleSuperseded();
+          // A stop that came before this launch joined the queue did not
+          // find it there: a launch that waited checks it is still wanted.
+          if (
+            waited &&
+            (this.stoppingOrArchiving.has(agent.id) ||
+              (await this.getAgent(agent.id))?.status !== "creating")
+          )
+            throw new LifecycleSuperseded("Agent startup was cancelled.");
+          return launch();
+        },
+        (ahead) => {
+          waited = true;
+          this.logger.info(
+            { agentId: agent.id, engine: agent.type, runner: placement, ahead },
+            "Launch waiting for an engine start slot"
+          );
+        }
+      );
     } finally {
       await steps.settled();
     }
