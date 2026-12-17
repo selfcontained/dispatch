@@ -118,6 +118,7 @@ export function deriveMacUpdateProgress({
   dismissedId,
   requestLive = false,
   versionRefreshing = false,
+  versionError = false,
 }: {
   snapshot: MacAppUpdateSnapshot | undefined;
   attempt: MacUpdateAttempt | null;
@@ -127,6 +128,7 @@ export function deriveMacUpdateProgress({
   dismissedId?: string | null;
   requestLive?: boolean;
   versionRefreshing?: boolean;
+  versionError?: boolean;
 }): (UpdateProgressView & { resultId: string | null }) | null {
   const state = snapshot?.state;
   let r = matchingRecovery(snapshot, attempt);
@@ -277,6 +279,17 @@ export function deriveMacUpdateProgress({
           status: "Restoring service",
           detail: "Waiting for restoration confirmation",
         };
+      if (versionError)
+        return finish(
+          "unknown",
+          "Update result unconfirmed",
+          "Version not confirmed",
+          "Couldn’t refresh the running version",
+          [
+            ["info", "Service restoration confirmed"],
+            ["info", "Running version unconfirmed"],
+          ]
+        );
       if (r.phase === "committed" && versionRefreshing)
         return {
           ...base,

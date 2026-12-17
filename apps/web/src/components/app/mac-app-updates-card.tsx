@@ -117,9 +117,11 @@ function useInstall() {
 export function MacAppUpdatesCard({
   serverVersion,
   versionRefreshing,
+  versionError,
 }: {
   serverVersion?: string | null;
   versionRefreshing?: boolean;
+  versionError?: boolean;
 } = {}): JSX.Element {
   const { data, isPending, dataUpdatedAt } = useMacAppUpdate();
   const connection = useUiStreamConnection();
@@ -167,6 +169,7 @@ export function MacAppUpdatesCard({
     serverVersion,
     dismissedId,
     versionRefreshing,
+    versionError,
     requestLive: Boolean(
       install &&
       liveRequest.current?.startedAt === install.startedAt &&

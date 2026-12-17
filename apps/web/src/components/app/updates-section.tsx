@@ -71,6 +71,7 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
         <MacAppUpdatesCard
           serverVersion={versionInfo.version}
           versionRefreshing={versionInfoRefreshing}
+          versionError={Boolean(versionInfoError)}
         />
       ) : (
         <>
@@ -108,7 +109,7 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
       )}
 
       <UpdatesVersionCard
-        offline={connection === "disconnected"}
+        offline={connection === "disconnected" || Boolean(versionInfoError)}
         status={status}
         versionInfo={versionInfo}
         notesExpanded={notesExpanded}

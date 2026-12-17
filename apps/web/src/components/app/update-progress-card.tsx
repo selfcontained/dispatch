@@ -351,13 +351,17 @@ export function UpdateProgressCard({
               {phase === "current" ||
               view.from === view.target ||
               view.target === "Update" ? (
-                view.target
+                view.target === "Update" ? (
+                  view.from
+                ) : (
+                  view.target
+                )
               ) : (
                 <>
                   {view.from} <span aria-hidden="true">→</span>
                   <span className="sr-only">to</span>{" "}
                   <span className={cn(phase === "rollback" && "line-through")}>
-                    {view.target}
+                    {view.target === "Update" ? view.from : view.target}
                   </span>
                 </>
               )}

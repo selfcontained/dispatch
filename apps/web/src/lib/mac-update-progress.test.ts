@@ -401,3 +401,39 @@ it("keeps an accepted attempt in progress during a live check, then permits an i
     )?.phase
   ).toBe("unknown");
 });
+
+it("does not turn cached metadata into success when version refetch fails", () => {
+  const snapshot = {
+    connected: true,
+    state: {
+      ...state,
+      phase: "idle" as const,
+      version: "2.1.6",
+      availableVersion: null,
+    },
+    recovery,
+  };
+  const unknown = { ...attempt, target: null };
+  const failed = derive(snapshot, {
+    attempt: unknown,
+    serverVersion: "2.1.4",
+    versionError: true,
+    versionRefreshing: false,
+  });
+  expect(failed).toMatchObject({
+    phase: "unknown",
+    title: "Update result unconfirmed",
+    status: "Version not confirmed",
+  });
+  expect(failed?.results).toContainEqual([
+    "info",
+    "Running version unconfirmed",
+  ]);
+  expect(
+    derive(snapshot, {
+      attempt: unknown,
+      serverVersion: "2.1.6",
+      versionError: false,
+    })?.title
+  ).toBe("Updated to 2.1.6");
+});
