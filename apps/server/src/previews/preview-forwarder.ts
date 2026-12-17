@@ -26,7 +26,10 @@ export interface PreviewForwarderOptions {
   client: StreamHttpClient;
   target: PreviewTarget;
   /** Names/IPs the browser may use to reach this listener (read per request). */
-  allowedHostnames: readonly string[] | (() => readonly string[]);
+  allowedHostnames:
+    | readonly string[]
+    | ReadonlySet<string>
+    | (() => readonly string[] | ReadonlySet<string>);
   /** The listener's bound port (read lazily: it is known only after bind). */
   listenerPort: () => number;
   /**

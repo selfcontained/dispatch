@@ -109,6 +109,17 @@ describe("PreviewStore", () => {
     ).toBeNull();
   });
 
+  it("re-pins after a repeat open: a restarted server is vouched for again", async () => {
+    const { record } = await store.upsertOpen(target(5174));
+    await store.pinLease(record.id, { pid: 100, startTime: "old" });
+    const again = await store.upsertOpen(target(5174));
+    expect(again.record.id).toBe(record.id);
+    expect(again.record.lease).toBeNull();
+    expect(
+      await store.pinLease(record.id, { pid: 200, startTime: "new" })
+    ).toEqual({ pid: 200, startTime: "new" });
+  });
+
   it("lets only one concurrent call claim a request's auto-post", async () => {
     const { record } = await store.upsertOpen(target(5180));
     const claims = await Promise.all(
@@ -229,6 +240,26 @@ describe("PreviewStore", () => {
       status: "open",
     });
     expect(await store.currentPosted(B)).toBeNull();
+  });
+
+  it("rewrites only cards whose snapshot changed", async () => {
+    const { record } = await store.upsertOpen(target(5191));
+    const blocks = new BlockStore(pool);
+    const card = await blocks.insert({
+      streamId: A,
+      author: { kind: "agent", agentId: A },
+      attachments: [previewSnapshot(record)],
+    });
+    const before = (await blocks.getById(card.id))!.updatedAt;
+    // A repeat open with nothing new touches and republishes nothing.
+    expect(await store.refreshSnapshots(record)).toHaveLength(0);
+    expect((await blocks.getById(card.id))!.updatedAt).toEqual(before);
+    const renamed = await store.updateOpen(record.id, {
+      title: "Renamed",
+      path: record.path,
+    });
+    expect(await store.refreshSnapshots(renamed!)).toHaveLength(1);
+    expect(await store.refreshSnapshots(renamed!)).toHaveLength(0);
   });
 
   it("never reopens a closed card from a stale open snapshot", async () => {

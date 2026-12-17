@@ -58,6 +58,18 @@ export type HostCheck =
     }
   | { ok: false; status: 400 | 403 | 421; reason: string };
 
+/** The canonical form of each name; a set is taken as already canonical. */
+export function canonicalHostnames(
+  names: readonly string[] | ReadonlySet<string>
+): ReadonlySet<string> {
+  if (!Array.isArray(names)) return names as ReadonlySet<string>;
+  return new Set(
+    names
+      .map((name) => canonicalHostname(name))
+      .filter((name): name is string => Boolean(name))
+  );
+}
+
 /**
  * Validate the raw `Host` header of a request reaching a preview listener.
  * The port must be the listener's bound port (421 otherwise) and the hostname
@@ -67,7 +79,8 @@ export function validateListenerHost(
   rawHost: string | string[] | undefined,
   input: {
     port: number;
-    allowedHostnames: readonly string[];
+    /** Names to canonicalize, or a set of already canonical ones. */
+    allowedHostnames: readonly string[] | ReadonlySet<string>;
     scheme?: "http" | "https";
   }
 ): HostCheck {
@@ -97,11 +110,7 @@ export function validateListenerHost(
   if (port !== input.port)
     return { ok: false, status: 421, reason: "host_port_mismatch" };
   const hostname = url.hostname.replace(/\.$/, "");
-  const allowed = new Set(
-    input.allowedHostnames
-      .map((name) => canonicalHostname(name))
-      .filter((name): name is string => Boolean(name))
-  );
+  const allowed = canonicalHostnames(input.allowedHostnames);
   if (!allowed.has(hostname))
     return { ok: false, status: 403, reason: "host_not_allowed" };
   return { ok: true, hostname, authority: `${hostname}:${port}` };

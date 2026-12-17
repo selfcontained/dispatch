@@ -182,6 +182,7 @@ function make(
     maxRunnerStreams?: number;
     tombstoneMs?: number;
     recheckIntervalMs?: number;
+    allowedHostnames?: () => readonly string[];
   } = {}
 ) {
   const leases = options.leases ?? memoryLeases();
@@ -195,7 +196,8 @@ function make(
     auth: auth.auth,
     tls: null,
     listenHosts: ["127.0.0.1"],
-    allowedHostnames: () => ["127.0.0.1", "localhost"],
+    allowedHostnames:
+      options.allowedHostnames ?? (() => ["127.0.0.1", "localhost"]),
     maxListeners: options.maxListeners,
     maxRunnerStreams: options.maxRunnerStreams,
     tombstoneMs: options.tombstoneMs,
@@ -246,6 +248,28 @@ function get(
 }
 
 describe("PreviewProxyManager", () => {
+  it("reuses the canonical allowed hosts briefly and relearns at once", async () => {
+    let builds = 0;
+    const { manager } = make({
+      allowedHostnames: () => {
+        builds++;
+        return ["LOCALHOST.", "[::1]"];
+      },
+    });
+    const first = manager.allowedHostnameSet(1_000);
+    expect([...first].sort()).toEqual(["[::1]", "localhost"]);
+    // Per-request reads within the window reuse the set.
+    expect(manager.allowedHostnameSet(3_000)).toBe(first);
+    expect(builds).toBe(1);
+    manager.allowHostname("dispatch.example");
+    expect(manager.allowedHostnameSet(3_000).has("dispatch.example")).toBe(
+      true
+    );
+    expect(builds).toBe(2);
+    manager.allowedHostnameSet(9_000);
+    expect(builds).toBe(3);
+  });
+
   it("pins the first lease once across concurrent first dials", async () => {
     const leases = memoryLeases();
     leases.add("prv_pinning");

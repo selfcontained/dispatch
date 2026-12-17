@@ -48,7 +48,10 @@ A preview works when the dev server:
   `::1` (`host: "localhost"` is treated as `127.0.0.1`);
 - was **started by the agent's own session**: the runner checks that the
   listening socket belongs to the session's process tree, and pins that
-  process, so a recycled port fails closed until the preview is reopened;
+  process. Workers that accept on its socket are allowed (`gunicorn`, Node
+  `cluster`, `uvicorn --reload`). If the server is
+  replaced (a restart or a watch-mode reload), the preview shows blocked until
+  the agent calls `open_preview` for that port again;
 - **works without browser cookies**;
 - uses **relative asset and API paths**, or builds absolute ones from the
   forwarded `Host`/`Origin`;
@@ -67,7 +70,6 @@ A preview works when the dev server:
 | `X-Frame-Options: DENY` or a restrictive `frame-ancestors`   | Dispatch never weakens framing policies. Use **Open in a new tab**.                                                                                                         |
 | Servers on non-loopback, unspecified or link-local addresses | The runner dials numeric loopback literals only, and refuses Dispatch's own and the runner's internal ports.                                                                |
 | Servers the session did not start                            | A process outside the session's tree, or another agent's, is refused. No override exists in v1.                                                                             |
-| Multi-process servers sharing one listening socket           | The first connection pins the listening process. A worker that accepts a later connection (Node `cluster`, `gunicorn`/`uvicorn --workers`) is refused. Run one worker.      |
 | Dispatch behind an external TLS terminator                   | Proxy ports are not reachable through it. Previews report `proxy_unavailable` (`external_tls`).                                                                             |
 
 For a deployed site, a staging environment or any other external URL, post a

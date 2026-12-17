@@ -55,12 +55,17 @@ export type PortServiceOptions = {
   log?(message: string): void;
 };
 
+type Refusal = { code: "forbidden" | "timeout"; message: string };
+const refusal = (message: string): Refusal => ({ code: "forbidden", message });
+
 type Grant = {
   token: string;
   session: string;
   host: string;
   port: number;
   lease: ProcessLease;
+  /** The session's processes when the grant was checked. */
+  processes: SessionProcesses;
   state: "pending" | "active";
   expire(): void;
   /** Ends the grant and anything it opened. */
@@ -175,7 +180,7 @@ export class PortService {
       });
     // Concurrent grants may have filled the caps while this one was checked.
     this.checkLimits();
-    this.record(input, host, lease, context.closed);
+    this.record(input, host, lease, processes, context.closed);
     if (this.options.dial) setImmediate(() => this.dialOut(input.token));
     return { accepted: true, lease };
   }
@@ -198,6 +203,7 @@ export class PortService {
     input: Req<"port.connect">,
     host: string,
     lease: ProcessLease,
+    processes: SessionProcesses,
     owner: AbortSignal | undefined
   ) {
     const token = input.token;
@@ -219,6 +225,7 @@ export class PortService {
       host,
       port: input.port,
       lease,
+      processes,
       state: "pending",
       expire: () => expire(),
       end,
@@ -303,16 +310,16 @@ export class PortService {
     grant.teardown.add(() => target.destroy());
     target.on("error", () => target.destroy());
     if (stream.destroyed) return target.destroy();
-    let verified: true | string;
+    let verified: true | Refusal;
     try {
       verified = await this.verifyPeer(grant, target);
     } catch {
       // serve() runs detached: a rejection here would end the runner.
-      verified = "The connected peer cannot be verified.";
+      verified = refusal("The connected peer cannot be verified.");
     }
     if (verified !== true) {
       target.destroy();
-      return stream.refuse("forbidden", verified);
+      return stream.refuse(verified.code, verified.message);
     }
     if (stream.destroyed) return target.destroy();
     stream.accept();
@@ -361,7 +368,7 @@ export class PortService {
   private async verifyPeer(
     grant: Grant,
     target: Socket
-  ): Promise<true | string> {
+  ): Promise<true | Refusal> {
     const tuple = {
       localAddress: target.localAddress ?? "",
       localPort: target.localPort ?? 0,
@@ -369,18 +376,50 @@ export class PortService {
       remotePort: target.remotePort ?? 0,
     };
     if (!tuple.localPort || !tuple.remotePort)
-      return "The connection's endpoints cannot be read.";
-    const deadline = Date.now() + (this.options.peerWaitMs ?? 2_000);
+      return refusal("The connection's endpoints cannot be read.");
+    // Inside the caller's handshake budget for READY (PORT_HANDSHAKE_MS).
+    const deadline = Date.now() + (this.options.peerWaitMs ?? 4_000);
     for (let delay = 5; ; delay = Math.min(delay * 2, 100)) {
       const peers = await this.options.ownership.peers(tuple, grant.lease);
-      if (peers === null) return "The connected peer cannot be verified.";
+      if (peers === null)
+        return refusal("The connected peer cannot be verified.");
       if (peers.some((peer) => sameLease(peer, grant.lease))) return true;
-      if (peers.length) return "The listener changed hands before connecting.";
-      // Not accepted yet: the kernel holds it in the listen backlog.
+      // A server that listens in one process and accepts in another
+      // (uvicorn --reload, gunicorn, cluster): the accepting worker shares
+      // the leased listening socket. It must hold this port's listener and
+      // belong to the session; anything else is a different server.
+      for (const peer of peers)
+        if (await this.sharesListener(grant, peer)) return true;
+      if (peers.length)
+        return refusal("The listener changed hands before connecting.");
+      // Not accepted yet: the kernel holds it in the listen backlog. A busy
+      // server (a cold compile) is slow, not someone else's: not forbidden.
       if (Date.now() >= deadline || target.destroyed)
-        return "The listener did not accept the connection in time.";
+        return {
+          code: "timeout",
+          message: "The listener did not accept the connection in time.",
+        };
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
+  }
+
+  /** Whether `peer` is a session process that holds the grant's listener. */
+  private async sharesListener(
+    grant: Grant,
+    peer: ProcessLease
+  ): Promise<boolean> {
+    const ownership = this.options.ownership;
+    const holders = await ownership.listeners(grant.host, grant.port, peer);
+    if (!holders?.some((holder) => sameLease(holder, peer))) return false;
+    // The leased process must still hold it too: a worker outliving a
+    // replaced server is not the pinned one's.
+    const leased = await ownership.listeners(
+      grant.host,
+      grant.port,
+      grant.lease
+    );
+    if (!leased?.some((holder) => sameLease(holder, grant.lease))) return false;
+    return ownership.inSession(peer, grant.processes);
   }
 
   /** End every grant and stream. */

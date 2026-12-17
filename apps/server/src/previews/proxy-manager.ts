@@ -23,7 +23,7 @@ import {
   type Denial,
   type ListenerTls,
 } from "./browser-listener.js";
-import type { PreviewTarget } from "./header-hygiene.js";
+import { canonicalHostnames, type PreviewTarget } from "./header-hygiene.js";
 import { headerValues } from "./http1.js";
 import { createPreviewForwarder } from "./preview-forwarder.js";
 import type {
@@ -37,6 +37,9 @@ import {
   type StreamLease,
 } from "./stream-http-client.js";
 import type { PreviewAuthResult, PreviewAuthHeaders } from "./session-auth.js";
+
+/** How long the canonical allowed-host set is reused (interfaces can change). */
+const HOSTNAME_CACHE_MS = 5_000;
 
 /** The runner tunnel, as `runnerDirectory(...).connectPort` provides it. */
 export type PreviewPortConnector = {
@@ -174,6 +177,12 @@ export class PreviewProxyManager {
   private readonly firstDials = new Map<string, Promise<unknown>>();
   private readonly runnerStreams = new Map<string, number>();
   private readonly learnedHostnames = new Set<string>();
+  /**
+   * Canonical allowed names, checked on every proxied request. Building them
+   * reads interfaces and the TLS certificate, so they are kept briefly.
+   */
+  private hostnameCache: { names: ReadonlySet<string>; at: number } | null =
+    null;
   private readonly stopInvalidations: () => void;
   private readonly recheck: NodeJS.Timeout;
   private tls: ListenerTls | null;
@@ -209,6 +218,16 @@ export class PreviewProxyManager {
         this.learnedHostnames.values().next().value!
       );
     this.learnedHostnames.add(hostname);
+    this.hostnameCache = null;
+  }
+
+  /** `allowedHostnames()`, canonical, rebuilt at most every few seconds. */
+  allowedHostnameSet(now = Date.now()): ReadonlySet<string> {
+    const cached = this.hostnameCache;
+    if (cached && now - cached.at < HOSTNAME_CACHE_MS) return cached.names;
+    const names = canonicalHostnames(this.allowedHostnames());
+    this.hostnameCache = { names, at: now };
+    return names;
   }
 
   allowedHostnames(): string[] {
@@ -301,7 +320,7 @@ export class PreviewProxyManager {
         handler: createPreviewForwarder({
           client,
           target: entry.preview as PreviewTarget,
-          allowedHostnames: () => this.allowedHostnames(),
+          allowedHostnames: () => this.allowedHostnameSet(),
           listenerPort: (): number => listener.port,
           authenticate: (request) => this.authorize(entry, request),
           onError: (error, context) => this.report(error, context),

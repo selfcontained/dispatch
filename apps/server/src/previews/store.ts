@@ -176,7 +176,9 @@ export class PreviewStore implements PreviewLeaseStore, PortQuarantineStore {
   /**
    * Open (or refresh) the agent's preview of one target in one statement:
    * the partial unique index makes concurrent opens of the same target land
-   * on one row. Returns whether a new id was minted.
+   * on one row. Returns whether a new id was minted. Reopening clears the
+   * pinned listener: the agent is vouching for whatever serves the port now
+   * (a restarted dev server), and the next dial re-checks and pins it.
    */
   async upsertOpen(input: {
     agentId: string;
@@ -194,6 +196,8 @@ export class PreviewStore implements PreviewLeaseStore, PortQuarantineStore {
          WHERE status = 'open'
        DO UPDATE SET target_path = EXCLUDED.target_path,
                      title = EXCLUDED.title,
+                     listener_pid = NULL,
+                     listener_started_at = NULL,
                      updated_at = NOW()
        RETURNING ${COLUMNS}, (xmax = 0) AS inserted`,
       [
@@ -364,6 +368,13 @@ export class PreviewStore implements PreviewLeaseStore, PortQuarantineStore {
         WHERE b.attachments @> jsonb_build_array(jsonb_build_object('previewId', $1::text))
           AND NOT b.attachments @> jsonb_build_array(
                 jsonb_build_object('previewId', $1::text, 'status', 'closed'))
+          -- Only cards whose snapshot changes: a repeat open with nothing new
+          -- rewrites and republishes nothing.
+          AND EXISTS (
+                SELECT 1 FROM jsonb_array_elements(b.attachments) AS c(a)
+                 WHERE a->>'type' = 'preview' AND a->>'previewId' = $1
+                   AND a->>'status' IS DISTINCT FROM 'closed'
+                   AND NOT a @> $2::jsonb)
         RETURNING b.id, b.stream_id`,
       [record.id, JSON.stringify(snapshot)]
     );

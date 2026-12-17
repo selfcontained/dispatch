@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { spawn, type ChildProcess } from "node:child_process";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   createServer,
@@ -229,15 +229,58 @@ describe("port.connect grants", () => {
     expect(ports.size).toEqual({ pending: 0, active: 0 });
   });
 
-  it("refuses a peer it cannot verify or that never accepts", async () => {
+  it("accepts a session worker that shares the leased listening socket", async () => {
+    // uvicorn --reload, gunicorn, cluster: the parent listens, a child accepts.
+    const WORKER: ProcessLease = { pid: LEASE.pid + 1, startTime: "300" };
+    const { port } = await target();
+    const shared = (worker: Partial<PortOwnership> = {}) =>
+      scripted({
+        listeners: async () => [LEASE, WORKER],
+        peers: async () => [WORKER],
+        inSession: async (lease, session) =>
+          (lease.pid === LEASE.pid || lease.pid === WORKER.pid) &&
+          session.roots.includes(1),
+        ...worker,
+      });
+    const stream = await open(service(shared()), port);
+    stream.destroy();
+    // Repeat dials of the pinned parent reach its worker too.
+    (await open(service(shared()), port, { expectedLease: LEASE })).destroy();
+    // A worker outside the session, or one not holding this port's listener.
+    await refused(
+      open(
+        service(
+          shared({
+            inSession: async (lease) => lease.pid === LEASE.pid,
+          })
+        ),
+        port
+      ),
+      "forbidden"
+    );
+    await refused(
+      open(
+        service(
+          shared({
+            listeners: async () => [LEASE],
+          })
+        ),
+        port
+      ),
+      "forbidden"
+    );
+  });
+
+  it("refuses a peer it cannot verify, and times out one that never accepts", async () => {
     const { port } = await target();
     await refused(
       open(service(scripted({ peers: async () => null })), port),
       "forbidden"
     );
+    // Still in the backlog: a busy server, not a security refusal.
     await refused(
       open(service(scripted({ peers: async () => [] })), port),
-      "forbidden"
+      "timeout"
     );
   });
 
@@ -387,6 +430,57 @@ describe.runIf(process.platform === "linux")(
       );
       return { pid: proc.pid!, port };
     }
+
+    it.runIf(spawnSync("python3", ["--version"]).status === 0)(
+      "reaches a worker that accepts on its parent's listening socket",
+      async () => {
+        // The parent binds and never accepts; a forked child accepts.
+        const script = [
+          "import os, socket, sys, time",
+          "s = socket.socket()",
+          "s.bind(('127.0.0.1', 0))",
+          "s.listen()",
+          "print(s.getsockname()[1], flush=True)",
+          "if os.fork() == 0:",
+          "    while True:",
+          "        c, _ = s.accept()",
+          "        c.sendall(c.recv(64))",
+          "        c.close()",
+          "while True: time.sleep(60)",
+        ].join("\n");
+        // Its own process group, so the forked worker dies with it.
+        const proc = spawn("python3", ["-c", script], {
+          env: { PATH: process.env.PATH },
+          detached: true,
+        });
+        onTestFinished(() => {
+          try {
+            process.kill(-proc.pid!, "SIGKILL");
+          } catch {
+            // Already gone.
+          }
+        });
+        const port = Number(
+          await new Promise<string>((resolve) =>
+            createInterface({ input: proc.stdout! }).once("line", resolve)
+          )
+        );
+        const ports = new PortService({
+          ownership: procOwnership(),
+          sessionProcesses: async () => ({ roots: [proc.pid!] }),
+          deniedPorts: () => [],
+        });
+        const t = token();
+        const { lease } = await ports.calls["port.connect"](
+          { session: SESSION, token: t, host: "127.0.0.1", port },
+          context()
+        );
+        expect(lease.pid).toBe(proc.pid);
+        const stream = await present(ports, t);
+        expect(await echo(stream, "via worker")).toBe("via worker");
+        stream.destroy();
+      }
+    );
 
     it("grants only the owning session's listener and verifies the peer", async () => {
       const mine = await child();

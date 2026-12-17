@@ -131,7 +131,8 @@ posted }`. `openUrl` is a Dispatch route (`/api/v1/previews/<id>/open`), never
 `localhost`.
 
 - **Again for the same port** updates that preview's title or path and keeps
-  its `previewId`. A retry with its latest `requestId` reuses the card instead
+  its `previewId`. Call it again after restarting your dev server: the
+  preview shows blocked until you do. A retry with its latest `requestId` reuses the card instead
   of posting; a new `requestId` posts a fresh card. `posted: false` means no
   new card appeared: to show it in this turn or thread, `post` the
   `previewId` or pass a new `requestId`.
