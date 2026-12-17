@@ -133,7 +133,12 @@ it("shows up to date after a check finds nothing", async () => {
 it("hides install actions while installing", async () => {
   serve({
     connected: true,
-    state: { ...IDLE, phase: "installing", availableVersion: "1.0.2" },
+    state: {
+      ...IDLE,
+      phase: "installing",
+      availableVersion: "1.0.2",
+      progress: { step: "prepare", percent: null },
+    },
   });
   await screen.findByText("Preparing server");
   expect(screen.queryByRole("button", { name: "Update to 1.0.2" })).toBeNull();
@@ -417,4 +422,106 @@ it("matches the web retry instruction to its Try again button", async () => {
   expect(screen.getByTestId("update-error").textContent).not.toContain(
     "Retry Update Recovery"
   );
+});
+
+const COMPLETED: MacAppUpdateSnapshot = {
+  connected: true,
+  state: { ...IDLE, version: "1.0.2" },
+  recovery: {
+    id: "done",
+    phase: "committed",
+    oldBuild: "100",
+    targetBuild: "101",
+    error: null,
+    serviceRestored: true,
+  },
+};
+it("shows a fresh native error after Done with the old journal still present", async () => {
+  const client = new QueryClient();
+  serve(COMPLETED, 202, { snapshot: null }, client);
+  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Check for updates" })
+  );
+  act(() => {
+    client.setQueryData(MAC_APP_UPDATE_QUERY_KEY, {
+      ...COMPLETED,
+      state: { ...COMPLETED.state!, phase: "error", error: "New check failed" },
+    });
+  });
+  await screen.findByText("New check failed", { exact: false });
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+});
+it("shows a rejected check after Done rather than the old outcome", async () => {
+  serve(COMPLETED, 409);
+  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Check for updates" })
+  );
+  await screen.findByText(/Mac app went away/);
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+});
+it("shows a later automatic download before its new journal exists", async () => {
+  const client = new QueryClient();
+  serve(COMPLETED, 202, { snapshot: null }, client);
+  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  act(() => {
+    client.setQueryData(MAC_APP_UPDATE_QUERY_KEY, {
+      ...COMPLETED,
+      state: {
+        ...COMPLETED.state!,
+        phase: "downloading",
+        availableVersion: "1.0.3",
+        progress: { step: "download", percent: 41 },
+      },
+    });
+  });
+  await screen.findByText("41%");
+  expect(screen.queryByRole("button", { name: "Update to 1.0.3" })).toBeNull();
+});
+it("settles a joined install whose target was initially unknown", async () => {
+  const client = new QueryClient();
+  serve(
+    {
+      connected: true,
+      state: {
+        ...IDLE,
+        phase: "installing",
+        progress: { step: "prepare", percent: null },
+      },
+    },
+    202,
+    { snapshot: null },
+    client
+  );
+  await screen.findByText("Preparing server");
+  act(() => {
+    client.setQueryData(MAC_APP_UPDATE_QUERY_KEY, COMPLETED);
+  });
+  await screen.findByText("Updated to 1.0.2");
+});
+it("does not turn artifact maintenance after a check into an update attempt", async () => {
+  const client = new QueryClient();
+  serve(
+    { connected: true, state: { ...IDLE, phase: "checking" } },
+    202,
+    { snapshot: null },
+    client
+  );
+  await screen.findByRole("status");
+  act(() => {
+    client.setQueryData(MAC_APP_UPDATE_QUERY_KEY, {
+      connected: true,
+      state: { ...IDLE, phase: "installing", progress: null },
+    });
+  });
+  act(() => {
+    client.setQueryData(MAC_APP_UPDATE_QUERY_KEY, {
+      connected: true,
+      state: IDLE,
+    });
+  });
+  await screen.findByRole("button", { name: "Check for updates" });
+  expect(screen.queryByText("Result not reported")).toBeNull();
+  expect(localStorage.getItem("dispatch:updates:mac-app-attempt")).toBeNull();
 });

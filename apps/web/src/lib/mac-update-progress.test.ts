@@ -6,6 +6,8 @@ import {
 } from "@dispatch/shared";
 import {
   deriveMacUpdateProgress,
+  advanceMacUpdateAttempt,
+  recoveryResultKey,
   type MacUpdateAttempt,
 } from "./mac-update-progress";
 
@@ -112,8 +114,10 @@ describe("update continuity", () => {
   });
   it("waits for the new server version rather than presenting old cached metadata as success", () => {
     expect(
-      derive({ connected: true, state, recovery }, { serverVersion: "2.1.2" })
-        ?.phase
+      derive(
+        { connected: true, state, recovery },
+        { serverVersion: "2.1.2", versionRefreshing: true }
+      )?.phase
     ).toBe("reconnected");
     expect(
       derive({ connected: true, state, recovery }, { serverVersion: "2.1.4" })
@@ -149,13 +153,16 @@ describe("update continuity", () => {
       state: { ...state, phase: "idle" as const, version: "2.1.4" },
       recovery,
     };
-    expect(derive(snapshot, { attempt: null, dismissedId: "new" })?.phase).toBe(
-      "current"
-    );
+    expect(
+      derive(snapshot, {
+        attempt: null,
+        dismissedId: recoveryResultKey(recovery),
+      })
+    ).toBeNull();
     expect(
       derive(
         { ...snapshot, recovery: { ...recovery, id: "later" } },
-        { attempt: null, dismissedId: "new" }
+        { attempt: null, dismissedId: recoveryResultKey(recovery) }
       )?.phase
     ).toBe("success");
   });
@@ -179,4 +186,218 @@ describe("update continuity", () => {
       })
     ).toMatchObject({ phase: "download", percent: 51 });
   });
+});
+
+it("does not create an attempt for maintenance without reported progress", () => {
+  const maintenance = { connected: true, state: { ...state, progress: null } };
+  expect(
+    advanceMacUpdateAttempt(maintenance, null, "connected", 100)
+  ).toBeNull();
+  expect(derive(maintenance, { attempt: null })).toBeNull();
+});
+it("records a new automatic download while a previous restored journal remains", () => {
+  const next = {
+    connected: true,
+    state: {
+      ...state,
+      phase: "downloading" as const,
+      availableVersion: "2.1.5",
+      progress: { step: "download" as const, percent: 41 },
+    },
+    recovery,
+  };
+  const observed = advanceMacUpdateAttempt(next, null, "connected", 100);
+  expect(observed).toMatchObject({ target: "2.1.5", previousId: "new" });
+  expect(observed?.transactionId).toBeUndefined();
+  expect(
+    derive(next, {
+      attempt: observed,
+      dismissedId: recoveryResultKey(recovery),
+    })?.phase
+  ).toBe("download");
+});
+it("keeps an unknown observed target distinct and fills it when reported", () => {
+  const observed = advanceMacUpdateAttempt(
+    { connected: true, state: { ...state, availableVersion: null } },
+    null,
+    "connected",
+    100
+  )!;
+  expect(observed.target).toBeNull();
+  expect(
+    advanceMacUpdateAttempt(
+      { connected: true, state },
+      observed,
+      "connected",
+      200
+    )?.target
+  ).toBe("2.1.4");
+  expect(
+    derive(
+      {
+        connected: true,
+        state: {
+          ...state,
+          phase: "idle",
+          version: "2.1.4",
+          availableVersion: null,
+        },
+        recovery,
+      },
+      { attempt: observed }
+    )?.phase
+  ).toBe("success");
+});
+it("turns a rehydrated unobserved attempt into a dismissible unknown", () => {
+  const pending = {
+    ...attempt,
+    transactionId: undefined,
+    installing: false,
+    started: false,
+  };
+  const idle = {
+    connected: true,
+    state: { ...state, phase: "idle" as const, progress: null },
+  };
+  expect(derive(idle, { attempt: pending, requestLive: true })?.phase).toBe(
+    "check"
+  );
+  expect(derive(idle, { attempt: pending, requestLive: false })?.phase).toBe(
+    "unknown"
+  );
+});
+it("surfaces unhandled restoration errors then settles a later handled event", () => {
+  const errored = {
+    connected: true,
+    state: {
+      ...state,
+      phase: "recovery" as const,
+      error: "Backup preservation failed",
+    },
+    recovery: { ...recovery, serviceRestored: false },
+  };
+  expect(derive(errored)).toMatchObject({
+    phase: "failed",
+    detail: "Choose Retry Update Recovery on the Mac",
+  });
+  expect(derive({ ...errored, recovery })?.phase).toBe("success");
+});
+it("does not conceal fresh native errors after acknowledgement", () => {
+  const snapshot = {
+    connected: true,
+    state: { ...state, phase: "error" as const, error: "New network error" },
+    recovery,
+  };
+  expect(
+    derive(snapshot, {
+      attempt: null,
+      dismissedId: recoveryResultKey(recovery),
+    })
+  ).toBeNull();
+});
+it("shows same-ID recovery retry and changed outcome after Done", () => {
+  const required = {
+    ...recovery,
+    phase: "recoveryRequired" as const,
+    serviceRestored: false,
+  };
+  const overrides = { attempt: null, dismissedId: recoveryResultKey(required) };
+  const snapshot = { connected: false, state: null, recovery: required };
+  expect(derive(snapshot, overrides)).toBeNull();
+  expect(
+    derive(
+      { ...snapshot, recovery: { ...required, phase: "restoring" } },
+      overrides
+    )?.phase
+  ).toBe("reconnected");
+  expect(
+    derive(
+      {
+        ...snapshot,
+        recovery: { ...required, phase: "rolledBack", serviceRestored: true },
+      },
+      overrides
+    )?.phase
+  ).toBe("rollback");
+});
+it("measures each outage separately and retains a verified result on disconnect", () => {
+  const snapshot = { connected: true, state };
+  const first = advanceMacUpdateAttempt(
+    snapshot,
+    { ...attempt, offlineAt: undefined },
+    "disconnected",
+    1000
+  )!;
+  const connected = advanceMacUpdateAttempt(
+    snapshot,
+    first,
+    "connected",
+    2000
+  )!;
+  expect(connected.offlineAt).toBeUndefined();
+  const second = advanceMacUpdateAttempt(
+    snapshot,
+    connected,
+    "disconnected",
+    200000
+  )!;
+  expect(second.offlineAt).toBe(200000);
+  expect(
+    derive(snapshot, { attempt: second, disconnected: true, now: 201000 })
+      ?.detail
+  ).toBe("Offline 0:01");
+  expect(derive({ ...snapshot, recovery }, { disconnected: true })?.phase).toBe(
+    "success"
+  );
+});
+it("marks only a specifically reported failed segment, not a generic abort", () => {
+  expect(
+    derive({
+      connected: true,
+      state: {
+        ...state,
+        phase: "error",
+        error: "Download interrupted",
+        progress: { step: "download", percent: null },
+      },
+    })?.failedSegment
+  ).toBe("download");
+  expect(
+    derive({
+      connected: true,
+      state,
+      recovery: {
+        ...recovery,
+        phase: "aborted",
+        error: "Backup verification failed",
+      },
+    })?.failedSegment
+  ).toBeUndefined();
+  expect(
+    derive({ connected: true, state: null })?.completedSteps
+  ).toBeUndefined();
+});
+
+it("keeps an accepted attempt in progress during a live check, then permits an idle unknown", () => {
+  const pending = {
+    ...attempt,
+    transactionId: undefined,
+    installing: false,
+    started: false,
+  };
+  expect(
+    derive(
+      {
+        connected: true,
+        state: { ...state, phase: "checking", progress: null },
+      },
+      { attempt: pending, requestLive: false }
+    )?.phase
+  ).toBe("check");
+  expect(
+    derive(
+      { connected: true, state: { ...state, phase: "idle", progress: null } },
+      { attempt: pending, requestLive: false }
+    )?.phase
+  ).toBe("unknown");
 });

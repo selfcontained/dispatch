@@ -33,6 +33,7 @@ export type UpdateProgressView = {
   elapsed: string;
   percent?: number;
   completedSteps?: number;
+  failedSegment?: Segment;
   tint: Tint;
   badge?: { tone: BadgeTone; text: string };
   results: [StepKind, string][];
@@ -45,7 +46,10 @@ const SEGMENTS: { id: Segment; label: string; grow: number }[] = [
   { id: "restart", label: "Restart", grow: 3.4 },
 ];
 
-function segmentStates(phase: Phase): Record<Segment, SegState> {
+function segmentStates(
+  phase: Phase,
+  failedSegment?: Segment
+): Record<Segment, SegState> {
   const order: Segment[] = [
     "download",
     "extract",
@@ -64,14 +68,14 @@ function segmentStates(phase: Phase): Record<Segment, SegState> {
     reconnected: 4,
     success: 5,
     rollback: 4,
-    failed: 0,
-    unknown: 4,
+    failed: -1,
+    unknown: -1,
     current: -1,
   };
   const at = activeIndex[phase];
   return Object.fromEntries(
     order.map((id, i) => {
-      if (phase === "failed" && i === 0) return [id, "failed"];
+      if (phase === "failed" && id === failedSegment) return [id, "failed"];
       if (phase === "rollback" && i === 4) return [id, "rolledback"];
       if (phase === "unknown" && i === 4) return [id, "pending"];
       return [id, i < at ? "done" : i === at ? "active" : "pending"];
@@ -112,14 +116,16 @@ function Track({
   percent,
   reduce,
   completedSteps,
+  failedSegment,
 }: {
   phase: Phase;
   tint: Tint;
   percent?: number;
   reduce: boolean;
   completedSteps?: number;
+  failedSegment?: Segment;
 }) {
-  const states = segmentStates(phase);
+  const states = segmentStates(phase, failedSegment);
   if (phase === "down" && completedSteps !== undefined) {
     SEGMENTS.slice(0, 4).forEach((segment, index) => {
       states[segment.id] = index < completedSteps ? "done" : "pending";
@@ -342,7 +348,9 @@ export function UpdateProgressCard({
               {view.title}
             </h3>
             <p className="font-mono text-body-sm text-muted-foreground">
-              {phase === "current" || view.from === view.target ? (
+              {phase === "current" ||
+              view.from === view.target ||
+              view.target === "Update" ? (
                 view.target
               ) : (
                 <>
@@ -380,6 +388,7 @@ export function UpdateProgressCard({
               tint={bodyView.tint}
               percent={bodyView.percent}
               completedSteps={bodyView.completedSteps}
+              failedSegment={bodyView.failedSegment}
               reduce={false}
             />
           </div>

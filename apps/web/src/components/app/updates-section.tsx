@@ -21,6 +21,7 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
     infoProgress,
 
     versionInfo,
+    versionInfoRefreshing,
     versionInfoError,
     retryVersionInfo,
     notesExpanded,
@@ -67,7 +68,10 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
           />
         )
       ) : versionInfo.updateOwner === "macos-app" ? (
-        <MacAppUpdatesCard serverVersion={versionInfo.version} />
+        <MacAppUpdatesCard
+          serverVersion={versionInfo.version}
+          versionRefreshing={versionInfoRefreshing}
+        />
       ) : (
         <>
           <UpdatesPreferences

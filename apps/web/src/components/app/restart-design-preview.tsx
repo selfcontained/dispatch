@@ -276,6 +276,9 @@ export function RestartDesignPreview(): JSX.Element {
             target: TO,
             elapsed: clock(ms - T.check),
             results: stepsFor(phase),
+            ...(phase === "failed"
+              ? { failedSegment: "download" as const }
+              : {}),
           }}
           onDone={done}
           onCheck={() => setFixed("idle")}

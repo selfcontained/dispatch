@@ -1,10 +1,11 @@
 import { useUiStreamConnection } from "@/hooks/use-ui-stream-connection";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAtom } from "jotai";
 import { atomWithLocalStorage } from "@/lib/store";
 import {
   deriveMacUpdateProgress,
-  matchingRecovery,
+  advanceMacUpdateAttempt,
+  recoveryResultKey,
   isTerminalRecovery,
   type MacUpdateAttempt,
 } from "@/lib/mac-update-progress";
@@ -85,7 +86,8 @@ const installAtom = atomWithLocalStorage<Install | null>(
       value === null ||
       (typeof value === "object" &&
         value !== null &&
-        typeof (value as Install).target === "string" &&
+        ((value as Install).target === null ||
+          typeof (value as Install).target === "string") &&
         typeof (value as Install).from === "string" &&
         typeof (value as Install).startedAt === "number" &&
         Number.isFinite((value as Install).startedAt)),
@@ -114,8 +116,12 @@ function useInstall() {
  */
 export function MacAppUpdatesCard({
   serverVersion,
-}: { serverVersion?: string | null } = {}): JSX.Element {
-  const { data, isPending } = useMacAppUpdate();
+  versionRefreshing,
+}: {
+  serverVersion?: string | null;
+  versionRefreshing?: boolean;
+} = {}): JSX.Element {
+  const { data, isPending, dataUpdatedAt } = useMacAppUpdate();
   const connection = useUiStreamConnection();
   const { data: cached } = useCachedReleaseInfo();
   const action = useMacAppUpdateAction();
@@ -123,61 +129,27 @@ export function MacAppUpdatesCard({
   const [install, setInstall] = useInstall();
   const [dismissedId, setDismissedId] = useAtom(dismissedResultAtom);
   const [dismissedError, setDismissedError] = useAtom(dismissedErrorAtom);
+  useEffect(() => {
+    if (dismissedError && data?.connected && data.state && !data.state.error)
+      setDismissedError(null);
+  }, [data, dismissedError, setDismissedError]);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+  const liveRequest = useRef<{ startedAt: number; snapshotAt: number } | null>(
+    null
+  );
   useEffect(() => {
-    const recovery = matchingRecovery(data, install);
-    const active =
-      data?.state?.phase === "installing" ||
-      data?.state?.phase === "downloading";
-    if (!install) {
-      if (
-        active &&
-        !(recovery && isTerminalRecovery(recovery) && recovery.serviceRestored)
-      )
-        setInstall({
-          target:
-            data?.state?.availableVersion ?? data?.state?.version ?? "Dispatch",
-          from: data?.state?.version ?? "Dispatch",
-          installing: data?.state?.phase === "installing",
-          startedAt: Date.now(),
-          transactionId: recovery?.id,
-        });
-      return;
-    }
-    const finished =
-      Boolean(
-        recovery &&
-        isTerminalRecovery(recovery) &&
-        (recovery.serviceRestored || recovery.phase === "recoveryRequired")
-      ) || Boolean(data?.state?.error && !install.retrying);
-    const next = {
-      ...install,
-      offlineAt:
-        connection === "disconnected"
-          ? (install.offlineAt ?? Date.now())
-          : install.offlineAt,
-      transactionId: install.transactionId ?? recovery?.id,
-      finishedAt: finished
-        ? (install.finishedAt ?? Date.now())
-        : install.finishedAt,
-      installing: install.installing || data?.state?.phase === "installing",
-      started: install.started || active,
-      retrying: install.retrying && Boolean(data?.state?.error),
-    };
-    if (JSON.stringify(next) !== JSON.stringify(install)) setInstall(next);
+    const next = advanceMacUpdateAttempt(
+      data,
+      install,
+      connection ?? "connecting",
+      Date.now()
+    );
+    if (next !== install) setInstall(next);
   }, [connection, data, install, setInstall]);
-  const progressView = deriveMacUpdateProgress({
-    snapshot: data,
-    attempt: install,
-    disconnected: connection === "disconnected",
-    now,
-    serverVersion,
-    dismissedId,
-  });
   const reportedState =
     !data?.connected && data?.state?.phase === "downloading"
       ? null
@@ -187,6 +159,20 @@ export function MacAppUpdatesCard({
     reportedState?.error && nativeErrorKey(reportedState) === dismissedError
       ? { ...reportedState, phase: "idle" as const, error: null }
       : reportedState;
+  const progressView = deriveMacUpdateProgress({
+    snapshot: data ? { ...data, state } : data,
+    attempt: install,
+    disconnected: connection === "disconnected",
+    now,
+    serverVersion,
+    dismissedId,
+    versionRefreshing,
+    requestLive: Boolean(
+      install &&
+      liveRequest.current?.startedAt === install.startedAt &&
+      (dataUpdatedAt ?? 0) <= (liveRequest.current?.snapshotAt ?? 0)
+    ),
+  });
   const feedback = useActionFeedback({
     holdPendingUntilServer: true,
     serverVersion: state
@@ -219,7 +205,7 @@ export function MacAppUpdatesCard({
 
   const startCheck = () => {
     setInstall(null);
-    if (data?.recovery) setDismissedId(data.recovery.id);
+    if (data?.recovery) setDismissedId(recoveryResultKey(data.recovery));
     setDismissedError(nativeErrorKey(data?.state));
     void feedback.run(() => action.mutateAsync("check"), {
       pendingLabel: "Checking for updates…",
@@ -232,17 +218,20 @@ export function MacAppUpdatesCard({
       Boolean(data?.state?.error) || data?.state?.phase === "error";
     // A refused request is the dialog's to show.
     await action.mutateAsync("install");
-    if (target && state)
+    if (target && state) {
+      const startedAt = Date.now();
+      liveRequest.current = { startedAt, snapshotAt: dataUpdatedAt ?? 0 };
       setInstall({
         target,
         from: state.version,
         installing: false,
         retrying,
-        startedAt: Date.now(),
+        startedAt,
         ...(data?.recovery && !isTerminalRecovery(data.recovery)
           ? { transactionId: data.recovery.id }
           : { previousId: data?.recovery?.id }),
       });
+    }
   };
 
   const current = cardState({
@@ -270,7 +259,11 @@ export function MacAppUpdatesCard({
         }
       : null;
   const displayedProgress =
-    view.key === "checking" ? restingView : (progressView ?? restingView);
+    view.key === "check-failed"
+      ? null
+      : view.key === "checking"
+        ? restingView
+        : (progressView ?? restingView);
   const available = state?.availableVersion;
   const crossing = isMajorCrossing(state?.version, available);
   // The server's last check may describe the same release; use its date and

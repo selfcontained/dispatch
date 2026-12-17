@@ -8,7 +8,7 @@ import type {
 } from "@/components/app/update-progress-card";
 
 export type MacUpdateAttempt = {
-  target: string;
+  target: string | null;
   from: string;
   installing: boolean;
   startedAt?: number;
@@ -36,6 +36,74 @@ export function matchingRecovery(
     return r.id === attempt.transactionId ? r : undefined;
   return r.id !== attempt.previousId ? r : undefined;
 }
+export function recoveryResultKey(r: MacAppUpdateRecovery): string {
+  return `${r.id}:${r.phase}:${r.serviceRestored ? "handled" : "pending"}`;
+}
+export function hasUpdateEvidence(
+  snapshot: MacAppUpdateSnapshot | undefined,
+  attempt: MacUpdateAttempt | null
+): boolean {
+  const state = snapshot?.state,
+    r = matchingRecovery(snapshot, attempt);
+  if (state?.phase === "downloading") return true;
+  return (
+    state?.phase === "installing" &&
+    Boolean(
+      attempt ||
+      state.progress ||
+      (r && !r.serviceRestored && r.phase !== "staged")
+    ) &&
+    !(r && isTerminalRecovery(r) && r.serviceRestored)
+  );
+}
+export function advanceMacUpdateAttempt(
+  snapshot: MacAppUpdateSnapshot | undefined,
+  attempt: MacUpdateAttempt | null,
+  connection: string,
+  now: number
+): MacUpdateAttempt | null {
+  const r = matchingRecovery(snapshot, attempt),
+    active = hasUpdateEvidence(snapshot, attempt);
+  if (
+    !attempt ||
+    (snapshot?.state?.phase === "downloading" && r && isTerminalRecovery(r))
+  ) {
+    if (!active) return null;
+    const previous = snapshot?.recovery;
+    return {
+      target: snapshot?.state?.availableVersion ?? null,
+      from: snapshot?.state?.version ?? "Dispatch",
+      installing: snapshot?.state?.phase === "installing",
+      startedAt: now,
+      ...(previous && isTerminalRecovery(previous)
+        ? { previousId: previous.id }
+        : { transactionId: previous?.id }),
+    };
+  }
+  const finished =
+    Boolean(
+      r &&
+      isTerminalRecovery(r) &&
+      (r.serviceRestored || r.phase === "recoveryRequired")
+    ) || Boolean(snapshot?.state?.error && !attempt.retrying);
+  const next = {
+    ...attempt,
+    target: attempt.target ?? snapshot?.state?.availableVersion ?? null,
+    offlineAt:
+      connection === "disconnected" && !finished
+        ? (attempt.offlineAt ?? now)
+        : connection === "connected"
+          ? undefined
+          : attempt.offlineAt,
+    transactionId: attempt.transactionId ?? r?.id,
+    finishedAt: finished ? (attempt.finishedAt ?? now) : undefined,
+    installing:
+      attempt.installing || (active && snapshot?.state?.phase === "installing"),
+    started: attempt.started || active,
+    retrying: attempt.retrying && Boolean(snapshot?.state?.error),
+  };
+  return JSON.stringify(next) === JSON.stringify(attempt) ? attempt : next;
+}
 export function updateClock(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -48,6 +116,8 @@ export function deriveMacUpdateProgress({
   now,
   serverVersion,
   dismissedId,
+  requestLive = false,
+  versionRefreshing = false,
 }: {
   snapshot: MacAppUpdateSnapshot | undefined;
   attempt: MacUpdateAttempt | null;
@@ -55,22 +125,38 @@ export function deriveMacUpdateProgress({
   now: number;
   serverVersion?: string | null;
   dismissedId?: string | null;
+  requestLive?: boolean;
+  versionRefreshing?: boolean;
 }): (UpdateProgressView & { resultId: string | null }) | null {
   const state = snapshot?.state;
-  const r = matchingRecovery(snapshot, attempt);
-  const active =
-    (state?.phase === "installing" || state?.phase === "downloading") &&
-    !(r && isTerminalRecovery(r) && r.serviceRestored);
+  let r = matchingRecovery(snapshot, attempt);
+  const active = hasUpdateEvidence(snapshot, attempt);
+  // A new download can precede creation of its journal. Ignore the previous outcome.
+  if (
+    state?.phase === "downloading" &&
+    r &&
+    isTerminalRecovery(r) &&
+    !attempt?.transactionId
+  )
+    r = undefined;
+  if (
+    r &&
+    isTerminalRecovery(r) &&
+    dismissedId === recoveryResultKey(r) &&
+    !attempt &&
+    !active
+  )
+    return null;
   const relevant = Boolean(attempt || active || (r && r.phase !== "staged"));
   if (!relevant) return null;
   const from = attempt?.from ?? state?.version ?? serverVersion ?? "Dispatch";
   const current = serverVersion ?? state?.version ?? from;
-  const target = attempt?.target ?? state?.availableVersion ?? current;
+  const target = attempt?.target ?? state?.availableVersion ?? "Update";
   const elapsed = attempt?.startedAt
     ? updateClock((attempt.finishedAt ?? now) - attempt.startedAt)
     : "";
   const resultId =
-    r?.id ??
+    (r ? recoveryResultKey(r) : null) ??
     (attempt ? `attempt:${attempt.startedAt ?? attempt.target}` : null);
   const base: UpdateProgressView & { resultId: string | null } = {
     phase: "prepare",
@@ -84,6 +170,13 @@ export function deriveMacUpdateProgress({
     results: [],
     resultId,
   };
+  if (!snapshot && attempt)
+    return {
+      ...base,
+      phase: "reconnected",
+      status: "Reading update result",
+      detail: "Reconnecting",
+    };
   const finish = (
     phase: UpdateProgressPhase,
     title: string,
@@ -92,6 +185,7 @@ export function deriveMacUpdateProgress({
     results: UpdateProgressView["results"]
   ): typeof base => ({
     ...base,
+    target: phase === "success" ? current : base.target,
     phase,
     title,
     status,
@@ -122,21 +216,17 @@ export function deriveMacUpdateProgress({
               : "No result",
     },
   });
-  const available =
-    state?.availableVersion && state.availableVersion !== current
-      ? state.availableVersion
-      : null;
-  // A previous acknowledgement must never conceal a newly running attempt.
-  if (resultId && dismissedId === resultId && !active && !attempt)
-    return {
-      ...base,
-      phase: available ? "idle" : "current",
-      title: available ? "Update available" : `Dispatch ${current}`,
-      target: available ?? current,
-      status: "Up to date",
-      tint: "neutral",
-    };
-  if (disconnected && (active || attempt || (r && !r.serviceRestored))) {
+  const settled =
+    Boolean(
+      r &&
+      isTerminalRecovery(r) &&
+      (r.serviceRestored || r.phase === "recoveryRequired")
+    ) || Boolean(attempt?.finishedAt);
+  if (
+    disconnected &&
+    !settled &&
+    (active || attempt || (r && !r.serviceRestored))
+  ) {
     const lastStep = state?.progress?.step;
     const knownPrefix = lastStep
       ? ({ download: 0, extract: 1, prepare: 2, stop: 3 }[
@@ -164,6 +254,21 @@ export function deriveMacUpdateProgress({
         "Choose Retry Update Recovery on the Mac",
         [["fail", r.error ?? "Service restoration could not finish"]]
       );
+    if (
+      !r.serviceRestored &&
+      !attempt?.retrying &&
+      (state?.phase === "recovery" || state?.phase === "error" || state?.error)
+    )
+      return finish(
+        "failed",
+        "Update needs attention",
+        "Recovery needs attention",
+        "Choose Retry Update Recovery on the Mac",
+        [
+          ["fail", state.error ?? "Service restoration failed"],
+          ["info", "Restoration unconfirmed"],
+        ]
+      );
     if (["committed", "rolledBack", "aborted"].includes(r.phase)) {
       if (!r.serviceRestored)
         return {
@@ -172,13 +277,25 @@ export function deriveMacUpdateProgress({
           status: "Restoring service",
           detail: "Waiting for restoration confirmation",
         };
-      if (r.phase === "committed" && attempt && current !== attempt.target)
+      if (r.phase === "committed" && versionRefreshing)
         return {
           ...base,
           phase: "reconnected",
           status: "Reading update result",
           detail: "Refreshing the running version",
         };
+      if (
+        r.phase === "committed" &&
+        attempt?.target &&
+        current !== attempt.target
+      )
+        return finish(
+          "unknown",
+          `Running ${current}`,
+          "Result not reported",
+          "Reported target could not be confirmed",
+          [["info", "Restoration record does not match the reported version"]]
+        );
       if (r.phase === "committed")
         return finish(
           "success",
@@ -234,14 +351,19 @@ export function deriveMacUpdateProgress({
     };
   }
   if (state?.error && !attempt?.retrying)
-    return finish(
-      "failed",
-      "Update didn’t finish",
-      "Update failed",
-      `Running ${current}`,
-      [["fail", state.error]]
-    );
-  if (active) {
+    return {
+      ...finish(
+        "failed",
+        "Update didn’t finish",
+        "Update failed",
+        `Running ${current}`,
+        [["fail", state.error]]
+      ),
+      ...(state.progress?.step === "download"
+        ? { failedSegment: "download" as const }
+        : {}),
+    };
+  if (active && state) {
     const step =
       state.progress?.step ??
       (state.phase === "downloading" ? "download" : "prepare");
@@ -274,7 +396,17 @@ export function deriveMacUpdateProgress({
         : {}),
     };
   }
-  if (attempt?.retrying || (attempt && !attempt.started && !attempt.installing))
+  if (attempt && state?.phase === "checking")
+    return {
+      ...base,
+      phase: "check",
+      status: "Starting update",
+      detail: `Dispatch ${target}`,
+    };
+  if (
+    requestLive &&
+    (attempt?.retrying || (attempt && !attempt.started && !attempt.installing))
+  )
     return {
       ...base,
       phase: "check",

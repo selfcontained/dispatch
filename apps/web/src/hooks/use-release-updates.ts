@@ -239,6 +239,7 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
     infoProgress,
 
     versionInfo,
+    versionInfoRefreshing: versionQuery.isFetching,
     versionInfoError: versionQuery.isError,
     retryVersionInfo: () => void versionQuery.refetch(),
     notesExpanded,

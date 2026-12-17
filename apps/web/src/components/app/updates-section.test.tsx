@@ -86,6 +86,7 @@ function stubHook(overrides: Partial<ReleaseUpdates> = {}): void {
     return {
       status: { tag: "v1.0.0", deployedAt: null },
       infoProgress: null,
+      versionInfoRefreshing: false,
       versionInfo: {
         releaseTag: "v1.0.0",
         version: "1.0.0",
