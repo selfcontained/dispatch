@@ -74,11 +74,11 @@ const MEMO_KEY = "activity-sum";
  * call's kind can change as its input streams in, and a step the feed
  * drops from view is still counted.
  */
-export function useActivitySum(steps: Step[]): string | undefined {
-  // Kept in the row's state, which outlives the placeholder: it unmounts
-  // while the progress text is open and when the row scrolls away.
+export function useActivitySum(steps: Step[] | undefined): string | undefined {
+  // The feed keeps this tally even when the row scrolls out of view.
   const row = useContext(ChatRowStateContext);
   const local = useRef<ActivityMemo | null>(null);
+  if (!steps) return undefined;
   let memo = (row?.get(MEMO_KEY) as ActivityMemo | undefined) ?? local.current;
   if (!memo) {
     memo = { kinds: new Map(), failed: new Set() };

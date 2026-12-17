@@ -1510,6 +1510,7 @@ export function ChatPane({
           <div className="relative min-h-0 flex-1">
             <div
               ref={scrollRef}
+              data-chat-scroll=""
               data-testid="chat-scroll"
               onScroll={onScroll}
               // Images in the feed size themselves after they load; keep the
@@ -1583,7 +1584,7 @@ export function ChatPane({
               {!following && (farFromBottom || pendingBelow) ? (
                 <motion.div
                   key="jump-to-bottom"
-                  className="pointer-events-none absolute bottom-3 right-3"
+                  className="dispatch-chat-jump pointer-events-none absolute bottom-3 right-3"
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}

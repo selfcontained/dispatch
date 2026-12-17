@@ -1,7 +1,6 @@
 import { useAtomValue } from "jotai";
 import { AutoHeight } from "./auto-height";
 import { chatShowProgressTextAtom } from "@/lib/store";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { memo, type ReactNode, useMemo } from "react";
 import {
   AUTHENTICATION_REQUIRED,
@@ -26,7 +25,6 @@ import { ActivityBlock } from "./activity-block";
 import { turnAnswerText } from "./answer-text";
 import type { Trace, Turn } from "./contracts";
 import { turnLabelFromSteps } from "./registry";
-import { arrive } from "./motion";
 import { turnTrace } from "./trace";
 import {
   type ResultRetry,
@@ -35,7 +33,7 @@ import {
   ResultTurn,
 } from "./result-turn";
 import { useChatRowState } from "../chat-row-state";
-import { ResponsePlaceholder } from "./response-placeholder";
+import { LiveActivity } from "./live-activity";
 import { progressSummary } from "./activity-summary";
 import { type FoldedEntry, TurnAttachments } from "./turn-attachments";
 
@@ -153,7 +151,7 @@ export function TurnAnswer({
   );
   // One turn's progress text, shown on request while the setting hides it.
   const [peek, setPeek] = useChatRowState<boolean>("progress-peek", false);
-  const reduced = useReducedMotion();
+
   const onRetryTurn = ctx.onRetryTurn;
   const retryPending = ctx.retrying?.has(block.id) ?? false;
   const retry = useMemo<ResultRetry | undefined>(
@@ -223,6 +221,32 @@ export function TurnAnswer({
     ]
   );
 
+  const reading = peek && !showProgressText;
+  const renderText = (text: string) => (
+    <MentionText
+      spans={mentionSpans(text, historicalMentionablesOf(block, ctx))}
+    />
+  );
+  const body = turn.settled ? (
+    <ResultTurn
+      turn={result}
+      inlineProgress={reading}
+      // A failed sign-in requires authentication before retrying.
+      retry={authFailed && !signIn && turn.retry === "open" ? undefined : retry}
+      signIn={signIn}
+      renderText={renderText}
+    />
+  ) : result.content ? (
+    <div data-testid="chat-turn-live-text">
+      <ResultText
+        content={result.content}
+        muted
+        streaming
+        renderText={renderText}
+      />
+    </div>
+  ) : null;
+
   return (
     <div
       className={cn(
@@ -233,103 +257,48 @@ export function TurnAnswer({
       data-turn-id={block.id}
       data-settled={turn.settled ? "true" : undefined}
     >
-      <AutoHeight data-testid="chat-turn-body">
-        {turn.settled ? (
-          <ResultTurn
-            turn={result}
-            // Retry turn cannot clear a lapsed sign-in; without the sign-in
-            // offer, the error's own instructions are what is left.
-            retry={
-              authFailed && !signIn && turn.retry === "open" ? undefined : retry
+      {!showProgressText && (!turn.settled || reading) ? (
+        <div data-testid="chat-turn-body">
+          <LiveActivity
+            seed={block.id}
+            trace={trace}
+            textLength={result.content.length}
+            latest={progressText}
+            reading={reading}
+            outcome={
+              turn.settled
+                ? turn.error || trace.finalResult === "error"
+                  ? "Failed"
+                  : turn.interrupted || trace.finalResult === "interrupted"
+                    ? "Interrupted"
+                    : "Done"
+                : undefined
             }
-            signIn={signIn}
-            renderText={(text) => (
-              <MentionText
-                spans={mentionSpans(text, historicalMentionablesOf(block, ctx))}
-              />
-            )}
-          />
-        ) : (
-          <AnimatePresence initial={false}>
-            {!showProgressText && !peek ? (
-              <motion.div
-                key="placeholder"
-                initial={reduced ? false : { height: 0, opacity: 0 }}
-                animate={{ height: "auto", opacity: 1 }}
-                exit={reduced ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                transition={reduced ? { duration: 0 } : arrive()}
-                style={{ overflow: "hidden" }}
-              >
-                <ResponsePlaceholder
-                  seed={block.id}
-                  turnStartedAt={trace.startedAt}
-                  steps={trace.steps}
-                  lastProgressAt={trace.lastProgressAt}
-                  textLength={result.content?.length ?? 0}
-                  reserveSummary
-                />
-              </motion.div>
-            ) : result.content ? (
-              // The reply as it is being written: the agent's own words, in
-              // the quiet tone of something still in progress, so a long turn
-              // reads as it happens rather than landing whole at the end. It
-              // takes its final styling when the turn settles and this
-              // becomes the answer. Opened from "Show more" it eases in, and
-              // "Show less" eases it back out.
-              <motion.div
-                key="live"
-                data-testid="chat-turn-live-text"
-                initial={
-                  peek && !showProgressText && !reduced
-                    ? { height: 0, opacity: 0 }
-                    : false
+            onRead={setPeek}
+          >
+            {body}
+          </LiveActivity>
+          <TurnAttachments items={folded} ctx={ctx} />
+        </div>
+      ) : (
+        <AutoHeight data-testid="chat-turn-body">
+          {body}
+          <TurnAttachments items={folded} ctx={ctx} />
+          {showsActivityLine(trace, result) || !turn.settled ? (
+            <div className={cn(result.content && "mt-2")}>
+              <ActivityBlock
+                trace={trace}
+                label={foldLabel}
+                details={
+                  turn.trace.detailsOmitted && ctx.rootId
+                    ? { rootId: ctx.rootId, blockId: block.id }
+                    : undefined
                 }
-                animate={{ height: "auto", opacity: 1 }}
-                exit={reduced ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                transition={reduced ? { duration: 0 } : arrive()}
-                style={{ overflow: "hidden" }}
-              >
-                <ResultText
-                  content={result.content}
-                  muted
-                  streaming
-                  renderText={(text) => (
-                    <MentionText
-                      spans={mentionSpans(
-                        text,
-                        historicalMentionablesOf(block, ctx)
-                      )}
-                    />
-                  )}
-                />
-              </motion.div>
-            ) : null}
-          </AnimatePresence>
-        )}
-        <TurnAttachments items={folded} ctx={ctx} />
-        {showsActivityLine(trace, result) || !turn.settled ? (
-          <div className={cn(result.content && "mt-2")}>
-            <ActivityBlock
-              trace={trace}
-              label={foldLabel}
-              progressText={progressText}
-              progressExpanded={peek}
-              hasProgress={(result.content?.length ?? 0) > 0}
-              onShowProgress={
-                !showProgressText && !peek ? () => setPeek(true) : undefined
-              }
-              onHideProgress={
-                !showProgressText && peek ? () => setPeek(false) : undefined
-              }
-              details={
-                turn.trace.detailsOmitted && ctx.rootId
-                  ? { rootId: ctx.rootId, blockId: block.id }
-                  : undefined
-              }
-            />
-          </div>
-        ) : null}
-      </AutoHeight>
+              />
+            </div>
+          ) : null}
+        </AutoHeight>
+      )}
     </div>
   );
 }

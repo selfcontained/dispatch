@@ -20,3 +20,92 @@
     --neon-color: var(--defrag-packed-tone);
   }
 }
+
+.dispatch-defrag-mini[data-glow] {
+  position: relative;
+  flex: 0 0 38px;
+  height: 14px;
+  --neon-near: 2.25px;
+  --neon-far: 6px;
+}
+.dispatch-defrag-mini [data-defrag-cell] > span {
+  border-radius: 0.5px;
+}
+.dispatch-defrag-mini [data-defrag-cell]:nth-child(3n):not([data-category]) {
+  opacity: 0.22;
+}
+
+/* A little of the stream's chasing border, limited to the upper edge. */
+@media (prefers-reduced-motion: no-preference) {
+  .dispatch-activity-sweep::before {
+    position: absolute;
+    z-index: 1;
+    top: 0;
+    left: 0;
+    width: 52%;
+    height: 1px;
+    pointer-events: none;
+    content: "";
+    background: linear-gradient(
+      90deg,
+      transparent,
+      hsl(var(--status-blocked)) 22%,
+      hsl(var(--status-waiting)) 39%,
+      hsl(var(--status-working)) 56%,
+      hsl(var(--status-done)) 74%,
+      transparent
+    );
+    animation:
+      dispatch-activity-glide 7s ease-in-out infinite,
+      dispatch-activity-fade 3.5s ease-in-out infinite;
+  }
+  html[data-hidden] .dispatch-activity-sweep::before {
+    animation-play-state: paused;
+  }
+}
+@keyframes dispatch-activity-glide {
+  0%,
+  100% {
+    transform: translateX(-34%);
+  }
+  50% {
+    transform: translateX(126%);
+  }
+}
+@keyframes dispatch-activity-fade {
+  0%,
+  100% {
+    opacity: 0.36;
+  }
+  50% {
+    opacity: 0.68;
+  }
+}
+
+.dispatch-live-frame {
+  max-width: 534px;
+}
+.dispatch-live-dock {
+  position: sticky;
+  bottom: var(--activity-inset, 1rem);
+  z-index: 1;
+  isolation: isolate;
+}
+.dispatch-live-dock::before {
+  content: "";
+  position: absolute;
+  inset: -12px -4px calc(-1 * var(--activity-inset, 1rem) - 0.5rem) -4px;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(transparent, hsl(var(--background)) 21px);
+}
+
+/* Latest already goes to the end of this turn. Keep the feed jump
+ * available for other messages without covering the sticky controls. */
+[data-chat-scroll]:has([data-activity-pinned]) + .dispatch-chat-jump {
+  bottom: 9rem;
+}
+[data-chat-scroll]:has([data-live-reader="text"] [data-activity-pinned])
+  + .dispatch-chat-jump:not(:has([data-pending="true"])) {
+  display: none;
+}
