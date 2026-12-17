@@ -57,6 +57,16 @@ export function PreviewToolbar({
   editing: boolean;
   noteCount: number;
 }) {
+  const close = (
+    <IconButton
+      size="icon-sm"
+      label="Close preview"
+      disabled={busy}
+      onClick={onClose}
+    >
+      <X />
+    </IconButton>
+  );
   const label = (
     <span className="min-w-0">
       <span className="flex items-center gap-1.5 text-body-sm font-semibold text-primary">
@@ -99,53 +109,51 @@ export function PreviewToolbar({
       {viewControl}
       {!collapsed && markupControl}
       {compactActions && !collapsed ? (
-        <ActionMenu label="Preview options" title={host}>
-          <ActionMenuTrigger asChild>
-            <IconButton label="Preview options" size="icon-sm">
-              <Ellipsis />
-            </IconButton>
-          </ActionMenuTrigger>
-          <ActionMenuContent align="end">
-            {onPopOut && (
-              <ActionMenuItem
-                className="flex items-center gap-2 text-foreground disabled-state"
-                onSelect={onPopOut}
-                disabled={busy || editing}
-              >
-                <AppWindow /> Pop out with Markup
-              </ActionMenuItem>
-            )}
-            {openUrl && (
-              <ActionMenuItem
-                className="flex items-center gap-2 text-foreground"
-                onSelect={() =>
-                  window.open(openUrl, "_blank", "noopener,noreferrer")
-                }
-              >
-                <ExternalLink /> Open site in new tab
-              </ActionMenuItem>
-            )}
-            {canReload && (
-              <>
-                <ActionMenuSeparator />
-                <ActionMenuItem
-                  className="flex items-center gap-2 text-foreground disabled-state"
-                  onSelect={onReload}
-                  disabled={busy || editing}
-                >
-                  <RotateCw /> Reload preview
-                </ActionMenuItem>
-              </>
-            )}
-            <ActionMenuItem
-              className="flex items-center gap-2 disabled-state"
-              disabled={busy}
-              onSelect={onClose}
-            >
-              <X /> Close preview
-            </ActionMenuItem>
-          </ActionMenuContent>
-        </ActionMenu>
+        <>
+          {(onPopOut || openUrl || canReload) && (
+            <ActionMenu label="Preview options" title={host}>
+              <ActionMenuTrigger asChild>
+                <IconButton label="Preview options" size="icon-sm">
+                  <Ellipsis />
+                </IconButton>
+              </ActionMenuTrigger>
+              <ActionMenuContent align="end">
+                {onPopOut && (
+                  <ActionMenuItem
+                    className="flex items-center gap-2 text-foreground disabled-state"
+                    onSelect={onPopOut}
+                    disabled={busy || editing}
+                  >
+                    <AppWindow /> Pop out with Markup
+                  </ActionMenuItem>
+                )}
+                {openUrl && (
+                  <ActionMenuItem
+                    className="flex items-center gap-2 text-foreground"
+                    onSelect={() =>
+                      window.open(openUrl, "_blank", "noopener,noreferrer")
+                    }
+                  >
+                    <ExternalLink /> Open site in new tab
+                  </ActionMenuItem>
+                )}
+                {canReload && (
+                  <>
+                    {(onPopOut || openUrl) && <ActionMenuSeparator />}
+                    <ActionMenuItem
+                      className="flex items-center gap-2 text-foreground disabled-state"
+                      onSelect={onReload}
+                      disabled={busy || editing}
+                    >
+                      <RotateCw /> Reload preview
+                    </ActionMenuItem>
+                  </>
+                )}
+              </ActionMenuContent>
+            </ActionMenu>
+          )}
+          {close}
+        </>
       ) : (
         <>
           {onPopOut && (
@@ -189,14 +197,7 @@ export function PreviewToolbar({
               )}
             </>
           )}
-          <IconButton
-            size="icon-sm"
-            label="Close preview"
-            disabled={busy}
-            onClick={onClose}
-          >
-            <X />
-          </IconButton>
+          {close}
         </>
       )}
     </header>

@@ -553,12 +553,17 @@ it("docks the live page above active chat and preserves both across collapse", a
   fireEvent.keyDown(button("Show chat"), { key: "Escape" });
   expect(chat.dataset.active).toBe("true");
   const open = vi.spyOn(window, "open").mockReturnValue(null);
+  // Close stays one tap away on small screens, not in the overflow.
+  expect(button("Close preview")).toBeTruthy();
   const popOut = async () => {
     fireEvent.keyDown(button("Preview options"), { key: "ArrowDown" });
     const item = await screen.findByRole("menuitem", {
       name: "Pop out with Markup",
     });
     screen.getByRole("menuitem", { name: "Open site in new tab" });
+    expect(
+      screen.queryByRole("menuitem", { name: "Close preview" })
+    ).toBeNull();
     fireEvent.click(item);
   };
   await popOut();
