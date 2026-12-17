@@ -6634,33 +6634,17 @@
           },
           "token": "string",
           "host": "string",
-          "port": "integer",
-          "expectedLease": {
-            "optional": {
-              "nullable": {
-                "object": {
-                  "pid": "integer",
-                  "startTime": "string"
-                }
-              }
-            }
-          }
+          "port": "integer"
         }
       },
       "response": {
         "object": {
           "accepted": {
             "literal": [true]
-          },
-          "lease": {
-            "object": {
-              "pid": "integer",
-              "startTime": "string"
-            }
           }
         }
       },
-      "errors": ["forbidden", "busy", "unsupported", "not_found"],
+      "errors": ["busy", "unsupported"],
       "retry": {
         "kind": "none"
       },

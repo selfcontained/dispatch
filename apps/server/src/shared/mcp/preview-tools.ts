@@ -11,8 +11,8 @@ export type PreviewToolsContext = {
 };
 
 const OPEN_PREVIEW_DESCRIPTION =
-  "Open a live preview of a dev server your session runs on its runner (loopback HTTP/1.1 + WebSocket), proxied by Dispatch to the user's browser. " +
-  "By default posts a preview card to your stream (normal post routing). Calling it again for the same port updates that preview's title/path in place and keeps its previewId; call it again after restarting your dev server, which re-checks the new server. a retry with the preview's latest requestId (default \"default\") reuses its card instead of posting — pass a new requestId to post a fresh card. " +
+  "Open a live preview of a dev server reachable from your runner (HTTP/1.1 + WebSocket), proxied by Dispatch to the user's browser. " +
+  "By default posts a preview card to your stream (normal post routing). Calling it again for the same port updates that preview's title/path in place and keeps its previewId. A retry with the preview's latest requestId (default \"default\") reuses its card instead of posting — pass a new requestId to post a fresh card. " +
   'postToStream: false opens (or updates) without posting; attach it later with post({ attachments: [{ type: "preview", previewId }] }). ' +
   "Returns { previewId, title, port, path, openUrl, postId?, posted }; openUrl is a Dispatch route, never localhost. posted: false means no new card appeared here (reused, postToStream: false, or a concurrent call is still posting): to show it now, post the previewId or pass a new requestId. For external sites use a link attachment instead.";
 
@@ -51,10 +51,10 @@ export function registerPreviewTools(
             .describe("Start path, relative, beginning with / (default /)."),
           host: z
             .string()
-            .max(64)
+            .max(253)
             .optional()
             .describe(
-              "Loopback address the server listens on: 127.0.0.1 (default), ::1 or localhost."
+              "IP address or host name the runner dials (default 127.0.0.1)."
             ),
           postToStream: z
             .boolean()

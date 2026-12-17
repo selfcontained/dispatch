@@ -116,20 +116,3 @@ export function previewAllowedHostnames(config: {
     ),
   ];
 }
-
-/** The database port when Postgres runs on this machine's loopback. */
-export function localDatabasePort(databaseUrl: string): number | null {
-  try {
-    const url = new URL(databaseUrl);
-    const host = bare(url.hostname).toLowerCase();
-    const local =
-      host === "" ||
-      host === "localhost" ||
-      host === "::1" ||
-      host.startsWith("127.");
-    if (!local) return null;
-    return url.port ? Number(url.port) : 5432;
-  } catch {
-    return null;
-  }
-}

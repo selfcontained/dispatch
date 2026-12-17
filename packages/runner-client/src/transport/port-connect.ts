@@ -16,13 +16,12 @@ import {
   type SessionHandle,
 } from "@dispatch/runner-protocol/contract";
 import {
-  canonicalLoopbackHost,
+  canonicalPortHost,
   openCallerPortStream,
   portPreface,
   validPort,
   PORT_GRANT_MS,
   PORT_HANDSHAKE_MS,
-  type PortLease,
   type PortStream,
 } from "./port-stream.js";
 import type { LocalEndpoint, LocalSocketConnection } from "./local-socket.js";
@@ -31,9 +30,8 @@ export type PortConnectRequest = {
   session: SessionHandle;
   host: string;
   port: number;
-  expectedLease?: PortLease | null;
 };
-export type PortConnection = { stream: PortStream; lease: PortLease };
+export type PortConnection = { stream: PortStream };
 
 /** 256 bits, URL-safe; never logged or put in a URL. */
 export function mintPortToken(): string {
@@ -48,21 +46,12 @@ export function portConnectInput(
   request: PortConnectRequest,
   token: string
 ): Req<"port.connect"> {
-  const host = canonicalLoopbackHost(request.host);
+  const host = canonicalPortHost(request.host);
   if (!host)
-    throw new RunnerCallError({
-      code: "forbidden",
-      message: "Only loopback destinations may be connected.",
-    });
+    throw new RunnerCallError({ code: "invalid", message: "Invalid host." });
   if (!validPort(request.port))
     throw new RunnerCallError({ code: "invalid", message: "Invalid port." });
-  return {
-    session: request.session,
-    token,
-    host,
-    port: request.port,
-    expectedLease: request.expectedLease ?? null,
-  };
+  return { session: request.session, token, host, port: request.port };
 }
 
 export async function grantedPortStream(input: {
@@ -98,7 +87,6 @@ export async function grantedPortStream(input: {
       message: "The runner did not confirm the port grant.",
     });
   }
-  const lease = { pid: result.lease.pid, startTime: result.lease.startTime };
   const pairing = new AbortController();
   const abort = () => pairing.abort();
   input.signal?.addEventListener("abort", abort, { once: true });
@@ -136,7 +124,7 @@ export async function grantedPortStream(input: {
       );
     }
   }
-  return { stream, lease };
+  return { stream };
 }
 
 /**

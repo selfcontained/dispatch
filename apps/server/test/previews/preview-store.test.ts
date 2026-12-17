@@ -59,7 +59,6 @@ describe("PreviewStore", () => {
       runnerLabel: "Build box",
       port: 5173,
       status: "open",
-      lease: null,
     });
     const again = await store.upsertOpen({
       ...target(5173),
@@ -87,37 +86,6 @@ describe("PreviewStore", () => {
     expect(reopened.record.id).not.toBe(first.record.id);
     // The closed row stays as a tombstone.
     expect((await store.get(first.record.id))?.status).toBe("closed");
-  });
-
-  it("pins the first lease atomically and reports a concurrent winner", async () => {
-    const { record } = await store.upsertOpen(target(5173));
-    const leases = Array.from({ length: 6 }, (_, i) => ({
-      pid: 100 + i,
-      startTime: `t${i}`,
-    }));
-    const results = await Promise.all(
-      leases.map((lease) => store.pinLease(record.id, lease))
-    );
-    const winner = results[0]!;
-    // Every caller sees the same pinned lease, which is one of theirs.
-    expect(results.every((r) => r?.pid === winner.pid)).toBe(true);
-    expect(leases.some((l) => l.pid === winner.pid)).toBe(true);
-    expect((await store.get(record.id))?.lease).toEqual(winner);
-    await store.close({ id: record.id });
-    expect(
-      await store.pinLease(record.id, { pid: 1, startTime: "x" })
-    ).toBeNull();
-  });
-
-  it("re-pins after a repeat open: a restarted server is vouched for again", async () => {
-    const { record } = await store.upsertOpen(target(5174));
-    await store.pinLease(record.id, { pid: 100, startTime: "old" });
-    const again = await store.upsertOpen(target(5174));
-    expect(again.record.id).toBe(record.id);
-    expect(again.record.lease).toBeNull();
-    expect(
-      await store.pinLease(record.id, { pid: 200, startTime: "new" })
-    ).toEqual({ pid: 200, startTime: "new" });
   });
 
   it("lets only one concurrent call claim a request's auto-post", async () => {

@@ -1,10 +1,9 @@
 /*
  * One stream facade over both carriers: the caller names a runner, a
- * session on it and a loopback destination, and gets a byte stream to that
- * session's listener plus the listener's lease. The built-in runner's
- * stream runs over a second connection to the child's socket; an enrolled
- * runner's over its own outbound carrier. Callers never dial targets and
- * never branch on which kind of runner it is.
+ * session on it and a destination the runner dials, and gets a byte stream
+ * to it. The built-in runner's stream runs over a second connection to the
+ * child's socket; an enrolled runner's over its own outbound carrier.
+ * Callers never dial targets and never branch on which kind of runner it is.
  */
 import type { Duplex } from "node:stream";
 import {
@@ -13,34 +12,25 @@ import {
   type Runner,
 } from "@dispatch/runner-protocol/contract";
 import type { LocalRunnerSession } from "@dispatch/runner-client/session";
-import {
-  canonicalLoopbackHost,
-  type PortLease,
-} from "@dispatch/runner-client/transport/port-stream";
 import type { RemoteRunnerService } from "./enrolled/service.js";
 import { runnerIdentities } from "./identity.js";
 import { lifecycleCarrier } from "./lifecycle.js";
 
-export type { PortLease } from "@dispatch/runner-client/transport/port-stream";
-
 export type PortConnectInput = {
-  /** The session whose processes must own the listener. */
+  /** The session the preview belongs to. */
   sessionId: string;
-  /** A loopback literal on the runner; `localhost` reads as 127.0.0.1. */
+  /** An IP literal or host name, as the runner reaches it. */
   host: string;
   port: number;
-  /** The lease pinned by an earlier connect; a different listener is refused. */
-  expectedLease?: PortLease | null;
 };
 
-export type PortConnection = { stream: Duplex; lease: PortLease };
+export type PortConnection = { stream: Duplex };
 
 export interface PortConnector {
   /**
    * Rejects with a `RunnerCallError`: `unsupported` (runner too old),
-   * `forbidden` (destination, internal port or listener ownership),
-   * `not_found` (no such session, or nothing listening), `busy`,
-   * `unavailable`, `cancelled` or `timeout`.
+   * `invalid` (host or port), `busy`, `unavailable`, `cancelled` or
+   * `timeout`.
    */
   connectPort(
     runnerId: string,
@@ -52,16 +42,9 @@ export interface PortConnector {
 export function createPortConnector(ports: {
   remote?: Pick<RemoteRunnerService, "connectPort">;
   child?: () => Runner | undefined;
-  /** This controller's own loopback ports, refused on the built-in runner. */
-  internalPorts?: () => Iterable<number>;
 }): PortConnector {
   return {
     async connectPort(runnerId, input, signal) {
-      if (!canonicalLoopbackHost(input.host))
-        throw new RunnerCallError({
-          code: "forbidden",
-          message: "Only loopback destinations may be connected.",
-        });
       // The identity snapshot loads at startup, so a runner enrolled since
       // is missing from it: only the built-in runner is decided here, and
       // the enrolled service checks its own live, approved registration.
@@ -74,11 +57,6 @@ export function createPortConnector(ports: {
           message: "The session runner is unavailable.",
         });
       if (identity?.builtIn) {
-        if (new Set(ports.internalPorts?.() ?? []).has(input.port))
-          throw new RunnerCallError({
-            code: "forbidden",
-            message: "This port is an internal endpoint of this server.",
-          });
         const child = lifecycleCarrier(ports.child?.()) as
           | (Runner & Partial<Pick<LocalRunnerSession, "connectPort">>)
           | undefined;
@@ -94,7 +72,6 @@ export function createPortConnector(ports: {
             session: sessionFromWire(input.sessionId),
             host: input.host,
             port: input.port,
-            expectedLease: input.expectedLease,
           },
           signal
         );

@@ -6,8 +6,6 @@ import type { Pool } from "pg";
 import { previewOpenUrl, type PreviewMetadata } from "@dispatch/shared";
 import { newPreviewId } from "./targets.js";
 
-export type PreviewLease = { pid: number; startTime: string };
-
 export type PreviewRecord = {
   id: string;
   agentId: string;
@@ -18,7 +16,6 @@ export type PreviewRecord = {
   path: string;
   title: string;
   status: "open" | "closed";
-  lease: PreviewLease | null;
   postRequestId: string | null;
   postedBlockId: string | null;
   createdAt: Date;
@@ -36,8 +33,6 @@ type Row = {
   target_path: string;
   title: string;
   status: "open" | "closed";
-  listener_pid: number | null;
-  listener_started_at: string | null;
   post_request_id: string | null;
   posted_block_id: string | null;
   created_at: Date;
@@ -59,10 +54,6 @@ function toRecord(row: Row): PreviewRecord {
     path: row.target_path,
     title: row.title,
     status: row.status,
-    lease:
-      row.listener_pid !== null && row.listener_started_at !== null
-        ? { pid: row.listener_pid, startTime: row.listener_started_at }
-        : null,
     postRequestId: row.post_request_id,
     postedBlockId: row.posted_block_id,
     createdAt: row.created_at,
@@ -104,15 +95,9 @@ export function previewSnapshot(record: PreviewRecord) {
   };
 }
 
-/** The lease pinning seam the proxy needs (an in-memory one serves tests). */
-export interface PreviewLeaseStore {
+/** What the proxy reads about a preview (an in-memory one serves tests). */
+export interface PreviewRecordStore {
   get(id: string): Promise<PreviewRecord | null>;
-  /**
-   * Pin `lease` as the preview's listener when none is pinned yet. Returns
-   * the lease now pinned (this one or a concurrent winner's), or null when
-   * the preview is closed or gone.
-   */
-  pinLease(id: string, lease: PreviewLease): Promise<PreviewLease | null>;
 }
 
 /** The persisted proxy-port ledger. */
@@ -132,7 +117,7 @@ export interface PortQuarantineStore {
 
 export const PORT_QUARANTINE_MS = 24 * 60 * 60 * 1000;
 
-export class PreviewStore implements PreviewLeaseStore, PortQuarantineStore {
+export class PreviewStore implements PreviewRecordStore, PortQuarantineStore {
   constructor(
     private readonly pool: Pool,
     private readonly cooldownMs = PORT_QUARANTINE_MS
@@ -176,9 +161,7 @@ export class PreviewStore implements PreviewLeaseStore, PortQuarantineStore {
   /**
    * Open (or refresh) the agent's preview of one target in one statement:
    * the partial unique index makes concurrent opens of the same target land
-   * on one row. Returns whether a new id was minted. Reopening clears the
-   * pinned listener: the agent is vouching for whatever serves the port now
-   * (a restarted dev server), and the next dial re-checks and pins it.
+   * on one row. Returns whether a new id was minted.
    */
   async upsertOpen(input: {
     agentId: string;
@@ -196,8 +179,6 @@ export class PreviewStore implements PreviewLeaseStore, PortQuarantineStore {
          WHERE status = 'open'
        DO UPDATE SET target_path = EXCLUDED.target_path,
                      title = EXCLUDED.title,
-                     listener_pid = NULL,
-                     listener_started_at = NULL,
                      updated_at = NOW()
        RETURNING ${COLUMNS}, (xmax = 0) AS inserted`,
       [
@@ -226,22 +207,6 @@ export class PreviewStore implements PreviewLeaseStore, PortQuarantineStore {
       [id, patch.title, patch.path]
     );
     return rows[0] ? toRecord(rows[0]) : null;
-  }
-
-  async pinLease(
-    id: string,
-    lease: PreviewLease
-  ): Promise<PreviewLease | null> {
-    const pinned = await this.pool.query<Row>(
-      `UPDATE previews
-          SET listener_pid = $2, listener_started_at = $3, updated_at = NOW()
-        WHERE id = $1 AND status = 'open' AND listener_pid IS NULL
-        RETURNING ${COLUMNS}`,
-      [id, lease.pid, lease.startTime]
-    );
-    if (pinned.rows[0]) return toRecord(pinned.rows[0]).lease;
-    const current = await this.get(id);
-    return current?.status === "open" ? current.lease : null;
   }
 
   /**

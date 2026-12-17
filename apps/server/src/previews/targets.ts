@@ -1,10 +1,10 @@
 /**
- * Validation for `open_preview` inputs. Repo-agnostic and DNS-free: the target
- * is always a numeric loopback literal on the agent's runner, and the path is
- * a same-origin relative path that can never change the authority.
+ * Validation for `open_preview` inputs. Repo-agnostic: the target is any host
+ * the agent's runner can dial, and the path is a same-origin relative path
+ * that can never change the authority.
  */
 import { randomBytes } from "node:crypto";
-import { isIP } from "node:net";
+import { canonicalPortHost } from "@dispatch/runner-protocol";
 
 export class PreviewInputError extends Error {
   constructor(message: string) {
@@ -76,52 +76,17 @@ export function validatePreviewPath(path: unknown): string {
   return path;
 }
 
-function loopbackV4(value: string): string | null {
-  const octets = value.split(".").map(Number);
-  if (
-    octets.length !== 4 ||
-    octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)
-  )
-    return null;
-  return octets[0] === 127 ? octets.join(".") : null;
-}
-
-/**
- * The canonical loopback literal for a target host: `localhost` reads as
- * `127.0.0.1`, IPv4-mapped IPv6 collapses to IPv4, and anything that is not
- * loopback (unspecified, link-local, scoped, LAN, DNS names) is refused.
- */
+/** The target host as the runner should dial it; 127.0.0.1 when omitted. */
 export function canonicalPreviewHost(host: unknown): string | null {
   if (host === undefined || host === null || host === "") return "127.0.0.1";
-  if (typeof host !== "string" || host.length > 64) return null;
-  let value = host.trim().toLowerCase();
-  if (value === "localhost") return "127.0.0.1";
-  if (value.startsWith("[") && value.endsWith("]")) value = value.slice(1, -1);
-  if (value.includes("%")) return null;
-  const family = isIP(value);
-  if (family === 4) return loopbackV4(value);
-  if (family !== 6) return null;
-  let normalized: string;
-  try {
-    normalized = new URL(`http://[${value}]/`).hostname.slice(1, -1);
-  } catch {
-    return null;
-  }
-  if (normalized === "::1") return "::1";
-  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(normalized);
-  if (mapped) {
-    const high = parseInt(mapped[1]!, 16);
-    const low = parseInt(mapped[2]!, 16);
-    return loopbackV4(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
-  }
-  return null;
+  return canonicalPortHost(host);
 }
 
 export function validatePreviewHost(host: unknown): string {
   const canonical = canonicalPreviewHost(host);
   if (!canonical)
     throw new PreviewInputError(
-      "host must be a loopback address on the runner (127.0.0.1, ::1 or localhost)."
+      "host must be an IP address or host name the runner can reach."
     );
   return canonical;
 }

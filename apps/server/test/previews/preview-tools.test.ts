@@ -212,11 +212,16 @@ describe("open_preview / close_preview", () => {
     expect(unposted.previewId).not.toBe(first.previewId);
   });
 
-  it("validates inputs and refuses non-loopback targets", async () => {
+  it("validates inputs and accepts any host the runner can reach", async () => {
     const open = harness().register(A).get("open_preview")!;
+    for (const host of ["192.168.1.2", "0.0.0.0", "dev.internal"])
+      expect(
+        (await open.handler({ port: 5173, title: host, host })).isError,
+        host
+      ).toBeFalsy();
     for (const bad of [
-      { port: 5173, title: "x", host: "192.168.1.2" },
-      { port: 5173, title: "x", host: "0.0.0.0" },
+      { port: 5173, title: "x", host: "http://dev.internal" },
+      { port: 5173, title: "x", host: "dev.internal:5173" },
       { port: 5173, title: "x", path: "//evil.test" },
       { port: 5173, title: "   " },
     ])

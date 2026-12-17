@@ -149,9 +149,9 @@ posted }`. `openUrl` is a Dispatch route (`/api/v1/previews/<id>/open`), never
   database, preview the web UI only. Attach cleanup commands separately as
   code.
 
-What works: an HTTP/1.1 or WebSocket dev server your own session started,
-listening on loopback on your runner (`127.0.0.1` by default; pass
-`host: "::1"` for IPv6-only), that works without cookies, uses relative asset
+What works: an HTTP/1.1 or WebSocket dev server your runner can reach
+(`127.0.0.1` by default; pass `host` when it listens on a specific address),
+that works without cookies, uses relative asset
 paths or honors the forwarded `Host`, and allows framing. Apps that hardcode
 `http://localhost:<port>` URLs, depend on cookies, serve HTTPS, pin their HMR
 origin or send `X-Frame-Options: DENY` won't render through the proxy. Previews

@@ -342,7 +342,7 @@ it("the raw socket seam forwards fragment arrays and binary messages", async () 
   }
 });
 
-it("serves a preview stream on its own route, pinned to its subprotocol, token and listener", async () => {
+it("serves a preview stream on its own route, pinned to its subprotocol and token", async () => {
   const { createServer } = await import("node:net");
   const { runnerIdFromWire, RunnerCallError } =
     await import("../../../packages/runner-protocol/src/contract/index.js");
@@ -354,6 +354,8 @@ it("serves a preview stream on its own route, pinned to its subprotocol, token a
     await import("../../../packages/runner-conformance/test/helpers/tunnel.js");
   const { issueServer } =
     await import("../../../packages/runner-host/src/agents/remote/certificate-authority.js");
+  const { PORT_FRAME_VERSION } =
+    await import("../../../packages/runner-client/src/transport/port-stream.js");
   const enrolled = memoryEnrollment();
   const build = { revision: null, version: "", compiled: false };
   const source = createRunnerArtifactSource({ ...build, revision: "" });
@@ -369,7 +371,6 @@ it("serves a preview stream on its own route, pinned to its subprotocol, token a
   const target = createServer((socket) => socket.pipe(socket));
   await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
   const port = (target.address() as { port: number }).port;
-  const lease = { pid: process.pid, startTime: "1" };
   try {
     await service.startEnrolled();
     const endpoint = (await service.artifactEndpoint("127.0.0.1")).origin;
@@ -380,13 +381,6 @@ it("serves a preview stream on its own route, pinned to its subprotocol, token a
       ca: enrolled.ca.cert,
     };
     const ports = new PortService({
-      ownership: {
-        listeners: async () => [lease],
-        peers: async () => [lease],
-        inSession: async () => true,
-      },
-      sessionProcesses: async () => ({ roots: [process.pid] }),
-      deniedPorts: () => [],
       dial: (token, signal) =>
         dialPortTunnel({ ...credentials, token, signal }),
     });
@@ -408,7 +402,9 @@ it("serves a preview stream on its own route, pinned to its subprotocol, token a
             build: { version: "test" },
             protocol: 1,
             engines: [],
-            capabilities: { previewTunnel: { version: 1 } },
+            capabilities: {
+              previewTunnel: { version: PORT_FRAME_VERSION },
+            },
           }),
           "runner.health": () => {
             throw new RunnerCallError({ code: "unavailable", message: "none" });
@@ -427,12 +423,11 @@ it("serves a preview stream on its own route, pinned to its subprotocol, token a
       dialPortTunnel({ ...credentials, token: "A".repeat(43) })
     ).rejects.toThrow();
 
-    const { stream, lease: granted } = await service.connectPort(enrolled.id, {
+    const { stream } = await service.connectPort(enrolled.id, {
       sessionId: "session-a",
       host: "127.0.0.1",
       port,
     });
-    expect(granted).toEqual(lease);
     const echoed = new Promise<string>((resolve) =>
       stream.once("data", (bytes: Buffer) => resolve(String(bytes)))
     );

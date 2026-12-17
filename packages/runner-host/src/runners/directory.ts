@@ -55,8 +55,6 @@ export type RunnerDirectoryPorts = {
    * from the snapshot and never asks a runner; the server refreshes it.
    */
   snapshots?: Pick<RunnerSnapshots, "get">;
-  /** This controller's own loopback ports, never reachable by port streams. */
-  internalPorts?: () => Iterable<number>;
 };
 
 export type CheckoutCommandRunners = RunnerDirectoryPorts | CheckoutDirectory;
@@ -145,7 +143,7 @@ export function runnerDirectory(
   agent?: CheckoutSession
 ): CheckoutDirectory {
   if ("for" in input) return agent ? input.bind(agent) : input;
-  const { remote, child: suppliedChild, snapshots, internalPorts } = input;
+  const { remote, child: suppliedChild, snapshots } = input;
   const child = suppliedChild && (() => lifecycleCarrier(suppliedChild()));
   const healthCache = new Map<
     string,
@@ -210,7 +208,7 @@ export function runnerDirectory(
     );
   };
 
-  const ports = createPortConnector({ remote, child, internalPorts });
+  const ports = createPortConnector({ remote, child });
   return {
     connectPort: (runnerId, request, signal) =>
       ports.connectPort(runnerId, request, signal),

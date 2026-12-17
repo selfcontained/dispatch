@@ -22,15 +22,20 @@
  * its window, crosses a size limit, or sends a frame out of order is reset.
  */
 import { Duplex } from "node:stream";
-import { isIP } from "node:net";
 import {
   ERROR_CODES,
   RunnerCallError,
   type ErrorCode,
 } from "@dispatch/runner-protocol/contract";
+import { canonicalPortHost } from "@dispatch/runner-protocol";
 
-/** Advertised as `capabilities.previewTunnel.version`. */
-export const PORT_FRAME_VERSION = 1;
+export { canonicalPortHost };
+
+/**
+ * Advertised as `capabilities.previewTunnel.version`. 2: `port.connect`
+ * dials any host and no longer checks or returns the listener's owner.
+ */
+export const PORT_FRAME_VERSION = 2;
 export const PORT_FRAME = {
   ready: 0x01,
   error: 0x02,
@@ -53,8 +58,6 @@ export const PORT_GRANT_MS = 15_000;
 /** The local carrier's preface line, including its newline. */
 export const PORT_PREFACE_MAX = 512;
 export const PORT_PREFACE_PURPOSE = "preview-data";
-
-export type PortLease = { pid: number; startTime: string };
 
 export type PortClock = {
   after(ms: number, callback: () => void): () => void;
@@ -590,46 +593,6 @@ export async function openCallerPortStream(
   }
   stream.off("error", quiet);
   return stream;
-}
-
-/**
- * A destination as a numeric loopback literal, or null when it may not be
- * dialled: names other than `localhost`, unspecified, link-local, scoped and
- * non-loopback addresses. IPv4-mapped IPv6 reads as its IPv4 address.
- */
-export function canonicalLoopbackHost(host: string): string | null {
-  if (typeof host !== "string" || host.length > 64) return null;
-  let value = host.trim().toLowerCase();
-  if (value === "localhost") return "127.0.0.1";
-  if (value.startsWith("[") && value.endsWith("]")) value = value.slice(1, -1);
-  if (value.includes("%")) return null;
-  const family = isIP(value);
-  if (family === 4) return loopbackV4(value);
-  if (family !== 6) return null;
-  let normalized: string;
-  try {
-    normalized = new URL(`http://[${value}]/`).hostname.slice(1, -1);
-  } catch {
-    return null;
-  }
-  if (normalized === "::1") return "::1";
-  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(normalized);
-  if (mapped) {
-    const high = parseInt(mapped[1]!, 16);
-    const low = parseInt(mapped[2]!, 16);
-    return loopbackV4(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
-  }
-  return null;
-}
-
-function loopbackV4(value: string): string | null {
-  const octets = value.split(".").map(Number);
-  if (
-    octets.length !== 4 ||
-    octets.some((octet) => !(octet >= 0 && octet <= 255))
-  )
-    return null;
-  return octets[0] === 127 ? octets.join(".") : null;
 }
 
 export function validPort(port: unknown): port is number {

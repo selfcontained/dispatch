@@ -47,26 +47,15 @@ describe("preview target validation", () => {
       expect(() => validatePreviewPath(bad), bad).toThrow(PreviewInputError);
   });
 
-  it("normalizes loopback literals and refuses everything else", () => {
+  it("defaults to 127.0.0.1 and takes any reachable host", () => {
     expect(canonicalPreviewHost(undefined)).toBe("127.0.0.1");
+    expect(canonicalPreviewHost("")).toBe("127.0.0.1");
     expect(canonicalPreviewHost("localhost")).toBe("127.0.0.1");
-    expect(canonicalPreviewHost("LOCALHOST")).toBe("127.0.0.1");
-    expect(canonicalPreviewHost("127.0.0.2")).toBe("127.0.0.2");
-    expect(canonicalPreviewHost("::1")).toBe("::1");
     expect(canonicalPreviewHost("[::1]")).toBe("::1");
-    expect(canonicalPreviewHost("::ffff:127.0.0.1")).toBe("127.0.0.1");
-    for (const bad of [
-      "0.0.0.0",
-      "::",
-      "169.254.169.254",
-      "fe80::1",
-      "fe80::1%lo0",
-      "192.168.1.2",
-      "10.0.0.1",
-      "example.com",
-      "::ffff:10.0.0.1",
-      "127.1",
-    ])
-      expect(canonicalPreviewHost(bad), bad).toBeNull();
+    expect(canonicalPreviewHost("192.168.1.2")).toBe("192.168.1.2");
+    expect(canonicalPreviewHost("0.0.0.0")).toBe("0.0.0.0");
+    expect(canonicalPreviewHost("Ubu.Local")).toBe("ubu.local");
+    for (const bad of ["http://ubu", "ubu:5173", "ubu/x", "a b", 7])
+      expect(canonicalPreviewHost(bad), String(bad)).toBeNull();
   });
 });

@@ -50,10 +50,7 @@ import {
   portConnectInput,
   type PortConnection,
 } from "@dispatch/runner-client/transport/port-connect";
-import {
-  PORT_FRAME_VERSION,
-  type PortLease,
-} from "@dispatch/runner-client/transport/port-stream";
+import { PORT_FRAME_VERSION } from "@dispatch/runner-client/transport/port-stream";
 import { PortTokenStore } from "./port-tokens.js";
 import {
   advertisedHost,
@@ -191,7 +188,6 @@ export type RunnerPortRequest = {
   sessionId: string;
   host: string;
   port: number;
-  expectedLease?: PortLease | null;
 };
 export const RUNNER_PREPARATION_RETRY_MESSAGE =
   "Dispatch is still preparing the runner download. Try again in a minute.";
@@ -636,7 +632,6 @@ export class RemoteRunnerService {
         session: sessionFromWire(request.sessionId),
         host: request.host,
         port: request.port,
-        expectedLease: request.expectedLease,
       },
       token
     );

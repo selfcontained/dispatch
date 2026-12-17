@@ -83,10 +83,7 @@ export type OpenReadsHost = Assert<
   Equal<Parameters<Parameters<AttachOpen["onData"]>[0]>[0], HostMessage>
 >;
 export type PortConnectIsCall = Assert<
-  Equal<
-    Res<"port.connect">,
-    { accepted: true; lease: { pid: number; startTime: string } }
-  >
+  Equal<Res<"port.connect">, { accepted: true }>
 >;
 export type EventHasNoSession = Assert<
   "agentId" extends keyof Extract<HostMessage, { type: "event" }>["event"]

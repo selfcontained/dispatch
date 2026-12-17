@@ -214,9 +214,6 @@ export function localSessionHandlers(options: LocalSessionOptions): Handlers & {
   stop(): Promise<void>;
   liveCount(): Promise<number>;
   liveDirectories(): Promise<string[]>;
-  sessionProcesses(
-    session: Req<"session.alive">["session"]
-  ): Promise<{ roots: number[]; marker?: string } | null>;
 } {
   const layout = posixUserLayout(options.root);
   const entry: PosixHostEntry = options.command
@@ -349,18 +346,6 @@ export function localSessionHandlers(options: LocalSessionOptions): Handlers & {
       return (await list())
         .filter((entry) => entry.state === "live")
         .map((entry) => layout.hostDir(keyOf(entry.session)));
-    },
-    /** A live session's host and its inherited marker, for port grants. */
-    async sessionProcesses(session) {
-      try {
-        const key = keyOf(session);
-        const { pid } = await inspectHostDir(layout.hostDir(key));
-        if (pid === null) return null;
-        const identity = await identityOf(key);
-        return { roots: [pid], ...(identity && { marker: identity.marker }) };
-      } catch {
-        return null;
-      }
     },
     calls: {
       /**

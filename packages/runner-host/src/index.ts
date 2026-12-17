@@ -88,7 +88,6 @@ export type {
   PortConnectInput,
   PortConnection,
   PortConnector,
-  PortLease,
 } from "./runners/ports.js";
 export type { CheckoutDirectory } from "./runners/directory.js";
 export type { CheckoutSession } from "./runners/directory.js";

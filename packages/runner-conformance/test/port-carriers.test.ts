@@ -2,9 +2,8 @@
  * One port-stream conformance suite over both carriers, through the
  * controller's own facade (`createPortConnector`): the built-in runner's
  * second Unix connection, and an enrolled runner's outbound WSS carrier on
- * the runner HTTPS listener. Each runner serves the real `PortService` with
- * a scripted socket-ownership seam, so cross-session denial, recycling and
- * listener-swap races are exact, and targets are real loopback listeners.
+ * the runner HTTPS listener. Each runner serves the real `PortService`,
+ * and targets are real loopback listeners.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -22,7 +21,6 @@ import type { Duplex } from "node:stream";
 import {
   RunnerCallError,
   runnerIdFromWire,
-  sessionToWire,
   type Req,
   type RunnerDescription,
 } from "@dispatch/runner-protocol/contract";
@@ -42,10 +40,6 @@ import {
   serveSocket,
 } from "../../runner/src/local/socket-server.js";
 import { PortService } from "../../runner/src/core/ports/service.js";
-import type {
-  PortOwnership,
-  ProcessLease,
-} from "../../runner/src/core/ports/ownership.js";
 import type { ConnectionContext } from "../../runner/src/handlers.js";
 import { RemoteRunnerService } from "../../runner-host/src/runners/enrolled/service.js";
 import { createPortConnector } from "../../runner-host/src/runners/ports.js";
@@ -60,27 +54,7 @@ import {
 const LOCAL_ID = "rnr_local";
 const SESSION = "session-a";
 const OTHER = "session-b";
-const LEASE: ProcessLease = { pid: 4242, startTime: "100" };
-const SWAPPED: ProcessLease = { pid: 4343, startTime: "200" };
 const quiet = { info() {}, warn() {} };
-
-/** What the scripted kernel reports; each test rewrites it. */
-type World = {
-  listener: ProcessLease[] | null;
-  peer: () => Promise<ProcessLease[] | null>;
-  sessionOwns: boolean;
-};
-const world: World = {
-  listener: [LEASE],
-  peer: async () => [LEASE],
-  sessionOwns: true,
-};
-const ownership: PortOwnership = {
-  listeners: async () => world.listener,
-  peers: () => world.peer(),
-  inSession: async (lease, session) =>
-    world.sessionOwns && session.roots.includes(1) && lease.pid === LEASE.pid,
-};
 
 /** `true` advertises this build's frame version; a number, that version. */
 const description = (
@@ -121,18 +95,7 @@ type Carrier = {
 function portService(
   dial?: (token: string, signal: AbortSignal) => Promise<Duplex>
 ) {
-  return new PortService({
-    ownership,
-    sessionProcesses: async (session) =>
-      sessionToWire(session) === SESSION
-        ? { roots: [1] }
-        : sessionToWire(session) === OTHER
-          ? { roots: [2] }
-          : null,
-    deniedPorts: () => [9],
-    dial,
-    peerWaitMs: 300,
-  });
+  return new PortService({ dial });
 }
 
 function recording(ports: PortService, tokens: string[]) {
@@ -312,7 +275,6 @@ function connector(carrier: Carrier) {
       carrier.name === "enrolled"
         ? (carrier as unknown as { service: RemoteRunnerService }).service
         : undefined,
-    internalPorts: () => [8],
   });
 }
 
@@ -382,9 +344,6 @@ beforeAll(async () => {
   } as never);
 });
 afterEach(() => {
-  world.listener = [LEASE];
-  world.peer = async () => [LEASE];
-  world.sessionOwns = true;
   for (const server of servers.splice(0)) server.close();
 });
 afterAll(async () => {
@@ -402,25 +361,16 @@ describe.each([
     ports = connector(carrier);
   });
   afterAll(() => carrier.close());
-  const open = (
-    port: number,
-    extra: { expectedLease?: ProcessLease; signal?: AbortSignal } = {}
-  ) =>
+  const open = (port: number, extra: { signal?: AbortSignal } = {}) =>
     ports.connectPort(
       carrier.runnerId,
-      {
-        sessionId: SESSION,
-        host: "localhost",
-        port,
-        expectedLease: extra.expectedLease,
-      },
+      { sessionId: SESSION, host: "localhost", port },
       extra.signal
     );
 
-  it("round-trips a megabyte each way and returns the listener's lease", async () => {
+  it("round-trips a megabyte each way", async () => {
     const { port } = await target();
-    const { stream, lease } = await open(port);
-    expect(lease).toEqual(LEASE);
+    const { stream } = await open(port);
     const payload = Buffer.alloc(1024 * 1024);
     for (let i = 0; i < payload.length; i++) payload[i] = i % 251;
     const echoed = collect(stream, payload.length);
@@ -429,53 +379,23 @@ describe.each([
     stream.destroy();
   });
 
-  it("refuses another session's, unowned, internal and non-loopback destinations", async () => {
+  it("connects a listener no session started, and refuses an invalid host", async () => {
     const { port, accepted } = await target();
-    world.sessionOwns = false;
-    await rejectsWith(open(port), "forbidden");
-    world.sessionOwns = true;
-    await rejectsWith(
-      ports.connectPort(carrier.runnerId, {
-        sessionId: OTHER,
-        host: "127.0.0.1",
-        port,
-      }),
-      "forbidden"
-    );
-    await rejectsWith(open(9), "forbidden");
+    const other = await ports.connectPort(carrier.runnerId, {
+      sessionId: OTHER,
+      host: "127.0.0.1",
+      port,
+    });
+    other.stream.destroy();
     await rejectsWith(
       ports.connectPort(carrier.runnerId, {
         sessionId: SESSION,
-        host: "10.0.0.1",
+        host: "http://127.0.0.1",
         port,
       }),
-      "forbidden"
+      "invalid"
     );
-    world.listener = null;
-    await rejectsWith(open(port), "forbidden");
-    // Nothing reached the target.
-    expect(accepted).toHaveLength(0);
-  });
-
-  it("refuses a recycled port that no longer matches the pinned lease", async () => {
-    const { port, accepted } = await target();
-    const first = await open(port, { expectedLease: LEASE });
-    first.stream.destroy();
-    world.listener = [SWAPPED];
-    await rejectsWith(open(port, { expectedLease: LEASE }), "forbidden");
-    world.listener = [{ pid: LEASE.pid, startTime: "999" }];
-    await rejectsWith(open(port, { expectedLease: LEASE }), "forbidden");
     expect(accepted).toHaveLength(1);
-  });
-
-  it("refuses a listener swapped after the grant, before READY, sending it nothing", async () => {
-    const { port, accepted, received } = await target();
-    world.peer = async () => [SWAPPED];
-    await rejectsWith(open(port), "forbidden");
-    expect(accepted).toHaveLength(1);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(accepted[0]!.destroyed || accepted[0]!.readableEnded).toBe(true);
-    expect(received()).toBe(0);
   });
 
   it("half-closes with FIN and keeps the reverse direction open", async () => {
@@ -529,16 +449,13 @@ describe.each([
 
   it("cancels with an AbortSignal before and after READY", async () => {
     const { port } = await target();
-    let release!: () => void;
-    world.peer = () =>
-      new Promise((resolve) => (release = () => resolve([LEASE])));
+    const release = carrier.holdCarrier();
     const abort = new AbortController();
     const opening = open(port, { signal: abort.signal });
     await new Promise((resolve) => setTimeout(resolve, 50));
     abort.abort();
     await rejectsWith(opening, "cancelled");
-    release?.();
-    world.peer = async () => [LEASE];
+    release();
     const after = new AbortController();
     const { stream } = await open(port, { signal: after.signal });
     const closed = new Promise((resolve) => stream.once("close", resolve));
@@ -650,11 +567,10 @@ describe("an enrolled runner approved after startup", () => {
     const carrier = await enrolledCarrier();
     try {
       const { port } = await target();
-      const { stream, lease } = await connector(carrier).connectPort(
+      const { stream } = await connector(carrier).connectPort(
         carrier.runnerId,
         { sessionId: SESSION, host: "127.0.0.1", port }
       );
-      expect(lease).toEqual(LEASE);
       stream.destroy();
     } finally {
       await carrier.close();
@@ -704,20 +620,4 @@ it("names the preview tunnel subprotocol after the frame version", () => {
   expect(RUNNER_PORT_TUNNEL_PROTOCOL).toBe(
     `${RUNNER_TUNNEL_PROTOCOL}.preview-tunnel.${PORT_FRAME_VERSION}`
   );
-});
-
-it("refuses this server's own internal ports on the built-in runner", async () => {
-  const carrier = await localCarrier();
-  try {
-    await rejectsWith(
-      connector(carrier).connectPort(LOCAL_ID, {
-        sessionId: SESSION,
-        host: "127.0.0.1",
-        port: 8,
-      }),
-      "forbidden"
-    );
-  } finally {
-    await carrier.close();
-  }
 });
