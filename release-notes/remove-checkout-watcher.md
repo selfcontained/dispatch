@@ -1,0 +1,1 @@
+Stop watching agent checkouts on the filesystem. On Linux hosts a watch took one inotify watch per directory, including dependency trees, and could exhaust the host's limit. Changes, Files and diff stats now follow the reads the app already makes, and update within about 10 seconds of an edit made outside an agent turn.

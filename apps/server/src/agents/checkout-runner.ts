@@ -226,12 +226,19 @@ export async function readAgentView(
 
 function decodeStats(data: unknown): DiffStatsComputation {
   if (data === null) return { kind: "no-data", stats: null };
-  const { outcome, ...stats } = data as DiffStats & {
+  // The revision tells the server the checkout changed; clients never see it.
+  const { outcome, revision, ...stats } = data as DiffStats & {
     outcome?: CheckoutStatsOutcome;
+    revision?: string;
   };
   return outcome === "partial"
-    ? { kind: "partial", stats, error: new Error("Runner Git probe failed") }
-    : { kind: "success", stats };
+    ? {
+        kind: "partial",
+        stats,
+        error: new Error("Runner Git probe failed"),
+        revision,
+      }
+    : { kind: "success", stats, revision };
 }
 
 /** A view through the session's runner. */

@@ -704,6 +704,40 @@ const checkoutReads: Scenario[] = [
     },
   },
   {
+    op: "checkout.stats",
+    id: "checkout.stats/revision",
+    async run({ runner, session, seed }) {
+      const read = async () =>
+        (
+          await runner.call("checkout.stats", {
+            target: { session },
+            base: "main",
+            uncommitted: true,
+            exclude: [],
+          })
+        )?.revision;
+      const path = "checkout-reads/revision.txt";
+      const initial = await read();
+      await seed(path, "a\n");
+      const added = await read();
+      // Same line count, so the totals cannot tell these two apart.
+      await seed(path, "bb\n");
+      const edited = await read();
+      expect(
+        !!initial && !!added && !!edited,
+        "Stats carried no checkout revision."
+      );
+      expect(
+        initial !== added && added !== edited,
+        "The revision missed a checkout change."
+      );
+      expect(
+        (await read()) === edited,
+        "The revision moved without a checkout change."
+      );
+    },
+  },
+  {
     op: "checkout.diff",
     id: "checkout.diff/exclusions",
     async run({ runner, session }) {

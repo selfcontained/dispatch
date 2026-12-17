@@ -293,7 +293,6 @@ export async function registerAgentLifecycleRoutes(
       return reply.code(404).send({ error: "Agent not found." });
     }
 
-    deps.observeCheckout?.(agent);
     const includeUncommitted =
       (request.query as { includeUncommitted?: string }).includeUncommitted !==
       "false";
@@ -331,7 +330,6 @@ export async function registerAgentLifecycleRoutes(
       return reply.code(404).send({ error: "Agent not found." });
     }
 
-    deps.observeCheckout?.(agent);
     const query = request.query as {
       ignoreWhitespace?: string;
       includeUncommitted?: string;

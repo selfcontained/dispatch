@@ -40,7 +40,6 @@ export type AgentRouteDeps = {
   ) => void;
   projectAgentForClient: <T extends AgentRecord>(agent: T) => T;
   handleAgentError: (reply: FastifyReply, error: unknown) => FastifyReply;
-  observeCheckout?: (agent: AgentRecord) => void;
   diffStatsRefresher: DiffStatsRefresher;
   onArchivedAgentsDeleted: (deletedIds: string[]) => void;
   onArchiveError: (agentId: string, error: unknown) => void;

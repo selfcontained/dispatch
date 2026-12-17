@@ -181,8 +181,15 @@ describe("DiffStatsRefresher", () => {
     vi.setSystemTime(new Date("2026-05-02T00:00:02Z"));
     await refresher.signal("a1");
 
-    expect(events).toHaveLength(2);
-    expect(events[1].diffStats).toMatchObject({ added: 12 });
+    // Changed totals are a checkout change too, so open views reread.
+    expect(events).toEqual([
+      expect.objectContaining({ type: "agent.diff_state_changed" }),
+      expect.objectContaining({
+        type: "agent.diff_state_changed",
+        diffStats: expect.objectContaining({ added: 12 }),
+      }),
+      { type: "agent.checkout_changed", agentId: "a1" },
+    ]);
   });
 
   it("dedupes simultaneous signals via the in-flight promise", async () => {
@@ -251,8 +258,11 @@ describe("DiffStatsRefresher", () => {
     vi.setSystemTime(new Date("2026-05-02T00:00:02Z"));
     await refresher.signal("a1");
 
-    expect(events).toHaveLength(2);
-    expect(events[1].diffStats).toBeNull();
+    expect(events).toEqual([
+      expect.objectContaining({ type: "agent.diff_state_changed" }),
+      { type: "agent.diff_state_changed", agentId: "a1", diffStats: null },
+      { type: "agent.checkout_changed", agentId: "a1" },
+    ]);
     expect(refresher.getStats("a1")).toBeNull();
   });
 
@@ -596,7 +606,135 @@ describe("DiffStatsRefresher", () => {
     await first;
 
     expect(refresher.getStats("a1")?.added).toBe(2);
-    expect(events.map((event) => event.diffStats?.added)).toEqual([2]);
+    // The views were of the directory the agent left, so they are told too.
+    expect(events).toEqual([
+      expect.objectContaining({
+        type: "agent.diff_state_changed",
+        diffStats: expect.objectContaining({ added: 2 }),
+      }),
+      { type: "agent.checkout_changed", agentId: "a1" },
+    ]);
     expect(refresher.getMetrics().inFlight).toBe(0);
+  });
+
+  describe("checkout changes", () => {
+    const totals = { added: 1, deleted: 0, files: 1 };
+    const stats = (): DiffStats => ({
+      ...totals,
+      excludingTests: totals,
+      computedAt: Date.now(),
+    });
+    /** A refresher whose reads return whatever `next` currently holds. */
+    function reading(next: { stats?: DiffStats; revision?: string }) {
+      const events: DiffStatsChangedEvent[] = [];
+      const compute = vi.fn(async () => ({
+        kind: "success" as const,
+        stats: next.stats ?? stats(),
+        revision: next.revision,
+      }));
+      const refresher = new DiffStatsRefresher({
+        getAgent: async () => ({
+          worktreePath: "/tmp/wt",
+          cwd: null,
+          baseBranch: "main",
+        }),
+        comparisonBase: async () => "main",
+        publishEvent: (event) => events.push(event),
+        computeAgentStats: compute,
+        freshnessMs: 3_000,
+      });
+      const changes = () =>
+        events.filter((event) => event.type === "agent.checkout_changed");
+      const read = async () => {
+        await vi.advanceTimersByTimeAsync(3_000);
+        await refresher.signal("a1");
+      };
+      return { refresher, compute, events, changes, read };
+    }
+
+    it("stays quiet on the first read and while the revision holds", async () => {
+      const { changes, read } = reading({ revision: "r1" });
+      await read();
+      await read();
+      expect(changes()).toEqual([]);
+    });
+
+    it("publishes when the revision moves under unchanged totals", async () => {
+      const next = { revision: "r1" };
+      const { events, changes, read } = reading(next);
+      await read();
+      next.revision = "r2";
+      await read();
+      expect(changes()).toEqual([
+        { type: "agent.checkout_changed", agentId: "a1" },
+      ]);
+      // The totals did not move, so the badge is not republished.
+      expect(
+        events.filter((event) => event.type === "agent.diff_state_changed")
+      ).toHaveLength(1);
+    });
+
+    it("compares totals for a runner that reports no revision", async () => {
+      const next: { stats?: DiffStats } = {};
+      const { changes, read } = reading(next);
+      await read();
+      await read();
+      expect(changes()).toEqual([]);
+      next.stats = { ...stats(), added: 2 };
+      await read();
+      expect(changes()).toHaveLength(1);
+    });
+
+    it("follows writes inside the window with exactly one refresh", async () => {
+      const { refresher, compute } = reading({ revision: "r1" });
+      await refresher.signal("a1", { trailing: true });
+      for (let i = 0; i < 5; i++)
+        await refresher.signal("a1", { trailing: true });
+      expect(compute).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(2_999);
+      expect(compute).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(compute).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(compute).toHaveBeenCalledTimes(2);
+    });
+
+    it("rereads after a refresh that was running when the write landed", async () => {
+      const { refresher, compute } = reading({ revision: "r1" });
+      let finish = () => {};
+      compute.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () =>
+              resolve({ kind: "success", stats: stats(), revision: "r1" });
+          })
+      );
+      const running = refresher.signal("a1", { trailing: true });
+      await vi.waitFor(() => expect(compute).toHaveBeenCalledTimes(1));
+      void refresher.signal("a1", { trailing: true });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(compute).toHaveBeenCalledTimes(1);
+      finish();
+      await running;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(compute).toHaveBeenCalledTimes(2);
+    });
+
+    it("schedules nothing for a read that reports no write", async () => {
+      const { refresher, compute } = reading({ revision: "r1" });
+      await refresher.signal("a1");
+      await refresher.signal("a1");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(compute).toHaveBeenCalledTimes(1);
+    });
+
+    it("drops a pending refresh when the agent is cleared", async () => {
+      const { refresher, compute } = reading({ revision: "r1" });
+      await refresher.signal("a1", { trailing: true });
+      await refresher.signal("a1", { trailing: true });
+      refresher.clear("a1");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(compute).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -4332,6 +4332,9 @@
               "optional": {
                 "literal": ["success", "partial"]
               }
+            },
+            "revision": {
+              "optional": "string"
             }
           }
         }

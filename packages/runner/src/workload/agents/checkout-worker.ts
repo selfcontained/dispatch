@@ -48,6 +48,7 @@ import {
 import { readWorkspaceView, WorkspaceError } from "../files/workspace-view.js";
 import { getPullRequestHead } from "../shared/github/pr.js";
 import { getAgentDiff, getAgentFileDiff } from "../shared/git/agent-diff.js";
+import { checkoutRevision } from "../shared/git/checkout-revision.js";
 import { getDiffStatsComputation } from "../shared/git/diff-stats.js";
 import { getAgentDiffImage } from "../shared/git/diff-image.js";
 import {
@@ -422,10 +423,13 @@ async function work<K extends WorkerOp>(
       const { base, uncommitted, exclude } =
         request as Input<"checkout.stats">["request"];
       const excluded = excludeMatcher(exclude);
-      const computation = await getDiffStatsComputation(directory, base, {
-        includeUncommitted: uncommitted,
-        isExcluded: excluded,
-      });
+      const [computation, revision] = await Promise.all([
+        getDiffStatsComputation(directory, base, {
+          includeUncommitted: uncommitted,
+          isExcluded: excluded,
+        }),
+        checkoutRevision(directory),
+      ]);
       if (computation.kind === "failure")
         throw new Error("Git status unavailable.");
       if (!computation.stats) return null;
@@ -433,6 +437,7 @@ async function work<K extends WorkerOp>(
       for (const [key, value] of Object.entries(computation.stats))
         out[key === "excludingTests" ? "excluded" : key] = value;
       out.outcome = computation.kind;
+      if (revision) out.revision = revision;
       return out;
     }
     case "checkout.diff": {

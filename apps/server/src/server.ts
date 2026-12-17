@@ -27,7 +27,6 @@ import {
 import { createRunnerLifecycle } from "./runners/host.js";
 import { engineScopeForRunner } from "./runners/host.js";
 import { embeddedBuild } from "./agents/build-identity.js";
-import { CheckoutObservers } from "./agents/checkout-observers.js";
 import { readAgentStats } from "./agents/checkout-runner.js";
 import { discoverSlackLinkOrigins } from "./notifications/slack-link-origins.js";
 import { QuestionAlerts } from "./notifications/question-alerts.js";
@@ -613,13 +612,6 @@ const diffStatsRefresher = new DiffStatsRefresher({
   logger: app.log,
   tracker: gitRefreshTracker,
 });
-const checkoutObservers = new CheckoutObservers(
-  () => agentManager.checkoutReadRunners(),
-  (id) => {
-    uiEventBroker.publish({ type: "agent.checkout_changed", agentId: id });
-    void diffStatsRefresher.signal(id);
-  }
-);
 agentManager.attachDiffStatsRefresher(diffStatsRefresher);
 const loginLinkStore = new LoginLinkStore();
 const jobService = new JobService(pool, agentManager, app.log, config);
@@ -1854,7 +1846,6 @@ async function registerRoutes() {
     projectAgentForClient,
     handleAgentError,
     diffStatsRefresher,
-    observeCheckout: (agent) => checkoutObservers.observe(agent),
     pullRequests,
     riskExplanations: new RiskExplanations({
       pool,
@@ -2235,7 +2226,6 @@ async function cleanupAppResources(): Promise<void> {
   }
   shuttingDown = true;
   updateRecoveryRuntime.close();
-  checkoutObservers.close();
   await runnerManagement?.close();
   runnerUpdates?.close();
   runnerHolds?.close();

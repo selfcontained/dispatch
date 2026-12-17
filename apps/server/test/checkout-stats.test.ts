@@ -68,6 +68,16 @@ it.each(["success", "partial"] as const)(
   }
 );
 
+it("keeps the checkout revision beside the stats, not inside them", async () => {
+  const result = await readAgentStats(
+    "agent",
+    runner,
+    service(() => ({ ...stats, outcome: "success", revision: "r1" }))
+  );
+  expect(result).toEqual({ kind: "success", stats, revision: "r1" });
+  expect(result.stats).not.toHaveProperty("revision");
+});
+
 it("maps older runner stats to success or no data", async () => {
   await expect(
     readAgentStats(
