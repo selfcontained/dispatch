@@ -69,7 +69,7 @@ it("keeps uncertain schedule recovery and Manage visible even with details colla
       }}
     />
   );
-  const details = screen.getByRole("button", { name: "Details" });
+  const details = screen.getByRole("button", { name: /Scheduled delivery/ });
   expect(details.getAttribute("aria-expanded")).toBe("true");
   fireEvent.click(details);
   expect(
@@ -224,3 +224,34 @@ it.each([
     expect(Boolean(view.container.querySelector("time"))).toBe(hasNext);
   }
 );
+
+it("renders accepted deliveries as a compact expandable receipt with a one-line preview", () => {
+  const message = "Review open pull requests.\nFlag missing approvals.";
+  render(
+    <ScheduledMessageEntry
+      agentId="a"
+      scheduleId="s"
+      delivery
+      deliveryStatus="accepted"
+      fallbackText="Scheduled message"
+      presentation={{ ...snapshot, message }}
+      systemEvent={{
+        category: "info",
+        summary: "Scheduled delivery",
+        details: "",
+      }}
+    />
+  );
+  const trigger = screen.getByRole("button", {
+    name: /Scheduled delivery Check CI/,
+  });
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getByText("Delivered to agent")).toBeTruthy();
+  expect(screen.getByText(/Review open/).classList.contains("truncate")).toBe(
+    true
+  );
+  expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
+  fireEvent.click(trigger);
+  expect(screen.getByText(/Review open/).textContent).toBe(message);
+  expect(screen.getByRole("button", { name: "Manage" })).toBeTruthy();
+});
