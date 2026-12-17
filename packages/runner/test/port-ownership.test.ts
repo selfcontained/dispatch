@@ -170,6 +170,60 @@ describe("reading /proc as the workload", () => {
   );
 });
 
+describe.runIf(linux)("a likely holder", () => {
+  it("answers with just that process, and scans everyone otherwise", async () => {
+    const root = mkdtempSync(join(tmpdir(), "fake-proc-"));
+    try {
+      mkdirSync(join(root, "net"));
+      writeFileSync(
+        join(root, "net/tcp"),
+        [
+          "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+          "   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 4242 1 0 100 0 0 10 0",
+        ].join("\n")
+      );
+      const fields = (start: string) =>
+        ["S", "1", ...Array(17).fill("0"), start].join(" ");
+      for (const [pid, link] of [
+        ["77", "socket:[4242]"],
+        ["78", "socket:[4242]"],
+        ["79", "socket:[1]"],
+      ] as const) {
+        mkdirSync(join(root, pid, "fd"), { recursive: true });
+        symlinkSync(link, join(root, pid, "fd", "3"));
+        writeFileSync(join(root, pid, "stat"), `${pid} (node) ${fields("5")}`);
+      }
+      const ownership = procOwnership(root);
+      const all = [
+        { pid: 77, startTime: "5" },
+        { pid: 78, startTime: "5" },
+      ];
+      expect(await ownership.listeners("127.0.0.1", 8080)).toEqual(all);
+      expect(
+        await ownership.listeners("127.0.0.1", 8080, {
+          pid: 78,
+          startTime: "5",
+        })
+      ).toEqual([{ pid: 78, startTime: "5" }]);
+      // A recycled pid or a process that does not hold it gets the full scan.
+      expect(
+        await ownership.listeners("127.0.0.1", 8080, {
+          pid: 78,
+          startTime: "4",
+        })
+      ).toEqual(all);
+      expect(
+        await ownership.listeners("127.0.0.1", 8080, {
+          pid: 79,
+          startTime: "5",
+        })
+      ).toEqual(all);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe.runIf(linux)("Linux /proc ownership", () => {
   const ownership = procOwnership();
 

@@ -30,13 +30,24 @@ export type SocketTuple = {
 
 /** The injectable seam: tests script races; platforms read the kernel. */
 export interface PortOwnership {
-  /** Processes holding a socket listening for `host:port`; null if unreadable. */
-  listeners(host: string, port: number): Promise<ProcessLease[] | null>;
+  /**
+   * Processes holding a socket listening for `host:port`; null if unreadable.
+   * When the `likely` process holds it, the answer may be just that process.
+   */
+  listeners(
+    host: string,
+    port: number,
+    likely?: ProcessLease
+  ): Promise<ProcessLease[] | null>;
   /**
    * Processes holding the accepted end of this connection. Empty while the
-   * listener has not accepted it yet; null when it cannot be read.
+   * listener has not accepted it yet; null when it cannot be read. When the
+   * `likely` process holds it, the answer may be just that process.
    */
-  peers(connection: SocketTuple): Promise<ProcessLease[] | null>;
+  peers(
+    connection: SocketTuple,
+    likely?: ProcessLease
+  ): Promise<ProcessLease[] | null>;
   /** Whether this exact process (pid and start time) is in the session. */
   inSession(lease: ProcessLease, session: SessionProcesses): Promise<boolean>;
 }
@@ -215,46 +226,32 @@ export function procOwnership(
       return null;
     }
   };
-  /** Every process holding one of these socket inodes, with its lease. */
-  const holders = async (inodes: Set<number>): Promise<ProcessLease[]> => {
-    const links = new Set([...inodes].map((inode) => `socket:[${inode}]`));
-    const pids = (await readdir(root).catch(() => [] as string[])).filter(
-      (name) => /^\d+$/.test(name)
-    );
-    const found: ProcessLease[] = [];
-    const unreadable: string[] = [];
-    const add = async (name: string) => {
-      const stat = await procStat(Number(name), root);
-      if (stat) found.push({ pid: Number(name), startTime: stat.startTime });
-    };
-    await Promise.all(
-      pids.map(async (name) => {
-        const fdDir = join(root, name, "fd");
-        let fds: string[];
-        try {
-          fds = await readdir(fdDir);
-        } catch (error) {
-          if (denied(error)) unreadable.push(name);
-          return;
-        }
-        for (const fd of fds) {
-          // In a container root may list the directory yet not read links.
-          let target = "";
-          try {
-            target = await readlink(join(fdDir, fd));
-          } catch (error) {
-            if (denied(error)) {
-              unreadable.push(name);
-              return;
-            }
-          }
-          if (!links.has(target)) continue;
-          await add(name);
-          return;
-        }
-      })
-    );
-    const retry = await workloadPids(unreadable);
+  /** Whether one process holds one of these links; "denied" if unreadable. */
+  const holds = async (
+    name: string,
+    links: Set<string>
+  ): Promise<boolean | "denied"> => {
+    const fdDir = join(root, name, "fd");
+    let fds: string[];
+    try {
+      fds = await readdir(fdDir);
+    } catch (error) {
+      return denied(error) ? "denied" : false;
+    }
+    for (const fd of fds) {
+      // In a container root may list the directory yet not read links.
+      try {
+        if (links.has(await readlink(join(fdDir, fd)))) return true;
+      } catch (error) {
+        if (denied(error)) return "denied";
+      }
+    }
+    return false;
+  };
+  /** Read fd directories as the workload: pids holding one of these links. */
+  const workloadHolders = async (names: string[], links: Set<string>) => {
+    const out: number[] = [];
+    const retry = await workloadPids(names);
     for (let offset = 0; offset < retry.length; offset += 128) {
       const dirs = retry
         .slice(offset, offset + 128)
@@ -264,12 +261,52 @@ export function procOwnership(
         dirs
       );
       for (const [pid, held] of listing)
-        if (held.some((link) => links.has(link))) await add(String(pid));
+        if (held.some((link) => links.has(link))) out.push(pid);
     }
+    return out;
+  };
+  /**
+   * Every process holding one of these socket inodes, with its lease. When
+   * `likely` holds one, it alone is returned: a full scan reads every fd on
+   * the machine, which costs seconds beside fd-heavy processes.
+   */
+  const holders = async (
+    inodes: Set<number>,
+    likely?: ProcessLease
+  ): Promise<ProcessLease[]> => {
+    const links = new Set([...inodes].map((inode) => `socket:[${inode}]`));
+    if (likely) {
+      const name = String(likely.pid);
+      let held = await holds(name, links);
+      if (held === "denied")
+        held = (await workloadHolders([name], links)).length > 0;
+      if (
+        held &&
+        (await procStat(likely.pid, root))?.startTime === likely.startTime
+      )
+        return [likely];
+    }
+    const pids = (await readdir(root).catch(() => [] as string[])).filter(
+      (name) => /^\d+$/.test(name)
+    );
+    const found: ProcessLease[] = [];
+    const unreadable: string[] = [];
+    const add = async (pid: number) => {
+      const stat = await procStat(pid, root);
+      if (stat) found.push({ pid, startTime: stat.startTime });
+    };
+    await Promise.all(
+      pids.map(async (name) => {
+        const held = await holds(name, links);
+        if (held === "denied") unreadable.push(name);
+        else if (held) await add(Number(name));
+      })
+    );
+    for (const pid of await workloadHolders(unreadable, links)) await add(pid);
     return found.sort((a, b) => a.pid - b.pid);
   };
   return {
-    async listeners(host, port) {
+    async listeners(host, port, likely) {
       const rows = await tables();
       if (!rows) return null;
       const inodes = new Set(
@@ -283,9 +320,9 @@ export function procOwnership(
           )
           .map((row) => row.inode)
       );
-      return inodes.size ? holders(inodes) : [];
+      return inodes.size ? holders(inodes, likely) : [];
     },
-    async peers(connection) {
+    async peers(connection, likely) {
       const rows = await tables();
       if (!rows) return null;
       const local = plainAddress(connection.localAddress);
@@ -305,7 +342,7 @@ export function procOwnership(
           )
           .map((row) => row.inode)
       );
-      return inodes.size ? holders(inodes) : [];
+      return inodes.size ? holders(inodes, likely) : [];
     },
     async inSession(lease, session) {
       const own = await procStat(lease.pid, root);

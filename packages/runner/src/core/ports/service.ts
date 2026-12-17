@@ -142,7 +142,11 @@ export class PortService {
         code: "not_found",
         message: "The session has no running processes on this runner.",
       });
-    const listeners = await this.options.ownership.listeners(host, input.port);
+    const listeners = await this.options.ownership.listeners(
+      host,
+      input.port,
+      input.expectedLease ?? undefined
+    );
     if (listeners === null)
       throw forbidden("The listener's owner cannot be verified.");
     if (!listeners.length)
@@ -362,7 +366,7 @@ export class PortService {
       return "The connection's endpoints cannot be read.";
     const deadline = Date.now() + (this.options.peerWaitMs ?? 2_000);
     for (let delay = 5; ; delay = Math.min(delay * 2, 100)) {
-      const peers = await this.options.ownership.peers(tuple);
+      const peers = await this.options.ownership.peers(tuple, grant.lease);
       if (peers === null) return "The connected peer cannot be verified.";
       if (peers.some((peer) => sameLease(peer, grant.lease))) return true;
       if (peers.length) return "The listener changed hands before connecting.";
