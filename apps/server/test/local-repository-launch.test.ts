@@ -3,6 +3,7 @@ import {
   type OpName,
 } from "@dispatch/runner-protocol/contract";
 import { managerFixture } from "./helpers/agent-manager.js";
+import { LaunchGate } from "../src/agents/launch-gate.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -287,6 +288,7 @@ it("waits for in-flight repository preparation before claiming archive", async (
   const manager = managerFixture({
     activeCreateLaunches: new Map(),
     ownerReviewAttempts: new Map(),
+    launchGate: new LaunchGate(),
     preparingRepositories: new Set(["repo"]),
     lifecycleOperations: new Map(),
     stoppingOrArchiving: new Map(),
