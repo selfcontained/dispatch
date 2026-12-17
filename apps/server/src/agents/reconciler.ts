@@ -239,10 +239,17 @@ async function reconcileAgentStatuses(
             if (await runtime.attach(row.id)) {
               unreachable.delete(row.id);
               probe = { ...probe, attached: true };
-            } else if (
-              await runtime.stopUnreachableHost?.(row.id, row.hostLaunchId)
-            ) {
-              alive = await runtime.isAlive(row.id);
+            } else {
+              const outcome = await runtime.stopUnreachableHost?.(
+                row.id,
+                row.hostLaunchId
+              );
+              if (outcome === "recovered") {
+                unreachable.delete(row.id);
+                probe = { ...probe, attached: true };
+              } else if (outcome === "stopped") {
+                alive = await runtime.isAlive(row.id);
+              }
             }
           } catch (err) {
             logger.warn(

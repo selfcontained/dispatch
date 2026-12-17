@@ -2664,7 +2664,7 @@ it("does not queue an unreachable-host stop across an update hold", async () => 
     },
   });
   expect(await runtime.stopUnreachableHost!(agentId, "same-launch")).toBe(
-    false
+    "deferred"
   );
   expect(wait).not.toHaveBeenCalled();
   expect(call).not.toHaveBeenCalled();
@@ -2700,7 +2700,7 @@ it("preserves a same-launch attachment that recovers while stop resolves placeme
   await enteredPlacement;
   expect(await runtime.attach(agentId)).toBe(true);
   release();
-  expect(await stopping).toBe(false);
+  expect(await stopping).toBe("recovered");
   expect(await runtime.attach(agentId)).toBe(true);
   runtime.disownRunnerHost?.(agentId);
 });

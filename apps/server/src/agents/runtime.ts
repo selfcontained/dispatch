@@ -205,7 +205,7 @@ export type AgentRuntime = {
   stopUnreachableHost?(
     agentId: string,
     expectedLaunchId: string
-  ): Promise<boolean>;
+  ): Promise<"stopped" | "recovered" | "deferred">;
   /** Retry a persisted stop without touching the current live channel. */
   retryStop?(
     agentId: string,

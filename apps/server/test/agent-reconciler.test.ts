@@ -99,7 +99,7 @@ const makeRuntime = (overrides: Partial<AgentRuntime> = {}): AgentRuntime => ({
   isAlive: vi.fn().mockResolvedValue(true),
   listHosted: vi.fn().mockResolvedValue([]),
   stop: vi.fn().mockResolvedValue(undefined),
-  stopUnreachableHost: vi.fn().mockResolvedValue(false),
+  stopUnreachableHost: vi.fn().mockResolvedValue("deferred"),
   readLogTail: vi.fn().mockResolvedValue(""),
   ...overrides,
 });
@@ -713,7 +713,7 @@ describe("unreachable host grace", () => {
       isAlive: vi.fn(async () => alive),
       stopUnreachableHost: vi.fn(async () => {
         alive = false;
-        return true;
+        return "stopped" as const;
       }),
     });
     const { reconciler, setAgentStatus, settleStream } = setup({
@@ -911,5 +911,37 @@ it("rechecks a recovered attachment after another host delays the probe batch", 
   release();
   await pass;
   expect(runtime.stopUnreachableHost).not.toHaveBeenCalled();
+  expect(settleStream).not.toHaveBeenCalled();
+});
+
+it("grants fresh grace after recovery during the final runtime stop guard", async () => {
+  let now = 0;
+  const active: ActiveRow = {
+    id: "agt_flapping",
+    status: "running",
+    updatedAt: "2026-01-01T00:00:00Z",
+    hostLaunchId: "same-launch",
+    runnerId: "runner-one",
+    lastError:
+      "Agent host is alive, but Dispatch cannot reconnect yet. Retrying automatically.",
+  };
+  const runtime = makeRuntime({
+    stopUnreachableHost: vi.fn().mockResolvedValue("recovered"),
+  });
+  const { reconciler, setAgentStatus, setReconnectProgress, settleStream } =
+    setup({ activeRows: [active], runtime, now: () => now });
+  await reconciler.reconcileAgentStatuses();
+  now = HOST_RECONNECT_GRACE_MS;
+  await reconciler.reconcileAgentStatuses();
+  expect(runtime.stopUnreachableHost).toHaveBeenCalledTimes(1);
+  expect(setAgentStatus).toHaveBeenLastCalledWith(active.id, "running", null);
+  expect(setReconnectProgress).toHaveBeenLastCalledWith(active.id, null);
+  // A flap before the next tick must not inherit the expired deadline.
+  active.lastError = null;
+  now++;
+  await reconciler.reconcileAgentStatuses();
+  now += HOST_RECONNECT_GRACE_MS - 1;
+  await reconciler.reconcileAgentStatuses();
+  expect(runtime.stopUnreachableHost).toHaveBeenCalledTimes(1);
   expect(settleStream).not.toHaveBeenCalled();
 });

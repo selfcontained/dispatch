@@ -514,7 +514,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     force: boolean,
     expectedLaunchId?: string,
     unattachedOnly = false
-  ): Promise<boolean> {
+  ): Promise<"stopped" | "recovered" | "deferred"> {
     const placement = await placementOf(agentId);
     const entry = live.get(agentId);
     const detach = () => {
@@ -533,13 +533,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       if (unattachedOnly) {
         // Never carry this automatic stop across a hold where the host
         // could recover without changing its row stamp or launch ID.
+        if (entry?.client.canReuseAttachment()) return "recovered";
         if (
           sessionRunnerAt(placement).connection.state !== "ready" ||
           deps.holds?.isHeld(runnerIdAt(placement)) ||
-          connecting.has(agentId) ||
-          entry?.client.canReuseAttachment()
+          connecting.has(agentId)
         )
-          return false;
+          return "deferred";
         logger.warn(
           { id: agentId },
           "Reconnect grace expired; stopping unreachable agent host"
@@ -557,7 +557,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     }
     const recycle = recycleHolds.get(agentId);
     if (recycle?.restarting) await recycle.entry.events;
-    return true;
+    return "stopped";
   }
 
   /**
