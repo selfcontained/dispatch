@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -113,12 +114,16 @@ describe("reading /proc as the workload", () => {
     expect([...many]).toEqual([[13, ["socket:[99]"]]]);
   });
 
-  // Root without CAP_SYS_PTRACE gets EACCES on another UID's fd directory
-  // and environ. Reproduce that with mode 000 on a fake /proc.
+  // Root without CAP_SYS_PTRACE gets EACCES on another UID's fd links (and,
+  // outside a container, the directory) and environ. Mode 000 denies the
+  // directory on a fake /proc; mode 444 lists it but denies its links.
   const canDeny = linux && process.getuid?.() !== 0;
-  it.runIf(canDeny)(
-    "finds listeners and markers root could not read",
-    async () => {
+  it.runIf(canDeny).each([
+    ["the fd directory", 0o000],
+    ["only the fd links", 0o444],
+  ])(
+    "finds listeners and markers when root cannot read %s",
+    async (_shape, fdMode) => {
       const root = mkdtempSync(join(tmpdir(), "fake-proc-"));
       try {
         mkdirSync(join(root, "net"));
@@ -131,10 +136,11 @@ describe("reading /proc as the workload", () => {
         );
         const pid = join(root, "77");
         mkdirSync(join(pid, "fd"), { recursive: true });
+        symlinkSync("socket:[4242]", join(pid, "fd", "3"));
         const fields = ["S", "1", ...Array(17).fill("0"), "555"];
         writeFileSync(join(pid, "stat"), `77 (node) ${fields.join(" ")}`);
         writeFileSync(join(pid, "environ"), "A=1\0RUNNER_OWNED_x=1\0");
-        chmodSync(join(pid, "fd"), 0o000);
+        chmodSync(join(pid, "fd"), fdMode);
         chmodSync(join(pid, "environ"), 0o000);
         const calls: string[][] = [];
         const ownership = procOwnership(root, {

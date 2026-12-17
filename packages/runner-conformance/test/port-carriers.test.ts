@@ -611,6 +611,63 @@ describe.each([
   });
 });
 
+describe("an enrolled runner approved after startup", () => {
+  const snapshot = (rows: Array<{ id: string; revoked: boolean }>) =>
+    runnerIdentities.load({
+      query: async () => ({
+        rows: rows.map(({ id, revoked }) => ({
+          id,
+          name: id,
+          built_in: id === LOCAL_ID,
+          revoked_at: revoked ? new Date() : null,
+          default_runner_id: LOCAL_ID,
+        })),
+      }),
+    } as never);
+  afterEach(() =>
+    snapshot([
+      { id: LOCAL_ID, revoked: false },
+      { id: "rnr_test", revoked: false },
+    ])
+  );
+
+  it("is reached though the startup snapshot does not list it", async () => {
+    await snapshot([{ id: LOCAL_ID, revoked: false }]);
+    const carrier = await enrolledCarrier();
+    try {
+      const { port } = await target();
+      const { stream, lease } = await connector(carrier).connectPort(
+        carrier.runnerId,
+        { sessionId: SESSION, host: "127.0.0.1", port }
+      );
+      expect(lease).toEqual(LEASE);
+      stream.destroy();
+    } finally {
+      await carrier.close();
+    }
+  });
+
+  it("is refused once the snapshot marks it revoked", async () => {
+    await snapshot([
+      { id: LOCAL_ID, revoked: false },
+      { id: "rnr_test", revoked: true },
+    ]);
+    const carrier = await enrolledCarrier();
+    try {
+      await rejectsWith(
+        connector(carrier).connectPort(carrier.runnerId, {
+          sessionId: SESSION,
+          host: "127.0.0.1",
+          port: 80,
+        }),
+        "unavailable"
+      );
+    } finally {
+      await carrier.close();
+    }
+  });
+});
+
 it("refuses this server's own internal ports on the built-in runner", async () => {
   const carrier = await localCarrier();
   try {

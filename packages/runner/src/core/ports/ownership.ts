@@ -238,7 +238,16 @@ export function procOwnership(
           return;
         }
         for (const fd of fds) {
-          const target = await readlink(join(fdDir, fd)).catch(() => "");
+          // In a container root may list the directory yet not read links.
+          let target = "";
+          try {
+            target = await readlink(join(fdDir, fd));
+          } catch (error) {
+            if (denied(error)) {
+              unreadable.push(name);
+              return;
+            }
+          }
           if (!links.has(target)) continue;
           await add(name);
           return;

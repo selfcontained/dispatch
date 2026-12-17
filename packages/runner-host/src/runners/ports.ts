@@ -62,15 +62,18 @@ export function createPortConnector(ports: {
           code: "forbidden",
           message: "Only loopback destinations may be connected.",
         });
+      // The identity snapshot loads at startup, so a runner enrolled since
+      // is missing from it: only the built-in runner is decided here, and
+      // the enrolled service checks its own live, approved registration.
       const identity = runnerIdentities.current.runners.find(
         (runner) => runner.id === runnerId
       );
-      if (!identity || identity.revoked)
+      if (identity?.revoked)
         throw new RunnerCallError({
           code: "unavailable",
           message: "The session runner is unavailable.",
         });
-      if (identity.builtIn) {
+      if (identity?.builtIn) {
         if (new Set(ports.internalPorts?.() ?? []).has(input.port))
           throw new RunnerCallError({
             code: "forbidden",
