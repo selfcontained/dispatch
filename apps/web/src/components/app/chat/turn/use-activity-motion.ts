@@ -203,9 +203,20 @@ export function useReadingPosition(
       marker = end.current;
     const scroll = card?.closest<HTMLElement>("[data-chat-scroll]");
     if (!panel || !scroll || !card || !marker) return;
+    const transcript = reveal.current;
     const measure = () => {
       const rect = card.getBoundingClientRect();
       const view = scroll.getBoundingClientRect();
+      if (transcript) {
+        // The dock stays visible while the transcript scrolls. End its
+        // painted area at the dock so later paragraphs never appear below
+        // the controls or through their padding.
+        const overlap = Math.max(
+          0,
+          transcript.getBoundingClientRect().bottom - rect.top
+        );
+        transcript.style.clipPath = `inset(0 0 ${overlap}px 0)`;
+      }
       const pinned = marker.getBoundingClientRect().top - rect.bottom > 24;
       setBack(pinned);
       card.toggleAttribute(
@@ -223,6 +234,7 @@ export function useReadingPosition(
     observer?.observe(scroll);
     return () => {
       card.removeAttribute("data-activity-pinned");
+      transcript?.style.removeProperty("clip-path");
       scroll.removeEventListener("scroll", measure);
       observer?.disconnect();
     };
