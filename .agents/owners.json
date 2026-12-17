@@ -1115,6 +1115,20 @@
     {
       "paths": ["apps/server/test/saved-directory-offline.test.ts"],
       "personas": ["agent-runtime-owner", "jobs-owner"]
+    },
+    {
+      "paths": [
+        "apps/server/src/previews/**",
+        "apps/server/src/routes/previews.ts",
+        "apps/server/test/previews/**",
+        "packages/shared/src/preview-types.ts",
+        "docs/live-previews.md"
+      ],
+      "personas": [
+        "auth-trust-owner",
+        "browser-feedback-owner",
+        "agent-runtime-owner"
+      ]
     }
   ],
   "fallback": ["code-review"]

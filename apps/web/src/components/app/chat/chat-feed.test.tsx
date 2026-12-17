@@ -2100,6 +2100,11 @@ describe("ChatFeed", () => {
             { type: "pr", url: "https://github.com/o/r/pull/1" },
             {
               type: "preview",
+              previewId: "prv_fixture0001",
+              port: 3000,
+              path: "/",
+              runnerLabel: null,
+              openUrl: "/api/v1/previews/prv_fixture0001/open",
               url: "http://192.168.1.2:4321",
               title: "Web preview",
             },
@@ -2146,8 +2151,11 @@ describe("ChatFeed", () => {
     const preview = within(
       screen.getByRole("group", { name: "Web preview" })
     ).getByRole("link", { name: "Open site in a new tab · Web preview" });
-    expect(preview.getAttribute("href")).toBe("http://192.168.1.2:4321");
-    expect(preview.getAttribute("rel")).toBe("noreferrer");
+    // The stable Dispatch route, never the stored legacy URL.
+    expect(preview.getAttribute("href")).toBe(
+      "/api/v1/previews/prv_fixture0001/open"
+    );
+    expect(preview.getAttribute("rel")).toBe("noopener noreferrer");
     expect(preview.getAttribute("tabindex")).not.toBe("-1");
     expect(screen.getByTestId("chat-attachment-code").textContent).toContain(
       "const a = 1;"
@@ -2155,6 +2163,43 @@ describe("ChatFeed", () => {
     expect(screen.getByTestId("chat-attachment-code").textContent).toContain(
       "a.ts"
     );
+  });
+
+  it("mutes a closed preview card and renders a legacy URL-only preview as a link", () => {
+    renderFeed([
+      blockEntry(
+        block({
+          id: "a1",
+          attachments: [
+            {
+              type: "preview",
+              previewId: "prv_fixture0002",
+              port: 3000,
+              path: "/",
+              runnerLabel: null,
+              openUrl: "/api/v1/previews/prv_fixture0002/open",
+              url: "/api/v1/previews/prv_fixture0002/open",
+              title: "Old preview",
+              status: "closed",
+            },
+            {
+              type: "preview",
+              url: "https://staging.example.test/",
+              title: "Staging",
+            } as never,
+          ],
+        })
+      ),
+    ]);
+    const closed = screen.getByRole("group", { name: "Old preview" });
+    expect(closed.getAttribute("data-preview-status")).toBe("closed");
+    expect(closed.textContent).toContain("Closed");
+    expect(closed.querySelectorAll("a, button")).toHaveLength(0);
+    const legacy = screen.getByTestId("chat-attachment-link");
+    expect(legacy.querySelector("a")?.getAttribute("href")).toBe(
+      "https://staging.example.test/"
+    );
+    expect(screen.queryByRole("group", { name: "Staging" })).toBeNull();
   });
 
   it("renders cross-agent messages as posts by the other agent, or by this one addressed to it", () => {

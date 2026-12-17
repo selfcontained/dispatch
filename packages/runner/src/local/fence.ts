@@ -34,6 +34,8 @@ export const SERVED_WHILE_FROZEN: ReadonlySet<string> = new Set([
   "engine.operation",
   "engine.status",
   "engine.login.status",
+  // Ending a port grant only releases this runner's own resources.
+  "port.cancel",
 ]);
 
 /**

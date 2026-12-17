@@ -851,6 +851,13 @@
               }
             }
           },
+          "previewTunnel": {
+            "optional": {
+              "object": {
+                "version": "integer"
+              }
+            }
+          },
           "localMcp": {
             "optional": "boolean"
           },
@@ -955,6 +962,13 @@
                         "literal": [true]
                       }
                     }
+                  }
+                }
+              },
+              "previewTunnel": {
+                "optional": {
+                  "object": {
+                    "version": "integer"
                   }
                 }
               },
@@ -6609,28 +6623,67 @@
     },
     "port.connect": {
       "scope": "session",
-      "kind": "open",
+      "kind": "call",
       "request": {
         "object": {
           "session": {
             "opaque": "SessionHandle"
           },
-          "port": "integer"
+          "token": "string",
+          "host": "string",
+          "port": "integer",
+          "expectedLease": {
+            "optional": {
+              "nullable": {
+                "object": {
+                  "pid": "integer",
+                  "startTime": "string"
+                }
+              }
+            }
+          }
         }
       },
       "response": {
-        "object": {}
+        "object": {
+          "accepted": {
+            "literal": [true]
+          },
+          "lease": {
+            "object": {
+              "pid": "integer",
+              "startTime": "string"
+            }
+          }
+        }
       },
-      "errors": ["not_found"],
+      "errors": ["forbidden", "busy", "unsupported", "not_found"],
       "retry": {
         "kind": "none"
       },
       "timeout": "default",
-      "capability": "baseline",
-      "channel": {
-        "toRunner": "bytes",
-        "fromRunner": "bytes"
-      }
+      "capability": "previewTunnel",
+      "cancellable": true
+    },
+    "port.cancel": {
+      "scope": "runner",
+      "kind": "call",
+      "request": {
+        "object": {
+          "token": "string"
+        }
+      },
+      "response": {
+        "object": {
+          "cancelled": "boolean"
+        }
+      },
+      "errors": [],
+      "retry": {
+        "kind": "repeat-safe"
+      },
+      "timeout": "default",
+      "capability": "previewTunnel"
     },
     "update.offer": {
       "scope": "runner",

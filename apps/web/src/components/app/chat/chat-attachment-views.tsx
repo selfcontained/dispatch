@@ -9,7 +9,9 @@ import { Link } from "react-router-dom";
 import {
   CHAT_GALLERY_MAX_TILES,
   layoutAttachments,
+  isPreviewId,
   isPullRequestUrl,
+  previewOpenUrl,
   type Block,
   type ChatAttachment,
   type ChatFileAttachment,
@@ -127,9 +129,14 @@ export function LinkAttachment({
   testId,
   resourceKind,
   previewAgentId,
+  previewId,
+  previewStatus,
   fullWidth = false,
 }: {
   previewAgentId?: string;
+  /** Managed previews only; without one a URL is a plain link. */
+  previewId?: string;
+  previewStatus?: "open" | "closed";
   resourceKind?: "pr" | "preview";
   /** Sidebar cards fill their column at every breakpoint. */
   fullWidth?: boolean;
@@ -142,12 +149,14 @@ export function LinkAttachment({
     "w-full md:w-fit md:max-w-xs",
     fullWidth && "md:w-full md:max-w-none"
   );
-  if (resourceKind === "preview") {
+  if (resourceKind === "preview" && isPreviewId(previewId)) {
     return (
       <PreviewLink
         agentId={previewAgentId}
-        href={href}
+        previewId={previewId}
+        openUrl={href}
         title={title}
+        status={previewStatus}
         testId={testId}
         placement={fullWidth ? "resources" : "chat"}
       />
@@ -402,23 +411,44 @@ function AttachmentView({
         />
       );
     case "pr":
-    case "preview":
       return (
         <LinkAttachment
           href={attachment.url}
           title={attachment.title}
-          icon={
-            attachment.type === "pr" ? (
-              <GitPullRequest className="h-3.5 w-3.5" />
-            ) : undefined
-          }
-          resourceKind={attachment.type}
+          icon={<GitPullRequest className="h-3.5 w-3.5" />}
+          resourceKind="pr"
+          testId="chat-attachment-pr"
+        />
+      );
+    case "preview": {
+      // Stored rows are normalized by the server; a URL-only preview that
+      // still reaches here is only ever a plain link.
+      if (!isPreviewId(attachment.previewId)) {
+        const legacy = attachment as { url?: unknown; title?: unknown };
+        const url = typeof legacy.url === "string" ? legacy.url : "";
+        return (
+          <LinkAttachment
+            href={url}
+            title={typeof legacy.title === "string" ? legacy.title : undefined}
+            icon={<ExternalLink className="h-3.5 w-3.5" />}
+            testId="chat-attachment-link"
+          />
+        );
+      }
+      return (
+        <LinkAttachment
+          href={attachment.openUrl || previewOpenUrl(attachment.previewId)}
+          title={attachment.title}
+          resourceKind="preview"
+          previewId={attachment.previewId}
+          previewStatus={attachment.status}
           previewAgentId={
             block.author.kind === "agent" ? block.author.agentId : undefined
           }
-          testId={`chat-attachment-${attachment.type}`}
+          testId="chat-attachment-preview"
         />
       );
+    }
     case "code":
       return <CodeAttachment attachment={attachment} />;
   }

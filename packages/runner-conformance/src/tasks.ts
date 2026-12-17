@@ -76,6 +76,7 @@ export const OPERATION_TASK = {
   "engine.plugin.status": "T29",
   "engine.plugin.apply": "T29",
   "port.connect": "T39",
+  "port.cancel": "T39",
   "update.offer": "L3",
   "update.fence": "L3",
   "update.activate": "L3",

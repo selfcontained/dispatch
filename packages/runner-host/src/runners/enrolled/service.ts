@@ -43,6 +43,18 @@ import {
   type Clock,
 } from "@dispatch/runner-client/transport/websocket";
 import { authenticateTunnelServer } from "@dispatch/runner-client/transport/tunnel";
+import { authenticatePortTunnelServer } from "@dispatch/runner-client/transport/port-tunnel";
+import {
+  grantedPortStream,
+  mintPortToken,
+  portConnectInput,
+  type PortConnection,
+} from "@dispatch/runner-client/transport/port-connect";
+import {
+  PORT_FRAME_VERSION,
+  type PortLease,
+} from "@dispatch/runner-client/transport/port-stream";
+import { PortTokenStore } from "./port-tokens.js";
 import {
   advertisedHost,
   canonicalHost,
@@ -148,6 +160,8 @@ type Gate = {
   /** Runner component of placements: the registration id (or legacy id). */
   key: string;
   registrationId?: string;
+  /** SHA-256 fingerprint of the certificate this connection presented. */
+  fingerprint?: string;
   mode: RunnerContractMode;
   approved(): boolean;
   ready?(): void;
@@ -169,6 +183,16 @@ type Peer = OperationPeer & {
   engines?: EngineInventoryEntry[];
 };
 const MAX_UNAUTHENTICATED = 64;
+/** Port carriers waiting for their signed hello, counted apart from control. */
+const MAX_UNAUTHENTICATED_PORTS = 64;
+
+/** What a caller names to open a port stream on a session's runner. */
+export type RunnerPortRequest = {
+  sessionId: string;
+  host: string;
+  port: number;
+  expectedLease?: PortLease | null;
+};
 export const RUNNER_PREPARATION_RETRY_MESSAGE =
   "Dispatch is still preparing the runner download. Try again in a minute.";
 export const RUNNER_INSTALL_PATH = "/api/v1/runner-artifacts/install";
@@ -203,7 +227,9 @@ export type RunnerListenerFactory = (
     | "pollConnectRequest"
     | "reached"
   >,
-  tunnel: (socket: RunnerTunnelSocket, origin: string) => void
+  tunnel: (socket: RunnerTunnelSocket, origin: string) => void,
+  /** The port data carrier route (`/runner/v1/preview-tunnel`). */
+  portTunnel?: (socket: RunnerTunnelSocket, origin: string) => void
 ) => Promise<RunnerListener>;
 
 function validHost(host: string) {
@@ -299,6 +325,8 @@ export class RemoteRunnerService {
   private readonly enrolled = new Map<string, Registration>();
   private readonly sockets = new Set<Duplex>();
   private readonly handshakes = new Set<Carrier>();
+  private readonly portHandshakes = new Set<Carrier>();
+  private readonly portTokens = new PortTokenStore();
   private readonly authenticated = new Map<string, Set<Duplex>>();
   private listener?: RunnerListener;
   private listening?: Promise<void>;
@@ -386,7 +414,8 @@ export class RemoteRunnerService {
       const listener = await options.listenerFactory(
         context,
         this,
-        (carrier, origin) => this.acceptTunnel(carrier, origin)
+        (carrier, origin) => this.acceptTunnel(carrier, origin),
+        (carrier, origin) => this.acceptPortTunnel(carrier, origin)
       );
       const listen = (port: number) => listener.start(port, options.host);
       const preferred = options.port ?? authority.port ?? 0;
@@ -488,6 +517,7 @@ export class RemoteRunnerService {
             key: id,
             mode: runnerContractMode(hello.contract)!,
             registrationId: id,
+            fingerprint,
             approved: () => this.enrolled.get(fingerprint)?.id === id,
             ready: () => {
               this.refusals.delete(id);
@@ -511,6 +541,134 @@ export class RemoteRunnerService {
     );
   }
 
+  /**
+   * A runner's outbound port carrier. It is admitted only for a pending
+   * grant of the same registration, certificate and live connection; the
+   * token is never logged.
+   */
+  private acceptPortTunnel(socket: RunnerTunnelSocket, origin: string) {
+    const carrier = new Carrier(
+      (bytes) => socket.send(bytes),
+      (code) => socket.close(code),
+      () => socket.terminate(),
+      () => socket.bufferedAmount
+    );
+    socket.onMessage((bytes) => carrier.deliver(bytes));
+    socket.onClose(() => carrier.emit("close"));
+    socket.onError(() => carrier.emit("error"));
+    if (this.portHandshakes.size >= MAX_UNAUTHENTICATED_PORTS)
+      return carrier.close(4429);
+    this.portHandshakes.add(carrier);
+    carrier.once("close", () => this.portHandshakes.delete(carrier));
+    authenticatePortTunnelServer(
+      carrier,
+      {
+        origin,
+        identify: (cert, id) =>
+          this.enrolled.get(cert.fingerprint256)?.id === id,
+        claim: (hello) => {
+          const deliver = this.portTokens.claim(hello, (binding) => {
+            const peer = this.peers.get(binding.runnerId);
+            return (
+              peer === binding.peer &&
+              peer.epoch === binding.epoch &&
+              peer.gate.approved() &&
+              peer.connection.connected &&
+              this.enrolled.get(hello.fingerprint)?.id ===
+                binding.registrationId
+            );
+          });
+          if (!deliver) return undefined;
+          return (io) => {
+            this.portHandshakes.delete(carrier);
+            io.on("error", () => io.destroy());
+            deliver(io);
+          };
+        },
+        refused: (reason) =>
+          (this.enrollment?.log ?? console).warn(
+            `Runner port tunnel refused: ${reason}`
+          ),
+      },
+      this.enrollment?.clock
+    );
+  }
+
+  /**
+   * A byte stream to a loopback listener of one session on this runner:
+   * the grant over the control connection, the data over the runner's own
+   * outbound carrier, paired by a token bound to this exact connection.
+   */
+  async connectPort(
+    runnerId: string,
+    request: RunnerPortRequest,
+    signal?: AbortSignal
+  ): Promise<PortConnection> {
+    const peer = this.peers.get(runnerId);
+    if (
+      !peer ||
+      !peer.gate.approved() ||
+      !peer.connection.connected ||
+      !peer.gate.registrationId ||
+      !peer.gate.fingerprint
+    )
+      throw new RunnerCallError({
+        code: "unavailable",
+        message: "The session runner is unavailable.",
+      });
+    const tunnel = peer.description.capabilities.previewTunnel;
+    if (!tunnel)
+      throw new RunnerCallError({
+        code: "unsupported",
+        message: "This runner cannot forward ports. Update it to use previews.",
+      });
+    // Either side may be newer: a different frame version would dial a
+    // subprotocol or speak frames the other cannot parse.
+    if (tunnel.version !== PORT_FRAME_VERSION)
+      throw new RunnerCallError({
+        code: "unsupported",
+        message:
+          "This runner's preview protocol doesn't match this server. Update both to the same version.",
+      });
+    const token = mintPortToken();
+    const input = portConnectInput(
+      {
+        session: sessionFromWire(request.sessionId),
+        host: request.host,
+        port: request.port,
+        expectedLease: request.expectedLease,
+      },
+      token
+    );
+    const epoch = peer.epoch;
+    const pending = this.portTokens.expect(token, {
+      runnerId,
+      registrationId: peer.gate.registrationId,
+      fingerprint: peer.gate.fingerprint,
+      epoch,
+      peer,
+      target: `${input.host}:${input.port}`,
+      session: request.sessionId,
+    });
+    try {
+      return await grantedPortStream({
+        signal,
+        grant: () =>
+          this.call(runnerId, "port.connect", input, { signal }, epoch),
+        cancel: () =>
+          this.call(runnerId, "port.cancel", { token }, undefined, epoch),
+        carrier: (pairing) => pending.wait(pairing),
+      });
+    } finally {
+      pending.drop();
+    }
+  }
+
+  /** End every pending and established port stream of a runner. */
+  private invalidatePorts(runnerId?: string) {
+    this.portTokens.invalidate(runnerId);
+  }
+
   publicCa() {
     return this.authority?.caPem ?? "";
   }
@@ -529,6 +687,7 @@ export class RemoteRunnerService {
       await this.enrollment!.registry.redeem(code, publicKey);
     if (previousFingerprint) {
       this.enrolled.delete(previousFingerprint);
+      this.invalidatePorts(registration.id);
       for (const io of this.authenticated.get(registration.id) ?? [])
         io.destroy();
     }
@@ -566,6 +725,7 @@ export class RemoteRunnerService {
             socket.destroy();
             return;
           }
+          if (previous) this.invalidatePorts(gate.key);
           this.peers.set(gate.key, peer);
           this.lastSeen.set(gate.key, {
             gate,
@@ -581,6 +741,7 @@ export class RemoteRunnerService {
         current: (peer) => this.peers.get(gate.key) === peer,
         disconnected: (peer) => {
           if (this.peers.get(gate.key) === peer) {
+            this.invalidatePorts(gate.key);
             this.peers.delete(gate.key);
             for (const notify of this.connectionListeners) notify(gate.key);
           }
@@ -829,6 +990,7 @@ export class RemoteRunnerService {
       if (!registration) throw new RunnerRequestError(404, "Runner not found.");
       for (const [fingerprint, entry] of this.enrolled)
         if (entry.id === id) this.enrolled.delete(fingerprint);
+      this.invalidatePorts(id);
       for (const io of this.authenticated.get(id) ?? []) io.destroy();
     } finally {
       this.revoking.delete(id);
@@ -866,6 +1028,11 @@ export class RemoteRunnerService {
       caPem: this.authority.caPem,
       pin: publicKeyPin(this.authority.serverCert),
     };
+  }
+
+  /** The runner HTTPS listener's bound port, once it is listening. */
+  listenerPort(): number | undefined {
+    return this.listener ? this.port : undefined;
   }
 
   /**
@@ -1085,6 +1252,7 @@ export class RemoteRunnerService {
     options?: CallOptions<K>,
     epoch?: number
   ): Promise<CallResult<K>> {
+    if (op === "update.fence") this.invalidatePorts(id);
     return this.onPeer(
       id,
       op,
@@ -1361,6 +1529,8 @@ export class RemoteRunnerService {
     retainSessions: boolean,
     epoch: number
   ) {
+    // Port streams never outlive a protected update's fence.
+    this.invalidatePorts(runnerId);
     return this.sendUpdate(
       runnerId,
       { type: "update_fence", attemptId, retainSessions },
@@ -1525,8 +1695,10 @@ export class RemoteRunnerService {
   }
 
   close() {
+    this.invalidatePorts();
     for (const socket of this.sockets) socket.destroy();
     for (const carrier of this.handshakes) carrier.terminate();
+    for (const carrier of this.portHandshakes) carrier.terminate();
     return this.listener?.stop();
   }
 }

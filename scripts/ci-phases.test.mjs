@@ -180,14 +180,15 @@ test("native witnesses stay out of ordinary CI and run at release verification",
   const root = JSON.parse(readFileSync("package.json"));
   assert.doesNotMatch(root.scripts.test, /test:native/);
   assert.doesNotMatch(root.scripts.ci, /test:native/);
-  // Four package lanes and the runner-tunnel proof. The conformance lanes are
+  // Four package lanes, the runner-tunnel proof and the preview transport
+  // proof (Node, Bun, compiled Bun; passes on Linux). The conformance lanes are
   // on demand until they pass on the Linux release machine: the local lane's
   // terminal.open/interactive scenario failed there (PTY dimensions) while
   // passing on macOS, and an unproven gate must not block releases.
-  assert.equal(root.scripts["test:native"].split(" && ").length, 5);
+  assert.equal(root.scripts["test:native"].split(" && ").length, 6);
   assert.match(
     root.scripts["test:native"],
-    /pnpm run test:runner-tunnel:native$/
+    /pnpm run test:runner-tunnel:native && pnpm run test:preview-transport:native$/
   );
   assert.doesNotMatch(
     root.scripts["test:native"],
@@ -201,6 +202,12 @@ test("native witnesses stay out of ordinary CI and run at release verification",
   );
   assert.match(tunnelNative, /maxWorkers: 1/);
   assert.match(tunnelNative, /fileParallelism: false/);
+  const transportNative = readFileSync(
+    "scripts/test-support/preview-transport/native.vitest.ts",
+    "utf8"
+  );
+  assert.match(transportNative, /maxWorkers: 1/);
+  assert.match(transportNative, /fileParallelism: false/);
   for (const pkg of [
     "packages/runner-client",
     "packages/runner",

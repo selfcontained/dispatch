@@ -12,10 +12,13 @@ describe("launch guidance", () => {
     expect(guidance).toContain("gh pr create");
     expect(guidance).toContain("list_personas then launch_agent");
     expect(guidance).toContain("question block");
+    expect(guidance).toContain("open_preview({ port, title, path? })");
+    expect(guidance).toContain("close_preview({ previewId })");
+    expect(guidance).toContain("Never put a URL in a preview attachment");
     expect(guidance).toContain(
-      "preview (runnable previews with a useful title and URL)"
+      "link (documents, deployed sites and other external URLs)"
     );
-    expect(guidance).toContain("link (documents and generic URLs)");
+    expect(guidance).not.toContain("useful title and URL");
   });
 
   it("separates output home, source anchors and recipient delivery", () => {

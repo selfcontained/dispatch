@@ -91,7 +91,7 @@ dropped. Rows are not migrated.
 | `launch`   | — (`text` is the briefing, `to_agent_id` the agent it launched)                 | `{ startup?, instructions?, blocks? }`                                     | Dispatch, one per agent         |
 | `tasks`    | `{ items: [{id, text}] }`                                                       | `{ items: { [id]: done\|now\|todo } }`                                     | agent                           |
 | `board`    | later: kanban, table                                                            |                                                                            |                                 |
-| `preview`  | later: lifecycle block (current previews use typed attachments)                 |                                                                            |                                 |
+| `preview`  | later: lifecycle block (live previews use typed `preview` attachments)          |                                                                            |                                 |
 
 A `question` is a `form` with one field; it exists as its own kind because
 it is the common case and renders as a row of buttons.
@@ -246,10 +246,39 @@ these captions.
 
 ### Inbox resources
 
-`post` and `update` accept `{ type: "preview", url, title }` attachments alongside
-`pr`, `link`, file and code. Preview titles are required, trimmed and limited to
-200 characters; URLs use the existing safe HTTP(S)/app-path contract. Preview
-is explicit, never inferred from host, port, LAN address, text or Markdown.
+`post` and `update` accept `{ type: "preview", previewId }` attachments
+alongside `pr`, `link`, file and code. Every preview is a Dispatch-managed live
+preview created by `open_preview` (see [Live previews](../live-previews.md)); the
+write must name the caller's own open preview. Preview is explicit, never
+inferred from host, port, LAN address, text or Markdown.
+
+The stored attachment is a display snapshot taken at write time:
+
+```ts
+type ChatPreviewAttachment = {
+  type: "preview";
+  previewId: string; // prv_…
+  title: string;
+  port: number;
+  path: string;
+  runnerLabel: string | null;
+  openUrl: string; // /api/v1/previews/<id>/open
+  url: string; // deprecated alias of openUrl
+  status?: "open" | "closed";
+};
+```
+
+Live title, path and status come from `GET /api/v1/previews?ids=…` and the
+`preview.updated` / `preview.closed` SSE events, not from the snapshot. A closed
+preview keeps its card, shown as closed.
+
+A new URL-only `{ type: "preview", url, title }` is rejected with guidance to
+call `open_preview` for a runnable dev server or to post
+`{ type: "link", url, title }` for an external URL. Historical URL-only preview
+rows are kept as written and normalized at read time
+(`normalizeChatAttachment`) into plain `link` attachments, in chat, read-only
+history and task feeds alike, so they never open through the proxy.
+
 Both stream cards and Inbox cards use distinct pull-request or monitor icons
 with accessible type-and-title names; visible type labels are omitted. Generic links remain rich stream cards, excluded from Inbox;
 legacy PR-shaped link attachments and link blocks remain compatible.
@@ -260,9 +289,11 @@ posts**, independent of the paginated feed. Filtering by type and stream/child
 author happens before the server bound, so generic batches cannot evict direct
 or thread resources. Inbox resolves newest `updatedAt` copies by block ID before
 filtering, orders by creation time then ID descending, bounds to 20 resource
-posts, deduplicates exact URLs and displays at most 8 resources. The post bound
+posts, deduplicates previews by `previewId` and other resources by exact URL,
+and displays at most 8 resources. Closed previews and legacy URL-only preview
+rows are filtered out before the bound. The post bound
 is deliberate: more than 20 recent resource posts can age older results out,
-including when several posts repeat one URL. This is a glance, not an index.
+including when several posts repeat one URL or preview. This is a glance, not an index.
 
 Resource scope preserves the previous Inbox contract: a root reads the whole
 shared stream, including thread resources regardless of the feed's child toggle
@@ -275,8 +306,11 @@ SSE keeps the bounded supplement and loaded/shown copies current. Replacing
 attachments can remove a resource; stale versions must not restore it. An event
 racing a first fetch/refetch triggers a fresh snapshot, and reconnect refreshes
 the first-page supplement. Questions, forms, reviews and checklists keep their
-existing contracts. No preview lifecycle or automatic promotion is introduced.
+existing contracts. Preview lifecycle lives in the `previews` record, not in
+the block: closing a preview updates every card that references it, and no
+preview is promoted automatically.
 
-For this repository's dev stacks, user previews contain only the web LAN URL as
-a named preview attachment plus separate cleanup commands. API/DB addresses are
-internal validation details; the generic preview contract supports other apps.
+For this repository's dev stacks, agents preview only the web UI port with
+`open_preview` and attach cleanup commands separately. API/DB addresses are
+internal validation details; the generic preview contract supports any
+repository's loopback dev server.

@@ -1,5 +1,6 @@
 import { runnerIdForPlacement } from "../../runners/host.js";
 import type { FastifyInstance } from "fastify";
+import { previewOpenUrl, type AgentPreviewResponse } from "@dispatch/shared";
 import type { AgentRouteDeps } from "./shared.js";
 
 export async function registerAgentPullRequestRoutes(
@@ -53,25 +54,26 @@ export async function registerAgentPullRequestRoutes(
       return result;
     }
   );
-  // Explicit authored previews only; never infer a preview from a generic URL.
+  // The agent's most recent posted, authored, still-open managed preview.
+  // Closed previews, legacy URL-only cards and unposted drafts never count.
   app.get<{ Params: { id: string } }>(
     "/api/v1/agents/:id/preview",
-    async (request, reply) => {
+    async (request, reply): Promise<AgentPreviewResponse | void> => {
       if (!(await deps.agentManager.getAgent(request.params.id)))
         return reply.code(404).send({ error: "Agent not found." });
-      const { rows } = await deps.pool.query<{
-        attachments: import("@dispatch/shared").Block["attachments"];
-      }>(
-        `SELECT attachments FROM blocks
-         WHERE author_agent_id = $1 AND attachments @> '[{"type":"preview"}]'::jsonb
-         ORDER BY created_at DESC, id DESC LIMIT 1`,
-        [request.params.id]
-      );
-      const preview = rows[0]?.attachments
-        .slice()
-        .reverse()
-        .find((attachment) => attachment.type === "preview");
-      return { preview: preview ?? null };
+      const record = await deps.previews?.currentForAgent(request.params.id);
+      if (!record) return { preview: null };
+      return {
+        preview: {
+          id: record.id,
+          url: previewOpenUrl(record.id),
+          title: record.title,
+          port: record.port,
+          path: record.path,
+          runnerLabel: record.runnerLabel,
+          status: record.status,
+        },
+      };
     }
   );
   app.get<{ Params: { id: string } }>(

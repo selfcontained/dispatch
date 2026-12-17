@@ -14,7 +14,8 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import { RUNNER_ENGINES } from "@dispatch/runner-protocol/engine-management";
 import { targetMatrix } from "./target-matrix.js";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createServer, type AddressInfo } from "node:net";
 /*
  * One scenario set for every implementation of the contract. A scenario talks
  * to a `Runner` only; the lane supplies the runner and a session whose
@@ -127,6 +128,76 @@ async function guarded(
 }
 
 const written: Scenario[] = [
+  /*
+   * Port grants. Data streams need a carrier beyond `Runner`; the
+   * per-carrier stream suites (test/port-*.test.ts) exercise those. Here,
+   * each lane proves the grant itself fails closed.
+   */
+  {
+    id: "port.connect/refuses-non-loopback",
+    op: "port.connect",
+    async run({ runner, session }) {
+      for (const host of [
+        "192.0.2.1",
+        "0.0.0.0",
+        "::",
+        "169.254.169.254",
+        "fe80::1%lo",
+        "example.com",
+      ])
+        await rejectsWith(
+          runner.call("port.connect", {
+            session,
+            token: randomBytes(32).toString("base64url"),
+            host,
+            port: 80,
+          }),
+          "forbidden"
+        );
+    },
+  },
+  {
+    id: "port.connect/refuses-unowned-listener",
+    op: "port.connect",
+    async run({ runner, session }) {
+      // A listener of the lane's own process: never in the session's tree.
+      const server = createServer((socket) => socket.destroy());
+      await new Promise<void>((resolve) =>
+        server.listen(0, "127.0.0.1", resolve)
+      );
+      try {
+        const { port } = server.address() as AddressInfo;
+        try {
+          await runner.call("port.connect", {
+            session,
+            token: randomBytes(32).toString("base64url"),
+            host: "127.0.0.1",
+            port,
+          });
+        } catch (error) {
+          expect(
+            error instanceof RunnerCallError &&
+              (error.code === "forbidden" || error.code === "not_found"),
+            `Expected a refused grant, got ${String(error)}`
+          );
+          return;
+        }
+        throw new ScenarioFailure("An unowned listener was granted.");
+      } finally {
+        server.close();
+      }
+    },
+  },
+  {
+    id: "port.cancel/unknown-token",
+    op: "port.cancel",
+    async run({ runner }) {
+      const result = await runner.call("port.cancel", {
+        token: randomBytes(32).toString("base64url"),
+      });
+      expect(result.cancelled === false, "An unknown token was cancelled.");
+    },
+  },
   {
     id: "files.get/bytes",
     op: "files.get",

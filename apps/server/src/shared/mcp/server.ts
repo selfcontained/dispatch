@@ -46,6 +46,8 @@ import type { PersonaFiles } from "../../personas/authoring.js";
 import { jsonText } from "./response.js";
 import { toToolError } from "./tool-error.js";
 import { registerStreamTools } from "./stream-tools.js";
+import { registerPreviewTools } from "./preview-tools.js";
+import type { PreviewService } from "../../previews/service.js";
 import { registerTaskTools } from "./task-tools.js";
 import type { TaskService } from "../../tasks/service.js";
 import { taskScopeInput } from "../../tasks/agent-scope.js";
@@ -114,6 +116,8 @@ const AGENT_TOOLS = new Set([
   "archive_agent",
   "post",
   "post_visualization",
+  "open_preview",
+  "close_preview",
   "update",
   "react",
   "get_review",
@@ -186,6 +190,8 @@ const JOB_TOOLS = new Set([
   "archive_agent",
   "post",
   "post_visualization",
+  "open_preview",
+  "close_preview",
   "update",
   "react",
   "get_review",
@@ -307,6 +313,8 @@ export type McpRequestContext = UsageCallbacks & {
    * unit tests can omit it.
    */
   publishUiEvent?: (event: ToolInvokedEvent) => void;
+  /** Managed previews: open_preview / close_preview. */
+  previews?: Pick<PreviewService, "open" | "closeForAgent">;
   /** The stream: post / update / react. */
   chat?: Pick<
     StreamService,
@@ -718,6 +726,10 @@ export async function createDispatchMcpServer(
     registerStreamTools(server, allowed, {
       agentId: context.agent.id,
       streams: context.chat,
+    });
+    registerPreviewTools(server, allowed, {
+      agentId: context.agent.id,
+      previews: context.previews,
     });
   }
 

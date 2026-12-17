@@ -61,11 +61,19 @@ test("a peer turn stays quiet through reload and inspection, while handoffs and 
   await page.getByRole("button", { name: "Close background turn" }).click();
   await expect(scroll).not.toContainText(waiting);
   await expect(editor).toContainText("Keep my draft");
+  // A managed preview: open it without its own card, then hand it off with
+  // the agent's text. Opening never dials the port, so nothing listens on it.
+  const opened = (await callMcpToolViaAPI(request, target.id, "open_preview", {
+    port: 4321,
+    title: "Revised sign-in",
+    postToStream: false,
+  })) as { result: { content: Array<{ text: string }> } };
+  const { previewId } = JSON.parse(opened.result.content[0]!.text) as {
+    previewId: string;
+  };
   await callMcpToolViaAPI(request, target.id, "post", {
     text: "Layout ready to review",
-    attachments: [
-      { type: "preview", title: "Revised sign-in", url: page.url() },
-    ],
+    attachments: [{ type: "preview", previewId }],
   });
   await callMcpToolViaAPI(request, target.id, "post", {
     text: "Where should the warning go?",

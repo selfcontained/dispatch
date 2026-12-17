@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { Maximize, MessagesSquare, Minimize } from "lucide-react";
+import { Maximize, Minimize } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { ResizeHandle } from "@/components/ui/resize-handle";
@@ -82,7 +82,7 @@ export function PreviewWorkspace({
     >
       {target && (
         <section
-          key={JSON.stringify([target.agentId, target.url])}
+          key={target.previewId}
           aria-label="Live preview"
           className={cn(
             "relative m-2 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-primary/line-strong bg-primary/tint",
@@ -143,21 +143,21 @@ export function PreviewWorkspace({
               ) : narrow ? (
                 <IconButton
                   ref={screenToggle}
+                  size="icon-sm"
                   label="Full screen"
-                  tone="primary"
                   onClick={toggleFullScreen}
                 >
                   <Maximize />
                 </IconButton>
               ) : (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  pressed={!expanded}
-                  onClick={() => setExpanded(!expanded)}
+                <IconButton
+                  ref={screenToggle}
+                  size="icon-sm"
+                  label={expanded ? "Show chat" : "Full screen"}
+                  onClick={toggleFullScreen}
                 >
-                  <MessagesSquare /> Chat
-                </Button>
+                  {expanded ? <Minimize /> : <Maximize />}
+                </IconButton>
               )
             }
           />

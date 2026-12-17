@@ -20,7 +20,7 @@ Trace changed tools through `shared/mcp/server.ts`, the tool registration module
 - Keep public names and legacy aliases compatible unless removal is intentional. Instructions and skills must reference callable tool names and the actual lifecycle.
 - Follow user override and model/runtime validation consistently. Check malformed input, missing callback, denied context, and partial failure paths.
 
-- Preview attachments require an explicit type, safe URL and useful title through post/update/persistence/rendering; never infer preview identity from a host. Dispatch guidance shares only the web LAN preview with users, keeps API/DB addresses internal, and still provides cleanup commands.
+- Live previews are Dispatch-managed: `open_preview`/`close_preview` own the lifecycle, and `post`/`update` accept only `{ type: "preview", previewId }` for the caller's own open preview. New URL previews are rejected with guidance toward `open_preview` or `{ type: "link", url, title }`; legacy URL-only rows read back as links. Never infer preview identity from a host or port. Dispatch guidance previews only the dev stack's web UI, keeps API/DB addresses internal, and still provides cleanup commands.
 
 - The versioned portfolio HTTP contract is a separate read-only integration surface. Validate bounded pagination, cursor expiry/restart, explicit inclusion/coverage and current-state window semantics; never imply historical reconstruction or credential provisioning.
 

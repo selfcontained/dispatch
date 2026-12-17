@@ -518,8 +518,14 @@ async function listThreadLinks(
         ${scope}
         AND ((b.kind = 'link' AND b.data->>'url' ~ '/(pull|merge_requests)/[0-9]+')
           OR EXISTS (SELECT 1 FROM jsonb_array_elements(b.attachments) a
-            WHERE a->>'type' IN ('pr', 'preview')
-              OR (a->>'type' = 'link' AND a->>'url' ~ '/(pull|merge_requests)/[0-9]+')))
+            WHERE a->>'type' = 'pr'
+              OR (a->>'type' = 'link' AND a->>'url' ~ '/(pull|merge_requests)/[0-9]+')
+              -- Managed previews that are still open; legacy URL-only
+              -- previews read back as generic links and closed cards drop
+              -- out before the bound.
+              OR (a->>'type' = 'preview' AND EXISTS (
+                SELECT 1 FROM previews p
+                 WHERE p.id = a->>'previewId' AND p.status = 'open'))))
       ORDER BY b.created_at DESC, b.id DESC
       LIMIT ${INBOX_RESOURCE_POSTS_MAX}`,
     params

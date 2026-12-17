@@ -97,7 +97,7 @@ describe("local coverage", () => {
       for (const scenario of local)
         expect(remoteScenarios.includes(scenario), scenario.id).toBe(true);
     }
-    for (const op of ["port.connect", "session.forget", "runner.signin.watch"])
+    for (const op of ["session.forget", "runner.signin.watch"])
       expect(
         localScenarios
           .filter((s) => s.op === op)

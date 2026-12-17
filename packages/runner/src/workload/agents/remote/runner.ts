@@ -1,6 +1,13 @@
 import { signInReportHandlers } from "../../../core/signin-reports.js";
 import { startMcpEndpoint } from "../../../local/mcp-lifecycle.js";
-import { createRunnerTunnel } from "./tunnel.js";
+import { createPortTunnel, createRunnerTunnel } from "./tunnel.js";
+import { PortService } from "../../../core/ports/service.js";
+import {
+  platformPortOwnership,
+  procOwnership,
+  type PortOwnership,
+} from "../../../core/ports/ownership.js";
+import { PORT_FRAME_VERSION } from "@dispatch/runner-client/transport/port-stream";
 import { createMcpEndpoint } from "../../../local/mcp-endpoint.js";
 import {
   installEngineProbeShutdown,
@@ -129,6 +136,8 @@ type RunnerConfig = {
   engines?: Partial<
     Record<RunnerEngine, { install?: ManagedCommand; update?: ManagedCommand }>
   >;
+  /** Loopback ports on this machine that port grants never reach. */
+  internalPorts?: number[];
 };
 
 export const runnerGitArgsFor = (gh: string) => [
@@ -495,6 +504,8 @@ export type RunnerUpdateOptions = {
   /** The runner's session core; the supervisor needs it to start. */
   createSessions?: SessionCoreFactory;
   createMcpEndpoint?: typeof createMcpEndpoint;
+  /** How socket owners are read; the platform's own by default. */
+  portOwnership?: PortOwnership;
 };
 
 /**
@@ -895,6 +906,28 @@ export async function runRemoteRunner(
     /^CN=/,
     ""
   );
+  const internalPorts = (config.internalPorts ?? []).filter(Number.isInteger);
+  // Port grants bind to the control connection that asked; each granted
+  // stream dials its own outbound carrier.
+  const ports = new PortService({
+    // Remote runners run as root while workloads run as config.uid; read
+    // what container root cannot (no CAP_SYS_PTRACE) as the workload.
+    ownership:
+      updateOptions.portOwnership ??
+      (process.platform === "linux"
+        ? procOwnership("/proc", { uid: config.uid, run: asWorkload })
+        : platformPortOwnership()),
+    sessionProcesses: (session) => supervisor.sessionProcesses(session),
+    deniedPorts: () => {
+      const origin = mcpEndpoint?.origin;
+      return origin
+        ? [...internalPorts, Number(new URL(origin).port)]
+        : internalPorts;
+    },
+    dial: (token, signal) =>
+      createPortTunnel({ endpoint, ...credentials, token, signal }),
+    log: (message) => console.warn(message),
+  });
   const nextDelay = runnerReconnectDelay();
   while (true) {
     const connectedMs = await new Promise<number>((finished) => {
@@ -1013,6 +1046,7 @@ export async function runRemoteRunner(
                 ...enrolledEngineCalls(engineExecutor),
                 ...enrolledGitHubCalls(github, signal),
                 ...updater.calls,
+                ...ports.calls,
                 ...enrolledFiles(supervisor, (kind, root, name) =>
                   workloadFileWorker(
                     config.uid,
@@ -1073,6 +1107,7 @@ export async function runRemoteRunner(
                         adapters: BUNDLED_ADAPTERS,
                       },
                       ...(advert && { selfUpdate: advert }),
+                      previewTunnel: { version: PORT_FRAME_VERSION },
                       localMcp: true,
                       repositoryPicker: true,
                       pathCheckoutViews: false,
@@ -1124,6 +1159,7 @@ export async function runRemoteRunner(
           closed();
         });
     }).catch(async (error) => {
+      ports.close();
       supervisor.close();
       await stopMcpEndpoint();
       process.removeListener("exit", closeEngines);

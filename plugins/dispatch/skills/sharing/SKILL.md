@@ -1,6 +1,6 @@
 ---
 name: sharing
-description: Give the user a file, screenshot, log, report, plan, design doc, or snippet they can actually open. Use whenever you produce an artifact worth seeing, or a plan or analysis longer than a screen, instead of pasting a local path or a wall of prose.
+description: Give the user a file, screenshot, log, report, plan, design doc, snippet, or running dev server they can actually open. Use whenever you produce an artifact worth seeing, a dev server to try, or a plan longer than a screen, instead of pasting a path, a localhost URL, or a wall of prose.
 ---
 
 # Sharing artifacts with the user
@@ -106,16 +106,55 @@ says what happened; the file is the evidence.
 
 ## Typed resources
 
-Use `attachments: [{ type: "pr", url, title }]` for a pull request and
-`attachments: [{ type: "preview", url, title }]` for a runnable preview. Preview
-requires a useful nonblank title and a safe HTTP(S) URL or app path. These show
-distinct PR/Preview icons with accessible type-and-title names in the stream
-and Inbox, without visible type labels. Generic `link`
-cards stay in the stream; they do not enter the Inbox, except legacy PR-shaped
-URLs (`/pull/<number>` or `/merge_requests/<number>`). Never infer preview type
-from a domain, port or LAN address. Update attachments replaces the entire list.
+Use `attachments: [{ type: "pr", url, title }]` for a pull request. A dev
+server you run is a live preview, opened with `open_preview` (below). PR and
+preview cards show distinct icons with accessible type-and-title names in the
+stream and Inbox, without visible type labels. Everything else with a URL — a
+deployed site, a staging environment, a doc — is a generic link,
+`{ type: "link", url, title }`. Link cards stay in the stream; they do not
+enter the Inbox, except legacy PR-shaped URLs (`/pull/<number>` or
+`/merge_requests/<number>`). Update attachments replaces the entire list.
 
-For Dispatch repository dev stacks, share **only the web LAN URL** with the
-user as the preview resource. API and database addresses remain internal
-validation details. Attach cleanup commands separately as code. This repository
-preference does not restrict preview resources in other projects.
+## Live previews
+
+Share a dev server your session runs with `open_preview`, never with a URL:
+
+```
+open_preview  port: 5173, title: "Docs site", path: "/getting-started"
+```
+
+Dispatch proxies that port on your runner to the user's browser through its
+runner tunnel, so the same call works on a local or a remote runner and from
+any device the user opens Dispatch on. It posts the preview card with normal
+post routing and returns `{ previewId, title, port, path, openUrl, postId?,
+posted }`. `openUrl` is a Dispatch route (`/api/v1/previews/<id>/open`), never
+`localhost`.
+
+- **Again for the same port** updates that preview's title or path and keeps
+  its `previewId`. Call it again after restarting your dev server: the
+  preview shows blocked until you do. A retry with its latest `requestId` reuses the card instead
+  of posting; a new `requestId` posts a fresh card. `posted: false` means no
+  new card appeared: to show it in this turn or thread, `post` the
+  `previewId` or pass a new `requestId`.
+- **With your own text:** pass `postToStream: false`, then
+  `post({ text, attachments: [{ type: "preview", previewId }] })`. `post`
+  accepts only your own, open `previewId`s.
+- **Not a URL.** `post` and `update` reject `{ type: "preview", url }`. Never
+  turn a URL into a preview because of its host, port or LAN address; an
+  external URL is a `link`.
+- **Close it** with `close_preview({ previewId })` when you stop the server for
+  good: its cards show closed and open tabs stop. Reopening the port later gives
+  a new `previewId`.
+- **One preview per thing to use.** For a stack with a web UI, an API and a
+  database, preview the web UI only. Attach cleanup commands separately as
+  code.
+
+What works: an HTTP/1.1 or WebSocket dev server your own session started,
+listening on loopback on your runner (`127.0.0.1` by default; pass
+`host: "::1"` for IPv6-only), that works without cookies, uses relative asset
+paths or honors the forwarded `Host`, and allows framing. Apps that hardcode
+`http://localhost:<port>` URLs, depend on cookies, serve HTTPS, pin their HMR
+origin or send `X-Frame-Options: DENY` won't render through the proxy. Previews
+are meant for your own trusted repo workloads, not untrusted third-party apps.
+Drive your own browser checks against the server's local URL; the preview is
+for the user.

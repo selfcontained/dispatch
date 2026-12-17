@@ -44,6 +44,11 @@ import {
   type StreamFrame,
 } from "@dispatch/runner-client/v1/node";
 import { fencedError, type WriteFence } from "./fence.js";
+import {
+  parsePortPreface,
+  PORT_HANDSHAKE_MS,
+  PORT_PREFACE_MAX,
+} from "@dispatch/runner-client/transport/port-stream";
 
 import type {
   ConnectionContext,
@@ -97,21 +102,26 @@ export async function serveSocket(
   handlers: CallHandlers | Handlers,
   fence?: WriteFence,
   receipts?: RetainedRequests,
-  connected?: (sender: UpcallSender) => () => void
+  connected?: (sender: UpcallSender) => () => void,
+  /** A granted port's data connection, after its preface was checked. */
+  portData?: (socket: Socket, token: string, initial: Buffer) => void
 ): Promise<{ close(): void }> {
   rmSync(path, { force: true }); // Safe: the state lock is held.
   const connections = new Set<Socket>();
   const server: Server = createServer((socket) => {
     connections.add(socket);
     socket.on("close", () => connections.delete(socket));
-    serveOperationSocket(
-      socket,
-      { kind: "local", nonce },
-      handlers,
-      fence,
-      receipts,
-      connected
-    );
+    const control = () =>
+      serveOperationSocket(
+        socket,
+        { kind: "local", nonce },
+        handlers,
+        fence,
+        receipts,
+        connected
+      );
+    if (!portData) return control();
+    demultiplex(socket, nonce, control, portData);
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -125,6 +135,64 @@ export async function serveSocket(
       rmSync(path, { force: true });
     },
   };
+}
+
+/**
+ * Before any frame is parsed, tell a port data connection from a control
+ * connection by its first line. A data preface (at most 512 bytes, within
+ * 5 seconds) must carry this spawn's nonce; the bytes coalesced after it are
+ * the stream's first frames. Anything else is replayed, unread, to the
+ * control path, which checks its own hello.
+ */
+function demultiplex(
+  socket: Socket,
+  nonce: string,
+  control: () => void,
+  portData: (socket: Socket, token: string, initial: Buffer) => void
+) {
+  let buffered: Buffer = Buffer.alloc(0);
+  const timer = setTimeout(() => socket.destroy(), PORT_HANDSHAKE_MS);
+  timer.unref?.();
+  const settle = () => {
+    clearTimeout(timer);
+    socket.off("data", read);
+    socket.off("error", failed);
+    socket.off("close", closed);
+    socket.pause();
+  };
+  const failed = () => {
+    settle();
+    socket.destroy();
+  };
+  const closed = () => clearTimeout(timer);
+  const toControl = () => {
+    settle();
+    socket.unshift(buffered);
+    control();
+    socket.resume();
+  };
+  const read = (chunk: Buffer) => {
+    buffered = buffered.length ? Buffer.concat([buffered, chunk]) : chunk;
+    const newline = buffered.indexOf(0x0a);
+    if (newline === -1) {
+      if (buffered.length >= PORT_PREFACE_MAX) toControl();
+      return;
+    }
+    if (newline + 1 > PORT_PREFACE_MAX) return toControl();
+    const preface = parsePortPreface(
+      buffered.subarray(0, newline).toString("utf8")
+    );
+    if (!preface) return toControl();
+    settle();
+    if (preface.nonce !== nonce) return void socket.destroy();
+    socket.on("error", () => socket.destroy());
+    const initial = buffered.subarray(newline + 1);
+    portData(socket, preface.token, initial);
+    socket.resume();
+  };
+  socket.on("data", read);
+  socket.once("error", failed);
+  socket.once("close", closed);
 }
 
 /** The caller authenticates an enrolled socket before admitting operation frames. */
@@ -146,7 +214,9 @@ export function serveOperationSocket(
   const send = frameWriter<unknown>(socket);
   const commands = new Map<number, AbortController>();
   const pendingFlushes = new Set<() => void>();
+  const lifetime = new AbortController();
   socket.once("close", () => {
+    lifetime.abort();
     for (const command of commands.values()) command.abort();
     commands.clear();
     for (const flushed of pendingFlushes) flushed();
@@ -178,6 +248,7 @@ export function serveOperationSocket(
     expected.clear();
   });
   const context: Omit<ConnectionContext, "emit"> = {
+    closed: lifetime.signal,
     upcall: (input, sink, signal) => upcalls.request(input, sink, signal),
     receiveBlob(id, sink) {
       if (endpoint.kind === "enrolled") return streams.receive(id, sink);

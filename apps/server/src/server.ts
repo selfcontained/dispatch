@@ -51,6 +51,16 @@ import { createRunnerUsage } from "./agents/codex-reset.js";
 import { TaskWatchNotifier } from "./tasks/watch-notifier.js";
 import { UsageWatchService } from "./agents/usage-watches.js";
 import { registerHumanTerminalRoutes } from "./routes/human-terminals.js";
+import { registerPreviewRoutes } from "./routes/previews.js";
+import { PreviewStore } from "./previews/store.js";
+import { PreviewSessionAuth } from "./previews/session-auth.js";
+import { PreviewProxyManager } from "./previews/proxy-manager.js";
+import { PreviewService } from "./previews/service.js";
+import {
+  localDatabasePort,
+  previewAllowedHostnames,
+  previewListenHosts,
+} from "./previews/network.js";
 import { registerProjectRoutes } from "./routes/projects.js";
 import { ScheduledMessageService } from "./scheduled-messages/service.js";
 import { registerScheduledMessageRoutes } from "./routes/scheduled-messages.js";
@@ -315,8 +325,37 @@ const { directory: appRunners, management: runnerManagement } =
     {
       child: () => runnerLifecycle.connection(),
       snapshots: runnerSnapshots,
+      // A preview on the built-in runner may never reach this controller.
+      internalPorts: () => dispatchInternalPorts(),
     }
   );
+/** Managed previews: lazily bound proxy listeners over the runner tunnel. */
+const previewStore = new PreviewStore(pool);
+let previewProxy: PreviewProxyManager | null = null;
+let previewService: PreviewService | null = null;
+function dispatchInternalPorts(): number[] {
+  const ports = [config.port];
+  const runnerPort = runnerManagement?.listenerPort();
+  if (runnerPort) ports.push(runnerPort);
+  if (process.env.DISPATCH_RUNNER_PORT)
+    ports.push(Number(process.env.DISPATCH_RUNNER_PORT));
+  const databasePort = localDatabasePort(config.databaseUrl);
+  if (databasePort) ports.push(databasePort);
+  ports.push(...(previewProxy?.activePorts() ?? []));
+  return ports.filter((port) => Number.isInteger(port) && port > 0);
+}
+// Revoking a runner closes the previews on it.
+if (runnerManagement) {
+  const revoke = runnerManagement.revoke;
+  runnerManagement.revoke = async (id: string) => {
+    await revoke(id);
+    await previewService
+      ?.closeForRunner(id)
+      .catch((err: unknown) =>
+        app.log.warn({ err, runnerId: id }, "could not close runner previews")
+      );
+  };
+}
 // Runner update holds: nothing is held until an update coordinator begins one.
 const runnerHolds = runnerManagement
   ? createRunnerUpdateHolds({
@@ -684,6 +723,11 @@ const agentLifecycleRuntime = createAgentLifecycleRuntime({
   reconciliationTracker,
   onAgentsArchived: async (agentIds) => {
     pullRequests.signal();
+    await previewService
+      ?.closeForAgents(agentIds)
+      .catch((err: unknown) =>
+        app.log.warn({ err, agentIds }, "could not close archived previews")
+      );
     for (const agentId of agentIds) {
       // Children archived with their parent never pass beginArchive.
       await streamService
@@ -1153,6 +1197,9 @@ async function registerRoutes() {
     // Static files, auth endpoints, health check, and WebSocket endpoints are always open.
     if (!url?.startsWith("/api/")) return;
     if (request.routeOptions.config.portfolioReader) return;
+    // Preview browser routes require explicit browser credentials and turn a
+    // signed-out navigation into a login redirect (routes/previews.ts).
+    if (request.routeOptions.config.previewBrowserAuth) return;
     if (url.startsWith("/api/v1/auth/")) return;
     if (url === "/api/v1/health") return;
     if (url === "/api/v1/app/branding") return;
@@ -1224,6 +1271,62 @@ async function registerRoutes() {
     pool,
     sessionCookie: SESSION_COOKIE,
     getBackend: (id) => agentManager.terminalBackend(id),
+  });
+
+  const previewAuth = new PreviewSessionAuth({
+    pool,
+    sessionCookie: SESSION_COOKIE,
+    cookieSecret,
+  });
+  previewProxy = new PreviewProxyManager({
+    leases: previewStore,
+    ports: previewStore,
+    // One facade for built-in and enrolled runners alike.
+    connector: {
+      connectPort: (runnerId, input, signal) =>
+        agentManager.checkoutReadRunners().connectPort(runnerId, input, signal),
+    },
+    auth: previewAuth,
+    tls: config.tls ? { cert: config.tls.cert, key: config.tls.key } : null,
+    listenHosts: previewListenHosts(config),
+    allowedHostnames: () => previewAllowedHostnames(config),
+    // An app's own Authorization headers pass through; Dispatch's never do.
+    refuseAuthorization: (value) =>
+      value.startsWith("Bearer ") &&
+      shouldAcceptApiBearerToken(value.slice(7), config.authToken),
+    log: app.log,
+  });
+  previewService = new PreviewService({
+    store: previewStore,
+    proxy: previewProxy,
+    getAgent: (id) => agentManager.getAgent(id),
+    runnerIdFor: async (id) => {
+      const agent = await agentManager.getAgent(id);
+      return agent ? runnerIdForPlacement(agent.placement) : null;
+    },
+    publishUiEvent: (event) => uiEventBroker.publish(event),
+    log: app.log,
+  });
+  previewService.attachStreams(streamService);
+  streamService.attachPreviews(previewService);
+  agentManager.onAgentUpdated((agent) => {
+    if (agent.status === "archiving")
+      void previewService
+        ?.closeForAgents([agent.id])
+        .catch((err: unknown) =>
+          app.log.warn({ err }, "could not close archiving agent previews")
+        );
+  });
+  await previewService
+    .startup()
+    .catch((err: unknown) =>
+      app.log.warn({ err }, "Preview startup reconciliation failed")
+    );
+  await registerPreviewRoutes(app, {
+    previews: previewService,
+    auth: previewAuth,
+    tls: config.tls !== null,
+    externalTls: process.env.DISPATCH_EXTERNAL_TLS === "1",
   });
 
   await registerBrowserExtensionRoutes(app, {
@@ -1474,6 +1577,7 @@ async function registerRoutes() {
     mcpJobNeedsInput: mcpHandlers.jobNeedsInput,
     mcpJobLog: mcpHandlers.jobLog,
     chat: streamService,
+    previews: previewService ?? undefined,
     scheduledMessages,
   };
   const upcalls = (runnerId: string) => agentMcpUpcall(mcpDeps, runnerId);
@@ -1815,6 +1919,7 @@ async function registerRoutes() {
   });
 
   await registerAgentRoutes(app, {
+    previews: previewService ?? undefined,
     usageForRunner,
     usageForAgent,
     providerPlans,
@@ -2267,6 +2372,8 @@ async function cleanupAppResources(): Promise<void> {
   await stage("archives", () =>
     agentLifecycleRuntime.waitForActiveArchives(10_000)
   );
+  // Release preview ports (into quarantine) and cut their sockets.
+  await stage("previews", async () => previewService?.shutdown());
   // Let deliveries that are about to settle record their outcome; anything
   // still waiting on the quiet gate is swept to not-delivered at next start.
   if (!(await streamService.waitForInFlightDeliveries(5_000))) {

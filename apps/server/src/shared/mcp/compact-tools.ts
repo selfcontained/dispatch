@@ -41,6 +41,9 @@ export const COMPACT_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "chart data: same version/title/unit/dataKind + type:bar|line|area|scatter|heatmap|histogram|waterfall|interval|bullet|timeline,xLabel," +
     "series:[{id,label,color:cyan|pink|lime|orange|purple|yellow}],points:[{label,values:[one per series]}] (waterfall values are deltas). " +
     "group data: {version:1,items:[{kind:metric|chart,data}]}. More rules: visualize skill.",
+  open_preview:
+    "Open (and post) a live preview of your dev server on a runner port. See the sharing skill.",
+  close_preview: "Close one of your previews by previewId.",
   update:
     "Revise your block, or set state on one sent to you (resolve finding, tick item, close ask). See the communicate skill.",
   react:

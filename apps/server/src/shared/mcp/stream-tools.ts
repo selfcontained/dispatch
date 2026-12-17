@@ -183,10 +183,17 @@ const attachmentSchema = z.discriminatedUnion("type", [
   }),
   strictObject({
     type: z.literal("preview"),
-    url: chatUrlSchema,
-    title: z.string().trim().min(1).max(200),
+    previewId: z
+      .string()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe("The previewId open_preview returned; must be yours and open."),
+    // Accepted only to refuse the retired URL-only shape with guidance.
+    url: z.string().optional().describe("Not accepted: use previewId."),
+    title: z.string().optional().describe("Not accepted: use previewId."),
   }).describe(
-    "An explicit runnable preview resource, with a useful name. Never infer preview from a URL or host. Shows in stream and Inbox."
+    "A Dispatch-managed live preview by previewId (from open_preview, which also posts it). For external URLs use a link attachment."
   ),
   strictObject({
     type: z.literal("pr"),
@@ -209,7 +216,7 @@ const attachmentsSchema = z
   .array(attachmentSchema)
   .max(BLOCK_ATTACHMENTS_MAX)
   .describe(
-    `Up to ${BLOCK_ATTACHMENTS_MAX}. file (path to upload, or fileName/fileId of one already shared), link (stream only), pr, preview (URL and required title), or code. Several images go in one post; the stream lays them out together. Posted on your own stream during a turn, they show inside that turn's message, with text rendered as normal Markdown. Use each image attachment's caption for an optional label beneath that image.`
+    `Up to ${BLOCK_ATTACHMENTS_MAX}. file (path to upload, or fileName/fileId of one already shared), link (stream only), pr, preview (previewId from open_preview; never a URL), or code. Several images go in one post; the stream lays them out together. Posted on your own stream during a turn, they show inside that turn's message, with text rendered as normal Markdown. Use each image attachment's caption for an optional label beneath that image.`
   );
 
 const textSchema = z

@@ -49,6 +49,7 @@ export {
   CHAT_REACTIONS_MAX,
   fileMedia,
   layoutAttachments,
+  normalizeChatAttachment,
 } from "./chat-types.js";
 export type {
   ChatAnswer,
@@ -57,6 +58,7 @@ export type {
   ChatAttachment,
   ChatAttachmentGroup,
   ChatFileAttachment,
+  ChatPreviewAttachment,
   FileMedia,
   ChatAuthorKind,
   ChatChangedEvent,
@@ -279,9 +281,20 @@ export {
   INBOX_RESOURCES_MAX,
   isPullRequestUrl,
   resourcesOf,
+  resourceKey,
   isInboxResource,
 } from "./inbox-resources.js";
 export type { InboxResource } from "./inbox-resources.js";
+export { isPreviewId, previewOpenUrl } from "./preview-types.js";
+export type {
+  AgentPreviewResponse,
+  PreviewBatchResponse,
+  PreviewMetadata,
+  PreviewSessionResponse,
+  PreviewStatus,
+  PreviewUiEvent,
+  PreviewUnavailableStatus,
+} from "./preview-types.js";
 
 export type { AgentPullRequest, MergeRiskSummary } from "./pull-requests.js";
 

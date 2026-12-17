@@ -16,7 +16,10 @@
     "./session-files": "./src/session-files.ts",
     "./checkout": "./src/checkout.ts",
     "./transport/websocket": "./src/transport/websocket.ts",
-    "./transport/tunnel": "./src/transport/tunnel.ts"
+    "./transport/tunnel": "./src/transport/tunnel.ts",
+    "./transport/port-stream": "./src/transport/port-stream.ts",
+    "./transport/port-tunnel": "./src/transport/port-tunnel.ts",
+    "./transport/port-connect": "./src/transport/port-connect.ts"
   },
   "files": [
     "src"

@@ -25,7 +25,7 @@
     "format:write": "prettier --write .",
     "start": "pnpm --filter @dispatch/server start",
     "db:migrate": "pnpm --filter @dispatch/server db:migrate",
-    "check": "pnpm -r --no-sort --workspace-concurrency=3 --aggregate-output run check && pnpm run check:runner-tunnel",
+    "check": "pnpm -r --no-sort --workspace-concurrency=3 --aggregate-output run check && pnpm run check:runner-tunnel && pnpm run check:preview-transport",
     "ci": "node scripts/ci-phases.mjs",
     "coverage": "pnpm --filter @dispatch/server test:coverage && pnpm --filter @dispatch/web test:coverage",
     "test": "node scripts/test-lanes.mjs",
@@ -42,10 +42,12 @@
     "test:e2e:live": "pnpm run test:e2e e2e/agent-live.spec.ts",
     "prepare": "husky",
     "test:unit": "pnpm --filter @dispatch/server test:unit && pnpm --filter @dispatch/web test && pnpm --filter @dispatch/browser-extension test",
-    "test:native": "pnpm --filter @dispatch/runner-client test:native && pnpm --filter @dispatch/runner test:native && pnpm --filter @dispatch/runner-conformance test:native && pnpm --filter @dispatch/server test:native && pnpm run test:runner-tunnel:native",
+    "test:native": "pnpm --filter @dispatch/runner-client test:native && pnpm --filter @dispatch/runner test:native && pnpm --filter @dispatch/runner-conformance test:native && pnpm --filter @dispatch/server test:native && pnpm run test:runner-tunnel:native && pnpm run test:preview-transport:native",
     "test:runner-tunnel": "vitest run --config scripts/test-support/runner-tunnel/vitest.config.ts",
     "test:runner-tunnel:native": "vitest run --config scripts/test-support/runner-tunnel/native.vitest.ts",
-    "check:runner-tunnel": "tsc -p scripts/test-support/runner-tunnel/tsconfig.json"
+    "check:runner-tunnel": "tsc -p scripts/test-support/runner-tunnel/tsconfig.json",
+    "test:preview-transport:native": "vitest run --config scripts/test-support/preview-transport/native.vitest.ts",
+    "check:preview-transport": "tsc -p scripts/test-support/preview-transport/tsconfig.json"
   },
   "pnpm": {
     "patchedDependencies": {

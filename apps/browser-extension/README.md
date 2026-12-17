@@ -61,6 +61,14 @@ Before showing or sending the context preview, the extension removes form
 values, editable content, scripts, inline event handlers, `srcdoc`, and likely
 secret URL parameters.
 
+## Element picking in live previews
+
+The build also emits `dispatch-preview.js`, an opt-in script a dev app includes
+so Dispatch's Markup can pick elements inside a live preview. It answers only
+the exact trusted controller origin named in its `data-dispatch-origin`
+attribute. See [Live previews](../../docs/live-previews.md#element-picking-with-dispatch-previewjs)
+for which origin to trust across hostnames, aliases and remote runners.
+
 ## Screenshot of the selected element
 
 When the **Include screenshot of selected element** toggle is on (the default,

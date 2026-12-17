@@ -157,8 +157,23 @@ export type BlockAttachmentInput =
     }
   | { type: "link"; url: string; title?: string }
   | { type: "pr"; url: string; title?: string }
-  | { type: "preview"; url: string; title: string }
+  /**
+   * A Dispatch-managed preview from `open_preview`. `url`/`title` are only
+   * accepted so the legacy URL-only shape can be refused with guidance.
+   */
+  | { type: "preview"; previewId?: string; url?: string; title?: string }
   | { type: "code"; code: string; language?: string; path?: string };
+
+/** Turns `{ type: "preview", previewId }` into the stored card, for its owner. */
+export type PreviewAttachmentResolver = {
+  resolveAttachment(
+    agentId: string,
+    previewId: string
+  ): Promise<Extract<ChatAttachment, { type: "preview" }>>;
+};
+
+export const LEGACY_PREVIEW_ATTACHMENT_ERROR =
+  'preview attachments take only a previewId from open_preview: no url or title. For a runnable dev server, call open_preview({ port, title }) (it posts the card), or attach { type: "preview", previewId }. For an external site, use { type: "link", url, title }.';
 
 /** What an agent hands `post`. */
 export type PostInput = {
@@ -5676,6 +5691,21 @@ export class StreamService {
     return agent;
   }
 
+  private previewResolver: PreviewAttachmentResolver | null = null;
+
+  /** Wired after construction: the preview service posts through this one. */
+  attachPreviews(resolver: PreviewAttachmentResolver): void {
+    this.previewResolver = resolver;
+  }
+
+  /** Re-announce stored blocks whose content changed outside a write here. */
+  async republishBlocks(
+    blocks: Array<{ id: string; streamId: string }>
+  ): Promise<void> {
+    for (const block of blocks)
+      await this.publishEntry(block.streamId, block.id).catch(() => {});
+  }
+
   /** Attachments as an agent gives them: a `path` is uploaded first. */
   private async resolveAgentAttachments(
     agent: StreamAgent,
@@ -5683,6 +5713,31 @@ export class StreamService {
   ): Promise<ChatAttachment[]> {
     const out: ChatAttachment[] = [];
     for (const input of inputs) {
+      if (input.type === "preview") {
+        if (
+          input.url !== undefined ||
+          input.title !== undefined ||
+          !input.previewId
+        )
+          throw new StreamValidationError(LEGACY_PREVIEW_ATTACHMENT_ERROR);
+        if (!this.previewResolver)
+          throw new StreamValidationError(
+            "Preview attachments are not available here."
+          );
+        try {
+          out.push(
+            await this.previewResolver.resolveAttachment(
+              agent.id,
+              input.previewId
+            )
+          );
+        } catch (error) {
+          throw new StreamValidationError(
+            error instanceof Error ? error.message : String(error)
+          );
+        }
+        continue;
+      }
       if (input.type === "file" && input.path) {
         if (!this.deps.uploadFile) {
           throw new StreamValidationError(
@@ -5723,31 +5778,21 @@ export class StreamService {
         out.push(
           await this.resolveFile([...new Set([agent.id, ...owners])], input)
         );
-      } else if (
-        input.type === "link" ||
-        input.type === "pr" ||
-        input.type === "preview"
-      ) {
+      } else if (input.type === "preview") {
+        // Only an agent's own managed previews (resolveAgentAttachments).
+        throw new StreamValidationError(LEGACY_PREVIEW_ATTACHMENT_ERROR);
+      } else if (input.type === "link" || input.type === "pr") {
         const url = chatUrlSchema.safeParse(input.url);
         if (!url.success) {
           throw new StreamValidationError(
             "url must be an absolute http or https URL, or an app path starting with /."
           );
         }
-        if (input.type === "preview") {
-          const title = input.title?.trim();
-          if (!title || title.length > 200)
-            throw new StreamValidationError(
-              "preview title must be 1–200 characters."
-            );
-          out.push({ type: "preview", url: url.data, title });
-        } else {
-          out.push({
-            type: input.type,
-            url: url.data,
-            ...(input.title ? { title: input.title } : {}),
-          });
-        }
+        out.push({
+          type: input.type,
+          url: url.data,
+          ...(input.title ? { title: input.title } : {}),
+        });
       } else {
         out.push(input);
       }
@@ -5822,10 +5867,12 @@ export class StreamService {
         }
         case "link":
         case "pr":
-        case "preview":
           lines.push(
             `- ${attachment.type}: ${attachment.url}${attachment.title ? ` — ${attachment.title}` : ""}`
           );
+          break;
+        case "preview":
+          lines.push(`- preview: ${attachment.title} (${attachment.openUrl})`);
           break;
         case "code":
           lines.push(

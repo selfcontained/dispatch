@@ -37,6 +37,11 @@ import { randomUUID } from "node:crypto";
  *   most one connection.
  */
 import type { Duplex } from "node:stream";
+import {
+  connectLocalPort,
+  type PortConnectRequest,
+  type PortConnection,
+} from "../transport/port-connect.js";
 
 import {
   jsonLines,
@@ -310,6 +315,21 @@ export class LocalRunnerSession implements Runner {
       info,
       channel: operationChannel(op, channel),
     }));
+  }
+
+  /**
+   * A byte stream to a loopback listener of one session's processes: the
+   * grant on the live connection, the data on a second connection to the
+   * same endpoint. Never waits for an unavailable runner.
+   */
+  async connectPort(
+    request: PortConnectRequest,
+    signal?: AbortSignal
+  ): Promise<PortConnection> {
+    const connection = await this.connected(false, signal);
+    const endpoint = this.endpoint;
+    if (!endpoint) throw unavailable();
+    return connectLocalPort(endpoint, connection, request, signal);
   }
 
   /** Uncapped Local download, read once on the live connection. */

@@ -50,6 +50,15 @@ export const router = createBrowserRouter([
         element: <LoginRoute />,
       },
       {
+        // Dev-stack bootstrap for pasted preview links; needs no app shell.
+        path: "/preview-open/:previewId",
+        lazy: async () => {
+          const { PreviewOpenRoute } =
+            await import("@/components/app/live-preview/preview-open");
+          return { Component: PreviewOpenRoute };
+        },
+      },
+      {
         element: <AuthLayout />,
         children: [
           {

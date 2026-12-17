@@ -341,3 +341,121 @@ it("the raw socket seam forwards fragment arrays and binary messages", async () 
     source.stopDownloadChecks();
   }
 });
+
+it("serves a preview stream on its own route, pinned to its subprotocol, token and listener", async () => {
+  const { createServer } = await import("node:net");
+  const { runnerIdFromWire, RunnerCallError } =
+    await import("../../../packages/runner-protocol/src/contract/index.js");
+  const { serveOperationSocket } =
+    await import("../../../packages/runner/src/local/socket-server.js");
+  const { PortService } =
+    await import("../../../packages/runner/src/core/ports/service.js");
+  const { dialTunnel, dialPortTunnel, portRouteCloseCode } =
+    await import("../../../packages/runner-conformance/test/helpers/tunnel.js");
+  const { issueServer } =
+    await import("../../../packages/runner-host/src/agents/remote/certificate-authority.js");
+  const enrolled = memoryEnrollment();
+  const build = { revision: null, version: "", compiled: false };
+  const source = createRunnerArtifactSource({ ...build, revision: "" });
+  const factory = runnerHttpsListener({ build, artifacts: () => source });
+  let listener!: import("../../../packages/runner-host/src/runners/enrolled/service.js").RunnerListener;
+  const service = new RemoteRunnerService({
+    registry: enrolled.registry,
+    host: "127.0.0.1",
+    endpointHost: "127.0.0.1",
+    log: { info() {}, warn() {} },
+    listenerFactory: async (...args) => (listener = await factory(...args)),
+  });
+  const target = createServer((socket) => socket.pipe(socket));
+  await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+  const port = (target.address() as { port: number }).port;
+  const lease = { pid: process.pid, startTime: "1" };
+  try {
+    await service.startEnrolled();
+    const endpoint = (await service.artifactEndpoint("127.0.0.1")).origin;
+    const credentials = {
+      endpoint,
+      cert: enrolled.cert,
+      key: enrolled.key,
+      ca: enrolled.ca.cert,
+    };
+    const ports = new PortService({
+      ownership: {
+        listeners: async () => [lease],
+        peers: async () => [lease],
+        inSession: async () => true,
+      },
+      sessionProcesses: async () => ({ roots: [process.pid] }),
+      deniedPorts: () => [],
+      dial: (token, signal) =>
+        dialPortTunnel({ ...credentials, token, signal }),
+    });
+    const connected = new Promise<void>((resolve) =>
+      service.onConnectionChange(() => {
+        if (service.available(enrolled.id)) resolve();
+      })
+    );
+    const io = await dialTunnel(credentials);
+    io.on("error", () => {});
+    serveOperationSocket(
+      io,
+      { kind: "enrolled" },
+      {
+        calls: {
+          "runner.describe": () => ({
+            runnerId: runnerIdFromWire(enrolled.id),
+            displayName: "ports",
+            build: { version: "test" },
+            protocol: 1,
+            engines: [],
+            capabilities: { previewTunnel: { version: 1 } },
+          }),
+          "runner.health": () => {
+            throw new RunnerCallError({ code: "unavailable", message: "none" });
+          },
+          ...ports.calls,
+        },
+      }
+    );
+    await connected;
+
+    // The route answers only its own subprotocol, and only a granted token.
+    expect(await portRouteCloseCode({ endpoint, ca: enrolled.ca.cert })).toBe(
+      4400
+    );
+    await expect(
+      dialPortTunnel({ ...credentials, token: "A".repeat(43) })
+    ).rejects.toThrow();
+
+    const { stream, lease: granted } = await service.connectPort(enrolled.id, {
+      sessionId: "session-a",
+      host: "127.0.0.1",
+      port,
+    });
+    expect(granted).toEqual(lease);
+    const echoed = new Promise<string>((resolve) =>
+      stream.once("data", (bytes: Buffer) => resolve(String(bytes)))
+    );
+    stream.write("over the runner listener");
+    expect(await echoed).toBe("over the runner listener");
+
+    // Rebuilding the listener ends every stream it carried.
+    stream.on("error", () => {});
+    const closed = new Promise<void>((resolve) =>
+      stream.once("close", resolve)
+    );
+    const next = issueServer(enrolled.ca, ["127.0.0.1"]);
+    await listener.updateContext({
+      ca: enrolled.ca.cert,
+      cert: next.cert + enrolled.ca.cert,
+      key: next.key,
+    });
+    await closed;
+    ports.close();
+    io.destroy();
+  } finally {
+    target.close();
+    await service.close();
+    source.stopDownloadChecks();
+  }
+});

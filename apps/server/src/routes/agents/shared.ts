@@ -17,6 +17,11 @@ export const CLAUDE_FULL_ACCESS_ARG = "--dangerously-skip-permissions";
 
 export type AgentRouteDeps = {
   pool: Pool;
+  /** Managed previews: the agent's current posted preview. */
+  previews?: Pick<
+    import("../../previews/service.js").PreviewService,
+    "currentForAgent"
+  >;
   riskExplanations?: import("../../agents/merge-risk/explanations.js").RiskExplanations;
   pullRequests?: import("../../agents/pull-request-refresher.js").PullRequestRefresher;
   appLog: FastifyBaseLogger;

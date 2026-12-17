@@ -31,6 +31,8 @@ import { StreamStore } from "../src/agents/acp/stream-store.js";
 import type { Block } from "@dispatch/shared";
 import { BLOCK_ATTACHMENTS_MAX, BLOCK_TEXT_MAX_CHARS } from "@dispatch/shared";
 import { composeStreamFeed } from "../src/chat/feed.js";
+import { PreviewService } from "../src/previews/service.js";
+import { PreviewStore } from "../src/previews/store.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 
 let pool: Pool;
@@ -1009,47 +1011,91 @@ describe("StreamService.post", () => {
     ).rejects.toThrow(/255 bytes/);
   });
 
-  it("persists named preview resources and replaces their type through authorized updates", async () => {
-    const preview = {
-      type: "preview" as const,
-      url: " http://192.168.1.2:4321 ",
+  it("posts managed previews by owner previewId, refuses URL previews, and reads legacy rows as links", async () => {
+    const previews = new PreviewService({
+      store: new PreviewStore(pool),
+      proxy: null,
+      getAgent,
+      runnerIdFor: async () => "rnr_local",
+      publishUiEvent: () => {},
+    });
+    previews.attachStreams(service);
+    service.attachPreviews(previews);
+    const opened = await previews.open(A, {
+      port: 5173,
       title: " Web preview ",
-    };
-    const posted = await service.post(A, { attachments: [preview] });
+      path: "/docs",
+      postToStream: false,
+    });
+    const posted = await service.post(A, {
+      attachments: [{ type: "preview", previewId: opened.previewId }],
+    });
     expect(posted.attachments).toEqual([
-      { type: "preview", url: preview.url.trim(), title: "Web preview" },
+      {
+        type: "preview",
+        previewId: opened.previewId,
+        title: "Web preview",
+        port: 5173,
+        path: "/docs",
+        runnerLabel: null,
+        openUrl: `/api/v1/previews/${opened.previewId}/open`,
+        url: `/api/v1/previews/${opened.previewId}/open`,
+        status: "open",
+      },
     ]);
     expect((await service.store.getById(posted.id))?.attachments).toEqual(
       posted.attachments
     );
+    // Only the preview's own agent may attach it.
     await expect(
-      service.update(B, posted.id, {
-        attachments: [{ type: "link", url: "https://example.com" }],
+      service.post(B, {
+        attachments: [{ type: "preview", previewId: opened.previewId }],
       })
-    ).rejects.toBeInstanceOf(StreamForbiddenError);
+    ).rejects.toThrow(/not found among your previews/);
+    // New URL-only previews are refused with guidance, on post and update.
+    for (const legacy of [
+      { type: "preview" as const, url: "http://192.168.1.2:4321", title: "X" },
+      { type: "preview" as const, url: "/app" },
+      { type: "preview" as const },
+    ]) {
+      await expect(service.post(A, { attachments: [legacy] })).rejects.toThrow(
+        /open_preview.*link/s
+      );
+      await expect(
+        service.update(A, posted.id, { attachments: [legacy] })
+      ).rejects.toBeInstanceOf(StreamValidationError);
+    }
     const changed = await service.update(A, posted.id, {
       attachments: [{ type: "pr", url: "https://github.com/o/r/pull/1" }],
     });
     expect(changed.attachments).toEqual([
       { type: "pr", url: "https://github.com/o/r/pull/1" },
     ]);
-    const generic = await service.update(A, posted.id, {
-      attachments: [{ type: "link", url: "https://example.com" }],
-    });
-    expect(generic.attachments).toEqual([
-      { type: "link", url: "https://example.com" },
+    await expect(
+      service.update(B, posted.id, {
+        attachments: [{ type: "link", url: "https://example.com" }],
+      })
+    ).rejects.toBeInstanceOf(StreamForbiddenError);
+    // A closed preview can no longer be attached.
+    await previews.closeForAgent(A, opened.previewId);
+    await expect(
+      service.post(A, {
+        attachments: [{ type: "preview", previewId: opened.previewId }],
+      })
+    ).rejects.toThrow(/closed; open it again/);
+    // Historical URL-only rows read back as plain external links.
+    await pool.query(
+      `UPDATE blocks SET attachments = $2::jsonb WHERE id = $1`,
+      [
+        posted.id,
+        JSON.stringify([
+          { type: "preview", url: "http://192.168.1.2:4321", title: "Old" },
+        ]),
+      ]
+    );
+    expect((await service.store.getById(posted.id))?.attachments).toEqual([
+      { type: "link", url: "http://192.168.1.2:4321", title: "Old" },
     ]);
-    for (const invalid of [
-      { ...preview, title: "  " },
-      { ...preview, url: "javascript:alert(1)" },
-    ]) {
-      await expect(
-        service.post(A, { attachments: [invalid] })
-      ).rejects.toBeInstanceOf(StreamValidationError);
-      await expect(
-        service.update(A, posted.id, { attachments: [invalid] })
-      ).rejects.toBeInstanceOf(StreamValidationError);
-    }
   });
 
   it("resolves file attachments by stored fileName or fileId", async () => {

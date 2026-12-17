@@ -100,6 +100,7 @@ export type SharedUiEvent =
       pullRequests: import("./pull-requests.js").AgentPullRequest[];
     }
   | { type: "agent.deleted"; agentId: string }
+  | import("./preview-types.js").PreviewUiEvent
   | { type: "archive_cleanup.changed"; agentId: string }
   | { type: "files.changed"; agentId: string }
   | { type: "files.seen"; agentId: string; keys: string[] }

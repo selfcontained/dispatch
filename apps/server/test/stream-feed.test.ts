@@ -12,6 +12,7 @@ import {
   loadBlockEntry,
 } from "../src/chat/feed.js";
 import { BlockStore } from "../src/chat/store.js";
+import { PreviewStore, previewSnapshot } from "../src/previews/store.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 
 let pool: Pool;
@@ -1057,18 +1058,50 @@ describe("composeStreamFeed", () => {
       author: USER,
       text: "host",
     });
+    const previews = new PreviewStore(pool);
+    const open = await previews.upsertOpen({
+      agentId: A,
+      runnerId: "rnr_local",
+      host: "127.0.0.1",
+      port: 4321,
+      path: "/",
+      title: "Web preview",
+    });
+    const shut = await previews.upsertOpen({
+      agentId: A,
+      runnerId: "rnr_local",
+      host: "127.0.0.1",
+      port: 4322,
+      path: "/",
+      title: "Closed preview",
+    });
+    await previews.close({ id: shut.record.id });
     const direct = await store.insert({
       streamId: A,
       author: agent(A),
-      attachments: [
-        {
-          type: "preview",
-          url: "http://192.168.1.2:4321",
-          title: "Web preview",
-        },
-      ],
+      attachments: [previewSnapshot(open.record)],
     });
     await stamp(direct.id, at(1));
+    // Neither a closed preview nor a legacy URL-only row is a resource, so
+    // a burst of them can never consume the bound.
+    for (let i = 0; i < 25; i++) {
+      await store.insert({
+        streamId: A,
+        author: agent(A),
+        attachments: [previewSnapshot(shut.record)],
+      });
+      await store.insert({
+        streamId: A,
+        author: agent(A),
+        attachments: [
+          {
+            type: "preview",
+            url: `http://192.168.1.2:${6000 + i}`,
+            title: "Legacy",
+          } as never,
+        ],
+      });
+    }
     const threaded = await store.insert({
       streamId: A,
       author: agent(ARCHIVED_CHILD),
