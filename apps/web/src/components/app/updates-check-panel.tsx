@@ -1,4 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import {
+  UpdateProgressCard,
+  type UpdateProgressView,
+} from "./update-progress-card";
+import { updateClock } from "@/lib/mac-update-progress";
 import { RefreshCw } from "lucide-react";
 
 import { SettingsGroup } from "@/components/app/settings-layout";
@@ -148,6 +153,12 @@ export function UpdatesCheckPanel({
   onUpdate,
   onDismiss,
 }: UpdatesCheckPanelProps): JSX.Element {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!updateJob) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [updateJob]);
   const [confirmTag, setConfirmTag] = useState<string | null>(null);
   const latest = displayInfo?.updateAvailable ? displayInfo.latestTag : null;
   const target = latest ?? updateJob?.tag;
@@ -262,9 +273,34 @@ export function UpdatesCheckPanel({
     state = {
       ...state,
       key: "waiting-restart",
-      title: "Waiting for Dispatch to restart",
+      title: "Restarting Dispatch",
+      line: `Reconnecting · ${updateClock(now - Date.parse(updateJob.startedAt))}`,
+      button: null,
     };
   }
+  const active = updateJob && !["failed", "done"].includes(updateJob.phase);
+  const jobProgress: UpdateProgressView | null = active
+    ? {
+        phase:
+          waitingForRestart || updateJob.phase === "restarting"
+            ? "down"
+            : state.key === "downloading"
+              ? "download"
+              : "prepare",
+        title: "Updating Dispatch",
+        from: currentTag ?? "Dispatch",
+        target: updateJob.tag ?? "update",
+        status: waitingForRestart ? "Restarting · reconnecting" : state.title,
+        detail: waitingForRestart ? "Reconnecting" : state.line,
+        elapsed: updateClock(now - Date.parse(updateJob.startedAt)),
+        ...(state.key === "downloading" &&
+        typeof state.bar?.percent === "number"
+          ? { percent: state.bar.percent }
+          : {}),
+        tint: "info",
+        results: [],
+      }
+    : null;
   const notes =
     state.key === "available"
       ? displayInfo?.latestRelease?.url
@@ -274,43 +310,47 @@ export function UpdatesCheckPanel({
 
   return (
     <SettingsGroup title="Dispatch update">
-      <UpdateCard
-        state={state}
-        buttonLabels={[
-          "Check for updates",
-          "Try again",
-          ...(target ? [`Update to ${target}`] : []),
-        ]}
-        log={updateJob?.log.filter(
-          (line) => line.trim() !== "DISPATCH_RESTARTING"
-        )}
-        extra={
-          notes ? (
-            <a
-              href={notes}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="shrink-0 text-body-sm text-info hover:underline"
-            >
-              What’s new
-            </a>
-          ) : null
-        }
-        corner={
-          ["available", "failed", "start-failed"].includes(state.key) ? (
-            <IconButton
-              label="Check for updates"
-              disabled={updateStarting}
-              onClick={() => {
-                onDismiss();
-                onCheckForUpdates();
-              }}
-            >
-              <RefreshCw aria-hidden="true" />
-            </IconButton>
-          ) : null
-        }
-      />
+      {jobProgress ? (
+        <UpdateProgressCard view={jobProgress} onDone={onDismiss} />
+      ) : (
+        <UpdateCard
+          state={state}
+          buttonLabels={[
+            "Check for updates",
+            "Try again",
+            ...(target ? [`Update to ${target}`] : []),
+          ]}
+          log={updateJob?.log.filter(
+            (line) => line.trim() !== "DISPATCH_RESTARTING"
+          )}
+          extra={
+            notes ? (
+              <a
+                href={notes}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="shrink-0 text-body-sm text-info hover:underline"
+              >
+                What’s new
+              </a>
+            ) : null
+          }
+          corner={
+            ["available", "failed", "start-failed"].includes(state.key) ? (
+              <IconButton
+                label="Check for updates"
+                disabled={updateStarting}
+                onClick={() => {
+                  onDismiss();
+                  onCheckForUpdates();
+                }}
+              >
+                <RefreshCw aria-hidden="true" />
+              </IconButton>
+            ) : null
+          }
+        />
+      )}
       {state.key === "available" &&
         latest &&
         isMajorCrossing(currentTag ?? displayInfo?.currentTag, latest) && (

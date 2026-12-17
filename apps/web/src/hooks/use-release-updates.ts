@@ -219,6 +219,8 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
 
   const handleDismiss = useCallback(() => {
     setJob(null);
+    setUpdatedTo(null);
+    sessionStorage.removeItem(UPDATED_TO_KEY);
     setInfo(null);
     setUpdateError(null);
   }, [setJob]);
@@ -237,6 +239,7 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
     infoProgress,
 
     versionInfo,
+    versionInfoRefreshing: versionQuery.isFetching,
     versionInfoError: versionQuery.isError,
     retryVersionInfo: () => void versionQuery.refetch(),
     notesExpanded,

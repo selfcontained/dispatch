@@ -2,9 +2,18 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useReleaseStream } from "@/hooks/use-release-stream";
 import { UpdatesCheckPanel } from "./updates-check-panel";
+import { RestartDesignPreview } from "./restart-design-preview";
 
 /** Loaded only by Vite's dev build, behind ?simulateUpdate. */
 export default function UpdatePreview(): JSX.Element {
+  return new URLSearchParams(window.location.search).has("simulateRestart") ? (
+    <RestartDesignPreview />
+  ) : (
+    <ReleaseUpdatePreview />
+  );
+}
+
+function ReleaseUpdatePreview(): JSX.Element {
   const server = useRef<"old" | "offline" | "ready">("old");
   const source = useRef<EventSource | null>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);

@@ -14,6 +14,7 @@ type UpdatesVersionCardProps = {
   status: ReleaseStatus | null;
   versionInfo: AppVersionInfo | null;
   notesExpanded: boolean;
+  offline?: boolean;
   onToggleNotes: () => void;
 };
 
@@ -26,11 +27,15 @@ export function UpdatesVersionCard({
   status,
   versionInfo,
   notesExpanded,
+  offline = false,
   onToggleNotes,
 }: UpdatesVersionCardProps): JSX.Element {
   const { data: mergeReports } = useProjectMergeReports();
   const version = versionInfo?.version ?? null;
-  const headline = status?.tag ?? versionInfo?.releaseTag ?? version;
+  const headline =
+    versionInfo?.updateOwner === "macos-app"
+      ? version
+      : (status?.tag ?? versionInfo?.releaseTag ?? version);
   // The package version only adds anything when the headline isn't already
   // it (a recorded deploy that disagrees with the build).
   const packageVersion =
@@ -51,7 +56,7 @@ export function UpdatesVersionCard({
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <span
                 data-testid="current-version"
-                className="font-mono text-heading-lg text-foreground"
+                className={`font-mono text-heading-lg text-foreground transition-opacity ${offline ? "opacity-40" : ""}`}
               >
                 {headline ?? "unknown"}
               </span>

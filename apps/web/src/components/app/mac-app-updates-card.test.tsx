@@ -1,3 +1,4 @@
+import { Provider } from "jotai";
 import { UI_STREAM_CONNECTION_QUERY_KEY } from "@/hooks/use-ui-stream-connection";
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -26,6 +27,7 @@ const IDLE: MacAppUpdateState = {
 
 afterEach(() => {
   sessionStorage.clear();
+  localStorage.clear();
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -58,9 +60,11 @@ function serve(
     })
   );
   render(
-    <QueryClientProvider client={client}>
-      <MacAppUpdatesCard />
-    </QueryClientProvider>
+    <Provider>
+      <QueryClientProvider client={client}>
+        <MacAppUpdatesCard />
+      </QueryClientProvider>
+    </Provider>
   );
   return posted;
 }
@@ -126,18 +130,19 @@ it("shows up to date after a check finds nothing", async () => {
   expect(screen.queryByTestId("mac-app-install-button")).toBeNull();
 });
 
-it("keeps the update button visible and disabled while installing", async () => {
+it("hides install actions while installing", async () => {
   serve({
     connected: true,
-    state: { ...IDLE, phase: "installing", availableVersion: "1.0.2" },
+    state: {
+      ...IDLE,
+      phase: "installing",
+      availableVersion: "1.0.2",
+      progress: { step: "prepare", percent: null },
+    },
   });
-  await screen.findByText("Installing 1.0.2");
-  expect(screen.queryByTestId("mac-app-check-button")).toBeNull();
-  const button = screen.getByTestId(
-    "mac-app-install-button"
-  ) as HTMLButtonElement;
-  expect(button.textContent).toBe("Update to 1.0.2");
-  expect(button.disabled).toBe(true);
+  await screen.findByText("Preparing server");
+  expect(screen.queryByRole("button", { name: "Update to 1.0.2" })).toBeNull();
+  expect(screen.getByText("Safe to close this page")).toBeTruthy();
 });
 
 it("shows a failed request's error", async () => {
@@ -178,43 +183,10 @@ it("shows a retry starting instead of the previous failure", async () => {
   fireEvent.click(
     await screen.findByRole("button", { name: "Install and restart" })
   );
-  await screen.findByText("Starting update…");
+  await screen.findByText("Starting update");
   expect(posted).toEqual(["install"]);
-  expect(screen.getByText("Update available")).toBeTruthy();
-  expect(
-    screen.getByTestId("mac-app-install-button").hasAttribute("disabled")
-  ).toBe(true);
   expect(screen.queryByRole("alert")).toBeNull();
-  // The failed state slides out.
-  await waitFor(() =>
-    expect(screen.queryByText("Update didn’t finish")).toBeNull()
-  );
-  expect(screen.queryByText("Signature check failed")).toBeNull();
-  expect(screen.queryByTestId("update-error")).toBeNull();
 });
-
-/** Renders with `state`, and returns a way to have the app report anew. */
-function report(state: MacAppUpdateState) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => new Response(JSON.stringify({}), { status: 202 }))
-  );
-  const client = new QueryClient({
-    defaultOptions: { queries: { staleTime: Infinity } },
-  });
-  const set = (next: MacAppUpdateState) =>
-    client.setQueryData(MAC_APP_UPDATE_QUERY_KEY, {
-      connected: true,
-      state: next,
-    });
-  set(state);
-  render(
-    <QueryClientProvider client={client}>
-      <MacAppUpdatesCard />
-    </QueryClientProvider>
-  );
-  return (next: MacAppUpdateState) => act(() => void set(next));
-}
 
 const record = (extra: object) =>
   sessionStorage.setItem(
@@ -227,29 +199,28 @@ const record = (extra: object) =>
     })
   );
 
-it("forgets a failed install once the app moves on", async () => {
-  record({});
-  const offered = { ...IDLE, availableVersion: "1.0.2" };
-  const push = report({ ...offered, phase: "error", error: "No network" });
+it("lets Done dismiss a failed attempt", async () => {
+  record({ started: true });
+  serve({
+    connected: true,
+    state: {
+      ...IDLE,
+      phase: "error",
+      availableVersion: "1.0.2",
+      error: "No network",
+    },
+  });
   await screen.findByText("No network");
-  await push(offered);
-  await waitFor(() =>
-    expect(
-      screen.getByTestId("mac-app-install-button").hasAttribute("disabled")
-    ).toBe(false)
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  expect(sessionStorage.getItem("dispatch:updates:mac-app-install")).toBeNull();
+  expect(localStorage.getItem("dispatch:updates:mac-app-attempt")).toBe("null");
 });
 
-it("counts any newer version as updated, and still offers the next", async () => {
-  record({ installing: true });
-  const push = report({ ...IDLE, version: "1.0.3" });
-  await screen.findByText("Updated to 1.0.3");
-  await push({ ...IDLE, version: "1.0.3", availableVersion: "1.0.4" });
-  expect(
-    (await screen.findByTestId("mac-app-install-button")).hasAttribute(
-      "disabled"
-    )
-  ).toBe(false);
+it("does not infer successful restoration from a newer version alone", async () => {
+  record({ installing: true, started: true });
+  serve({ connected: true, state: { ...IDLE, version: "1.0.3" } });
+  await screen.findByText("Result not reported");
+  expect(screen.queryByText("Updated to 1.0.3")).toBeNull();
 });
 
 it("shows a new major's details, with the server's release link when it matches", async () => {
@@ -342,7 +313,7 @@ it("keeps the recovery instruction beside the recovery error", async () => {
   );
 });
 
-it("shows measured download progress and its step", async () => {
+it("shows measured download percent", async () => {
   serve({
     connected: true,
     state: {
@@ -351,13 +322,13 @@ it("shows measured download progress and its step", async () => {
       progress: { step: "download", percent: 42 },
     },
   });
-  await screen.findByText("Step 1 of 10 · Downloading · 42%");
+  await screen.findByText("42%");
   expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
     "42"
   );
 });
 
-it("labels backup honestly without a made-up percent", async () => {
+it("labels reported backup without a made-up percent", async () => {
   serve({
     connected: true,
     state: {
@@ -366,31 +337,25 @@ it("labels backup honestly without a made-up percent", async () => {
       progress: { step: "backup", percent: null },
     },
   });
-  await screen.findByText("Step 5 of 10 · Backing up state");
+  await screen.findByText("Backing up state");
   expect(
     screen.getByRole("progressbar").getAttribute("aria-valuenow")
   ).toBeNull();
 });
 
-it("keeps the target pending until a new version finishes its service restoration", async () => {
-  sessionStorage.setItem(
-    "dispatch:updates:mac-app-install",
-    JSON.stringify({ from: "2.0.3", target: "2.0.4", installing: true })
-  );
+it("keeps the target pending until restoration is confirmed", async () => {
+  record({ installing: true, started: true });
   serve({
-    connected: false,
+    connected: true,
     state: {
       ...IDLE,
-      version: "2.0.4",
-      availableVersion: null,
+      version: "1.0.2",
       phase: "installing",
       progress: { step: "restore-service", percent: null },
     },
   });
-  await screen.findByText("Installing 2.0.4");
-  expect(
-    JSON.parse(sessionStorage.getItem("dispatch:updates:mac-app-install")!).done
-  ).not.toBe(true);
+  await screen.findByText("Restoring service");
+  expect(screen.queryByText("Updated to 1.0.2")).toBeNull();
 });
 
 it("uses an unnumbered restoration label during rollback", async () => {
@@ -406,22 +371,14 @@ it("uses an unnumbered restoration label during rollback", async () => {
   expect(screen.queryByText(/Step \d+ of/)).toBeNull();
 });
 
-it("offers guidance rather than implying a lost download is a restart", async () => {
-  sessionStorage.setItem(
-    "dispatch:updates:mac-app-install",
-    JSON.stringify({
-      from: "2.0.3",
-      target: "2.0.4",
-      started: true,
-      installing: false,
-    })
-  );
+it("does not call a lost menu app a completed restart", async () => {
+  record({ started: true, installing: false });
   serve({ connected: false, state: null });
-  await screen.findByText("Open Dispatch on your Mac to continue");
-  expect(screen.queryByText("Restarting Dispatch…")).toBeNull();
+  await screen.findByText("Result not reported");
+  expect(screen.queryByText("Restarting · reconnecting")).toBeNull();
 });
 
-it("holds the last step while the event stream is down, then replays progress", async () => {
+it("replaces the last reported step when SSE disconnects, then resumes live reports", async () => {
   const client = new QueryClient();
   client.setQueryData(UI_STREAM_CONNECTION_QUERY_KEY, "connected");
   const state: MacAppUpdateState = {
@@ -431,17 +388,12 @@ it("holds the last step while the event stream is down, then replays progress", 
     progress: { step: "backup", percent: null },
   };
   serve({ connected: true, state }, 202, { snapshot: null }, client);
-  await screen.findByText("Installing 2.0.4");
+  await screen.findByText("Backing up state");
   act(() => {
     client.setQueryData(UI_STREAM_CONNECTION_QUERY_KEY, "disconnected");
   });
-  await screen.findByText("Waiting for Dispatch to restart");
-  expect(screen.getByTestId("update-card").textContent).toContain(
-    "Step 5 of 10 · Backing up state"
-  );
-  expect(
-    screen.queryByText("Your last reported step is shown above")
-  ).toBeNull();
+  await screen.findByText("Restarting · reconnecting");
+  expect(screen.queryByText("Backing up state")).toBeNull();
   act(() => {
     client.setQueryData(UI_STREAM_CONNECTION_QUERY_KEY, "connected");
     client.setQueryData(MAC_APP_UPDATE_QUERY_KEY, {
@@ -449,14 +401,7 @@ it("holds the last step while the event stream is down, then replays progress", 
       state: { ...state, progress: { step: "health", percent: null } },
     });
   });
-  await waitFor(() =>
-    expect(
-      screen.getByTestId("update-card").getAttribute("data-update-state")
-    ).toBe("installing")
-  );
-  expect(screen.getByTestId("update-card").textContent).toContain(
-    "Step 9 of 10 · Checking readiness"
-  );
+  await screen.findByText("Checking readiness");
 });
 
 it("matches the web retry instruction to its Try again button", async () => {
@@ -477,4 +422,106 @@ it("matches the web retry instruction to its Try again button", async () => {
   expect(screen.getByTestId("update-error").textContent).not.toContain(
     "Retry Update Recovery"
   );
+});
+
+const COMPLETED: MacAppUpdateSnapshot = {
+  connected: true,
+  state: { ...IDLE, version: "1.0.2" },
+  recovery: {
+    id: "done",
+    phase: "committed",
+    oldBuild: "100",
+    targetBuild: "101",
+    error: null,
+    serviceRestored: true,
+  },
+};
+it("shows a fresh native error after Done with the old journal still present", async () => {
+  const client = new QueryClient();
+  serve(COMPLETED, 202, { snapshot: null }, client);
+  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Check for updates" })
+  );
+  act(() => {
+    client.setQueryData(MAC_APP_UPDATE_QUERY_KEY, {
+      ...COMPLETED,
+      state: { ...COMPLETED.state!, phase: "error", error: "New check failed" },
+    });
+  });
+  await screen.findByText("New check failed", { exact: false });
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+});
+it("shows a rejected check after Done rather than the old outcome", async () => {
+  serve(COMPLETED, 409);
+  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Check for updates" })
+  );
+  await screen.findByText(/Mac app went away/);
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+});
+it("shows a later automatic download before its new journal exists", async () => {
+  const client = new QueryClient();
+  serve(COMPLETED, 202, { snapshot: null }, client);
+  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  act(() => {
+    client.setQueryData(MAC_APP_UPDATE_QUERY_KEY, {
+      ...COMPLETED,
+      state: {
+        ...COMPLETED.state!,
+        phase: "downloading",
+        availableVersion: "1.0.3",
+        progress: { step: "download", percent: 41 },
+      },
+    });
+  });
+  await screen.findByText("41%");
+  expect(screen.queryByRole("button", { name: "Update to 1.0.3" })).toBeNull();
+});
+it("settles a joined install whose target was initially unknown", async () => {
+  const client = new QueryClient();
+  serve(
+    {
+      connected: true,
+      state: {
+        ...IDLE,
+        phase: "installing",
+        progress: { step: "prepare", percent: null },
+      },
+    },
+    202,
+    { snapshot: null },
+    client
+  );
+  await screen.findByText("Preparing server");
+  act(() => {
+    client.setQueryData(MAC_APP_UPDATE_QUERY_KEY, COMPLETED);
+  });
+  await screen.findByText("Updated to 1.0.2");
+});
+it("does not turn artifact maintenance after a check into an update attempt", async () => {
+  const client = new QueryClient();
+  serve(
+    { connected: true, state: { ...IDLE, phase: "checking" } },
+    202,
+    { snapshot: null },
+    client
+  );
+  await screen.findByRole("status");
+  act(() => {
+    client.setQueryData(MAC_APP_UPDATE_QUERY_KEY, {
+      connected: true,
+      state: { ...IDLE, phase: "installing", progress: null },
+    });
+  });
+  act(() => {
+    client.setQueryData(MAC_APP_UPDATE_QUERY_KEY, {
+      connected: true,
+      state: IDLE,
+    });
+  });
+  await screen.findByRole("button", { name: "Check for updates" });
+  expect(screen.queryByText("Result not reported")).toBeNull();
+  expect(localStorage.getItem("dispatch:updates:mac-app-attempt")).toBeNull();
 });

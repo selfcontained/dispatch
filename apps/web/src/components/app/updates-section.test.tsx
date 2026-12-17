@@ -86,6 +86,7 @@ function stubHook(overrides: Partial<ReleaseUpdates> = {}): void {
     return {
       status: { tag: "v1.0.0", deployedAt: null },
       infoProgress: null,
+      versionInfoRefreshing: false,
       versionInfo: {
         releaseTag: "v1.0.0",
         version: "1.0.0",
@@ -349,14 +350,13 @@ describe("installing an available update", () => {
 
 describe("an update in flight", () => {
   // A second update must not be launchable on top of the first.
-  it("keeps the update button visible but blocks a second update", () => {
+  it("hides install actions during an update", () => {
     stubHook({ displayInfo: makeInfo(), updateJob: UPDATE_JOB });
     renderSection();
 
-    const button = screen.getByTestId("update-button") as HTMLButtonElement;
-    expect(button.textContent).toBe("Update to v1.1.0");
-    expect(button.disabled).toBe(true);
-    fireEvent.click(button);
+    expect(
+      screen.queryByRole("button", { name: "Update to v1.1.0" })
+    ).toBeNull();
     expect(handlers.handleUpdate).not.toHaveBeenCalled();
     expect(
       screen.queryByRole("button", { name: "Check for updates" })

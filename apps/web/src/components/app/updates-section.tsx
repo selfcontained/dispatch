@@ -21,6 +21,7 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
     infoProgress,
 
     versionInfo,
+    versionInfoRefreshing,
     versionInfoError,
     retryVersionInfo,
     notesExpanded,
@@ -52,13 +53,6 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
 
   return (
     <div className="space-y-8">
-      <UpdatesVersionCard
-        status={status}
-        versionInfo={versionInfo}
-        notesExpanded={notesExpanded}
-        onToggleNotes={() => setNotesExpanded(!notesExpanded)}
-      />
-
       {!versionInfo ? (
         versionInfoError ? (
           <LoadError
@@ -74,7 +68,11 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
           />
         )
       ) : versionInfo.updateOwner === "macos-app" ? (
-        <MacAppUpdatesCard />
+        <MacAppUpdatesCard
+          serverVersion={versionInfo.version}
+          versionRefreshing={versionInfoRefreshing}
+          versionError={Boolean(versionInfoError)}
+        />
       ) : (
         <>
           <UpdatesPreferences
@@ -109,6 +107,14 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
           />
         </>
       )}
+
+      <UpdatesVersionCard
+        offline={connection === "disconnected" || Boolean(versionInfoError)}
+        status={status}
+        versionInfo={versionInfo}
+        notesExpanded={notesExpanded}
+        onToggleNotes={() => setNotesExpanded(!notesExpanded)}
+      />
 
       <UpdatesReloadCard
         onReload={handleReload}
