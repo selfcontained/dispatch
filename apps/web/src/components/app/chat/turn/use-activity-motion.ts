@@ -50,6 +50,8 @@ export function useLatestRow(visible: boolean, reduced: boolean | null) {
   return row;
 }
 
+const READER_SCROLL_EPSILON = 1;
+
 type ReadingPosition = {
   bottom: number;
   height: number;
@@ -175,7 +177,7 @@ export function useReadingPosition(
         reveal.current.scrollHeight -
           reveal.current.clientHeight -
           reveal.current.scrollTop <=
-          24,
+          READER_SCROLL_EPSILON,
     };
   }
   useLayoutEffect(() => {
@@ -218,9 +220,12 @@ export function useReadingPosition(
         transcript.scrollHeight -
           transcript.clientHeight -
           transcript.scrollTop <=
-        24;
+        READER_SCROLL_EPSILON;
       setBack(!following);
-      setCanScroll(transcript.scrollHeight > transcript.clientHeight + 1);
+      setCanScroll(
+        transcript.scrollHeight >
+          transcript.clientHeight + READER_SCROLL_EPSILON
+      );
     };
     const resize = () => {
       if (following) transcript.scrollTop = transcript.scrollHeight;

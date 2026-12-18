@@ -109,7 +109,10 @@ export function LiveActivity({
           <div
             ref={reveal}
             id={id}
-            className="flex max-h-[min(40dvh,28rem)] min-w-0 max-w-[52rem] flex-col overflow-y-auto overscroll-y-contain"
+            className={cn(
+              "flex max-h-[min(40dvh,28rem)] min-w-0 max-w-[52rem] flex-col overflow-y-auto",
+              canScroll && "overscroll-y-contain"
+            )}
             role="region"
             aria-label={tools ? "Activity steps" : "Progress output"}
             tabIndex={0}

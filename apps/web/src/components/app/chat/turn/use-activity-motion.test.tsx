@@ -176,3 +176,34 @@ it("offers navigation only after the output outgrows the reader", () => {
   act(() => resize());
   expect(screen.getByRole("button", { name: "Start" })).toBeTruthy();
 });
+
+it("keeps Start scrollback when the reader overflows by only 14px and then grows", () => {
+  const setHeight = dimensions();
+  setHeight(214);
+  let resize!: () => void;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  render(<Reader />);
+  const reader = screen.getByTestId("reader");
+  reader.scrollTop = 14;
+  fireEvent.scroll(reader);
+  reader.scrollTo = vi.fn().mockImplementation((options: ScrollToOptions) => {
+    reader.scrollTop = options.top ?? 0;
+    fireEvent.scroll(reader);
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Start" }));
+  expect(reader.scrollTop).toBe(0);
+  expect(screen.getByRole("button", { name: "Latest" })).toBeTruthy();
+  setHeight(370);
+  act(() => resize());
+  expect(reader.scrollTop).toBe(0);
+  expect(screen.getByRole("button", { name: "Latest" })).toBeTruthy();
+});
