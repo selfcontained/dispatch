@@ -1,3 +1,5 @@
+import { useAtomValue } from "jotai";
+import { streamTextSizeAtom } from "@/lib/store";
 import {
   type MutableRefObject,
   type ReactNode,
@@ -430,6 +432,7 @@ export const ChatFeed = memo(function ChatFeed({
   followBottom,
   placeRef,
 }: ChatFeedProps): JSX.Element {
+  const textSize = useAtomValue(streamTextSizeAtom);
   const rows = useMemo(() => layoutFeed(entries, ctx), [entries, ctx]);
   const rowKeys = useMemo(
     () => rows.map((row) => feedRowKey(row, ctx.agentId)),
@@ -510,6 +513,7 @@ export const ChatFeed = memo(function ChatFeed({
       {...windowed.containerProps}
       className="flex min-w-0 max-w-full flex-col overflow-x-clip pb-1"
       data-testid="chat-feed"
+      data-stream-text-size={textSize}
     >
       {windowed.segments.flatMap((segment) =>
         segment.kind === "gap"

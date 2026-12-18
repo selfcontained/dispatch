@@ -12,6 +12,8 @@ import {
   chatShowBackgroundTurnsAtom,
   chatShowLastMessageAtom,
   chatShowProgressTextAtom,
+  streamTextSizeAtom,
+  streamTextSizes,
 } from "@/lib/store";
 import { useEffect, useState } from "react";
 import { Hash, Settings } from "lucide-react";
@@ -25,23 +27,16 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { IconButton } from "@/components/ui/icon-button";
 
 /** The Chat options popover in the Agent pane header. */
 export function ChatFiltersButton(): JSX.Element {
-  const [showLastMessage, setShowLastMessage] = useAtom(
-    chatShowLastMessageAtom
-  );
-  const [showProgressText, setShowProgressText] = useAtom(
-    chatShowProgressTextAtom
-  );
-  const [showBackground, setShowBackground] = useAtom(
-    chatShowBackgroundTurnsAtom
-  );
+  const [open, setOpen] = useState(false);
   const filtersLabel = "Chat options";
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <IconButton
           size="icon-sm"
@@ -54,64 +49,150 @@ export function ChatFiltersButton(): JSX.Element {
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        className="w-64 p-3"
+        aria-label={filtersLabel}
+        className="w-72 max-w-[calc(100vw-1rem)] p-3"
         data-testid="chat-filters-popover"
       >
-        <div className="mb-2 text-body-sm font-semibold text-foreground">
-          Chat options
-        </div>
-        <label
-          htmlFor="show-last-message"
-          className="flex cursor-pointer items-center justify-between gap-4 rounded-md px-1 py-1.5"
-        >
-          <span className="min-w-0">
-            <span className="block text-body-md font-medium text-foreground">
-              Your last message
-            </span>
-            <span className="block text-body-sm text-muted-foreground">
-              Keep your request visible above the stream.
-            </span>
-          </span>
-          <Switch
-            id="show-last-message"
-            checked={showLastMessage}
-            onCheckedChange={setShowLastMessage}
-            aria-label="Your last message"
-            data-testid="show-last-message-switch"
-          />
-        </label>
-        <label
-          htmlFor="show-progress-text"
-          className="flex cursor-pointer items-center justify-between gap-4 rounded-md px-1 py-1.5"
-        >
-          <span className="min-w-0">
-            <span className="block text-body-md font-medium text-foreground">
-              Show progress text
-            </span>
-            <span className="block text-body-sm text-muted-foreground">
-              Read updates as the agent works. Off shows a short summary
-              instead.
-            </span>
-          </span>
-          <Switch
-            id="show-progress-text"
-            checked={showProgressText}
-            onCheckedChange={setShowProgressText}
-            aria-label="Show progress text"
-          />
-        </label>
-        <label className="flex cursor-pointer items-center justify-between gap-4 rounded-md px-1 py-1.5">
-          <span className="text-body-md font-medium">
-            Show background turns
-          </span>
-          <Switch
-            checked={showBackground}
-            onCheckedChange={setShowBackground}
-            aria-label="Show background turns"
-          />
-        </label>
+        <ChatOptions onDone={() => setOpen(false)} />
       </PopoverContent>
     </Popover>
+  );
+}
+
+const sizeNames = {
+  12: "Small",
+  14: "Default",
+  18: "Large",
+  22: "Extra large",
+};
+
+function ChatOptions({ onDone }: { onDone: () => void }) {
+  const [adjusting, setAdjusting] = useState(false);
+  const [size, setSize] = useAtom(streamTextSizeAtom);
+  const index = streamTextSizes.indexOf(size);
+  const smaller = streamTextSizes[index - 1];
+  const larger = streamTextSizes[index + 1];
+  // Keep keyboard focus on the button when it reaches a limit.
+  function changeSize(next: typeof size | undefined) {
+    if (next === undefined || next === size) return;
+    setAdjusting(true);
+    setSize(next);
+  }
+
+  return (
+    <>
+      <div className="flex min-h-7 items-center justify-between px-1 text-body-sm font-semibold pointer-coarse:min-h-11">
+        Chat options
+        {adjusting && (
+          <Button variant="ghost" tone="primary" size="xs" onClick={onDone}>
+            Done
+          </Button>
+        )}
+      </div>
+      <fieldset className="min-w-0 px-1">
+        <legend className="sr-only">Stream text size</legend>
+        <div className="flex items-center justify-between text-body-md font-medium">
+          Stream text size
+          <Button
+            variant="ghost"
+            tone="primary"
+            size="xs"
+            aria-disabled={size === 14}
+            onClick={() => changeSize(14)}
+          >
+            Reset
+          </Button>
+        </div>
+        <div className="mt-1 grid grid-cols-[1fr_2fr_1fr] items-center rounded-md border border-border bg-fill-inset">
+          <Button
+            variant="ghost"
+            aria-label="Decrease stream text size"
+            aria-disabled={!smaller}
+            onClick={() => changeSize(smaller)}
+          >
+            <span className="text-body-lg">A−</span>
+          </Button>
+          <output
+            aria-live="polite"
+            className="border-x border-border text-center text-body-md"
+          >
+            {sizeNames[size]}
+          </output>
+          <Button
+            variant="ghost"
+            aria-label="Increase stream text size"
+            aria-disabled={!larger}
+            onClick={() => changeSize(larger)}
+          >
+            <span className="text-heading-lg">A+</span>
+          </Button>
+        </div>
+      </fieldset>
+      {!adjusting && <ChatDisplayOptions />}
+    </>
+  );
+}
+
+function ChatDisplayOptions() {
+  const [showLastMessage, setShowLastMessage] = useAtom(
+    chatShowLastMessageAtom
+  );
+  const [showProgressText, setShowProgressText] = useAtom(
+    chatShowProgressTextAtom
+  );
+  const [showBackground, setShowBackground] = useAtom(
+    chatShowBackgroundTurnsAtom
+  );
+  return (
+    <div className="mt-3 border-t border-border pt-1">
+      <label
+        htmlFor="show-last-message"
+        className="flex cursor-pointer items-center justify-between gap-4 rounded-md px-1 py-1.5"
+      >
+        <span className="min-w-0">
+          <span className="block text-body-md font-medium text-foreground">
+            Your last message
+          </span>
+          <span className="block text-body-sm text-muted-foreground">
+            Keep your request visible above the stream.
+          </span>
+        </span>
+        <Switch
+          id="show-last-message"
+          checked={showLastMessage}
+          onCheckedChange={setShowLastMessage}
+          aria-label="Your last message"
+          data-testid="show-last-message-switch"
+        />
+      </label>
+      <label
+        htmlFor="show-progress-text"
+        className="flex cursor-pointer items-center justify-between gap-4 rounded-md px-1 py-1.5"
+      >
+        <span className="min-w-0">
+          <span className="block text-body-md font-medium text-foreground">
+            Show progress text
+          </span>
+          <span className="block text-body-sm text-muted-foreground">
+            Read updates as the agent works. Off shows a short summary instead.
+          </span>
+        </span>
+        <Switch
+          id="show-progress-text"
+          checked={showProgressText}
+          onCheckedChange={setShowProgressText}
+          aria-label="Show progress text"
+        />
+      </label>
+      <label className="flex cursor-pointer items-center justify-between gap-4 rounded-md px-1 py-1.5">
+        <span className="text-body-md font-medium">Show background turns</span>
+        <Switch
+          checked={showBackground}
+          onCheckedChange={setShowBackground}
+          aria-label="Show background turns"
+        />
+      </label>
+    </div>
   );
 }
 
