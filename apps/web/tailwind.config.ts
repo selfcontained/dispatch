@@ -4,6 +4,13 @@ import plugin from "tailwindcss/plugin";
 
 const token = (name: string) => `hsl(var(--${name}) / <alpha-value>)`;
 
+// Only type follows the stream's local scale. Keeping the factor in the
+// type tokens also covers Markdown's prose-* variants and nested cards
+// without multiplying the size again at every level of nesting.
+const typeSize = (px: number) => `calc(${px / 16}rem * var(--stream-scale, 1))`;
+const smallType = (px: number) =>
+  `max(var(--stream-min, 0rem), ${typeSize(px)})`;
+
 const intent = (name: string) => ({
   DEFAULT: token(name),
   ink: token(`${name}-ink`),
@@ -66,19 +73,35 @@ export default {
       // The type ramp. Headings carry their weight. body-lg is the 16px step
       // touch inputs need to stop iOS zooming; code scales with its paragraph.
       fontSize: {
-        "label-xs": ["0.625rem", "0.875rem"],
-        "label-sm": ["0.6875rem", "1rem"],
-        "body-sm": ["0.75rem", "1rem"],
-        "body-md": ["0.875rem", "1.25rem"],
-        "body-lg": ["1rem", "1.5rem"],
+        "label-xs": [smallType(10), typeSize(14)],
+        "label-sm": [smallType(11), typeSize(16)],
+        "body-sm": [smallType(12), typeSize(16)],
+        "body-md": [typeSize(14), typeSize(20)],
+        "body-lg": [typeSize(16), typeSize(24)],
         code: "0.875em",
         "heading-sm": [
-          "0.875rem",
-          { lineHeight: "1.25rem", fontWeight: "600" },
+          typeSize(14),
+          { lineHeight: typeSize(20), fontWeight: "600" },
         ],
-        "heading-md": ["1rem", { lineHeight: "1.5rem", fontWeight: "600" }],
-        "heading-lg": ["1.25rem", { lineHeight: "1.75rem", fontWeight: "600" }],
-        display: ["1.5rem", { lineHeight: "2rem", fontWeight: "600" }],
+        "heading-md": [
+          typeSize(16),
+          { lineHeight: typeSize(24), fontWeight: "600" },
+        ],
+        "heading-lg": [
+          typeSize(20),
+          { lineHeight: typeSize(28), fontWeight: "600" },
+        ],
+        display: [
+          typeSize(24),
+          { lineHeight: typeSize(32), fontWeight: "600" },
+        ],
+      },
+      // Explicit leading on stream prose and metadata overrides the type ramp.
+      lineHeight: {
+        3: typeSize(12),
+        4: typeSize(16),
+        5: typeSize(20),
+        6: typeSize(24),
       },
       // One icon size per control size: sm in badges and meta, md in buttons
       // and rows, lg in headers, xl in the sidebar navigation.

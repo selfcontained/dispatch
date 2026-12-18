@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import type { StreamEntry } from "@dispatch/shared";
 import { ChevronDown, ChevronLeft, ChevronRight, ArrowUp } from "lucide-react";
+import { useAtomValue } from "jotai";
+import { streamTextSizeAtom } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { AutoHeight } from "./turn/auto-height";
 import { glassOverlay } from "@/lib/glass";
@@ -29,6 +31,7 @@ export function RequestContext({
   error: Error | null;
   loadOlder: () => void;
 }): JSX.Element | null {
+  const textSize = useAtomValue(streamTextSizeAtom);
   const requests = useMemo(
     () =>
       entries
@@ -126,9 +129,12 @@ export function RequestContext({
   return (
     <AutoHeight
       data-testid="request-context"
+      data-stream-text-size={textSize}
       className={cn(
         glassOverlay,
-        "pointer-events-auto shrink-0 rounded-b-lg border-t-0 bg-popover/line backdrop-blur-md",
+        "pointer-events-auto shrink-0 rounded-b-lg border-t-0",
+        // Enlarged letters behind the pinned request remain legible through the blur.
+        textSize > 14 ? "bg-popover" : "bg-popover/line backdrop-blur-md",
         open && "shadow-elev-sticky"
       )}
     >

@@ -1523,6 +1523,18 @@ html[data-hidden] .animate-sidebar-nav-pulse {
   }
 }
 
+/* The default stream body is 14px at the browser's normal text size. */
+[data-stream-text-size="12"] {
+  --stream-scale: calc(12 / 14);
+  --stream-min: 0.6875rem; /* Keep timestamps and tool output at least 11px. */
+}
+[data-stream-text-size="18"] {
+  --stream-scale: calc(18 / 14);
+}
+[data-stream-text-size="22"] {
+  --stream-scale: calc(22 / 14);
+}
+
 /* Stream content (the feed, a thread) scrolls through long histories of
    repeated controls. WebKit gives every backdrop-filter in a scroller's
    content a backdrop surface and keeps the tall content composited, so a

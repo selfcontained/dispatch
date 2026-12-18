@@ -1,3 +1,5 @@
+import { useAtomValue } from "jotai";
+import { streamTextSizeAtom } from "@/lib/store";
 import { useDeliveryAgents } from "@/hooks/use-agent-tree";
 /**
  * The thread behind one block, Slack-style: a panel to the right of the
@@ -311,6 +313,8 @@ export function ThreadPanel({
     [agentId]
   );
 
+  const textSize = useAtomValue(streamTextSizeAtom);
+
   // The page opens at its top: the review, the finding, the post the
   // thread is under. A reply that lands while it is open scrolls into
   // view at the bottom.
@@ -491,6 +495,7 @@ export function ThreadPanel({
         className="stream-surfaces-flat min-h-0 flex-1 overflow-y-auto overscroll-contain py-2 [container:post-column/inline-size]"
         data-chat-scroll=""
         data-testid="chat-thread-scroll"
+        data-stream-text-size={textSize}
       >
         {thread.error ? (
           <Alert

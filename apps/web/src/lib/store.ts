@@ -564,6 +564,18 @@ export const splitPaneStateAtomFamily = atomFamily((agentId: string) =>
   )
 );
 
+export const streamTextSizes = [12, 14, 18, 22] as const;
+type StreamTextSize = (typeof streamTextSizes)[number];
+
+export const streamTextSizeAtom = atomWithLocalStorage<StreamTextSize>(
+  "dispatch:streamTextSize",
+  14,
+  {
+    validate: (value): value is StreamTextSize =>
+      streamTextSizes.some((size) => size === value),
+  }
+);
+
 // A standing chat display preference, shared by normal and split-pane headers.
 export const chatShowLastMessageAtom = atomWithLocalStorage<boolean>(
   "dispatch:chatShowLastMessage",

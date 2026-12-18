@@ -201,6 +201,53 @@ describe("ChatFiltersButton", () => {
     ).toBe("Chat options");
   });
 
+  it("resizes the stream in bounded steps, keeps the draft mounted and resets", () => {
+    renderPane();
+    const feed = screen.getByTestId("chat-feed");
+    const editor = screen.getByTestId("chat-composer-input");
+    const gear = screen.getByTestId("chat-filters-trigger");
+    fireEvent.click(gear);
+    const smaller = screen.getByRole("button", {
+      name: "Decrease stream text size",
+    });
+    const larger = screen.getByRole("button", {
+      name: "Increase stream text size",
+    });
+    const expectSize = (label: string, value: number) => {
+      expect(
+        within(screen.getByTestId("chat-filters-popover")).getByText(label)
+      ).toBeTruthy();
+      expect(feed.dataset.streamTextSize).toBe(String(value));
+      expect(screen.getByTestId("chat-composer-input")).toBe(editor);
+      expect(editor.closest("[data-stream-text-size]")).toBeNull();
+    };
+    expectSize("Default", 14);
+    fireEvent.click(smaller);
+    expect(smaller.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(smaller);
+    expectSize("Small", 12);
+    expect(
+      screen.queryByRole("switch", { name: "Your last message" })
+    ).toBeNull();
+    fireEvent.click(larger);
+    expectSize("Default", 14);
+    fireEvent.click(larger);
+    expectSize("Large", 18);
+    fireEvent.click(larger);
+    expect(larger.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(larger);
+    expectSize("Extra large", 22);
+    expect(localStorage.getItem("dispatch:streamTextSize")).toBe("22");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(gear);
+    expect(
+      screen.getByRole("switch", { name: "Your last message" })
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expectSize("Default", 14);
+    expect(localStorage.getItem("dispatch:streamTextSize")).toBe("14");
+  });
+
   it("keeps the filter a compact control with a touch target", () => {
     render(<ChatFiltersButton />);
     const trigger = screen.getByTestId("chat-filters-trigger");
