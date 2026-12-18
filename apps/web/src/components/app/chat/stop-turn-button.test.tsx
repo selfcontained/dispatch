@@ -14,7 +14,10 @@ import type { Agent } from "@/components/app/types";
 import { StopTurnButton } from "./stop-turn-button";
 
 vi.mock("@/lib/api", () => ({ api: vi.fn(async () => ({})) }));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
 
 const agent = {
   id: "agt_1",
@@ -29,7 +32,7 @@ const other = {
   currentTurn: { blockId: "turn_2", threadId: null },
 };
 
-function setup() {
+function setup(selectedAgentOnly = false) {
   const client = new QueryClient();
   const onError = vi.fn();
   const view = (agents: Agent[]) => (
@@ -39,6 +42,7 @@ function setup() {
         <StopTurnButton
           agents={agents}
           selectedAgentId={agent.id}
+          selectedAgentOnly={selectedAgentOnly}
           onError={onError}
         />
       </form>
@@ -169,6 +173,31 @@ describe("StopTurnButton runtime state", () => {
         },
       },
     ]);
+    expect(trigger.disabled).toBe(true);
+  });
+});
+
+describe("StopTurnButton page scope", () => {
+  it("stops only the page agent directly while another agent works", async () => {
+    const { trigger } = setup(true);
+    expect(trigger.getAttribute("aria-haspopup")).toBeNull();
+    fireEvent.click(trigger);
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(1));
+    expect(api).toHaveBeenCalledWith("/api/v1/agents/agt_1/runtime/cancel", {
+      method: "POST",
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByText("Second agent")).toBeNull();
+    expect(screen.queryByText("current")).toBeNull();
+  });
+  it("stays disabled when only another agent works", () => {
+    const { trigger, rerender } = setup(true);
+    rerender([{ ...agent, currentTurn: null }, other]);
+    expect(trigger.disabled).toBe(true);
+    fireEvent.click(trigger);
+    expect(api).not.toHaveBeenCalled();
+    expect(screen.queryByText("Second agent")).toBeNull();
+    rerender([other]);
     expect(trigger.disabled).toBe(true);
   });
 });

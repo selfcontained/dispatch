@@ -16,15 +16,17 @@ import { api } from "@/lib/api";
 type StopRequest = { agentId: string; blockId: string };
 type RequestState = { blockId: string; status: "stopping" | "unconfirmed" };
 
-/** The composer has one Stop control for every open turn in the workspace. */
+/** Stop the page agent, or choose a delivery agent in a reply thread. */
 export function StopTurnButton({
   agents,
   selectedAgentId,
+  selectedAgentOnly = false,
   onError,
   onStart,
 }: {
   agents: readonly Agent[];
   selectedAgentId: string | null;
+  selectedAgentOnly?: boolean;
   onError: (message: string) => void;
   onStart?: () => void;
 }): JSX.Element {
@@ -44,13 +46,14 @@ export function StopTurnButton({
       agents
         .filter(
           (agent) =>
+            (!selectedAgentOnly || agent.id === selectedAgentId) &&
             agent.status === "running" &&
             (agent.inputState?.active ?? Boolean(agent.currentTurn))
         )
         .sort((a, b) =>
           a.id === selectedAgentId ? -1 : b.id === selectedAgentId ? 1 : 0
         ),
-    [agents, selectedAgentId]
+    [agents, selectedAgentId, selectedAgentOnly]
   );
   useEffect(() => {
     for (const [id, timer] of timers.current) {
