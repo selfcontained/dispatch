@@ -246,6 +246,21 @@ export function useReadingPosition(
     const reader = reveal.current;
     if (!reader) return;
     const answer = reader.querySelector("[data-answer-start]");
+    const scroll = reader.closest<HTMLElement>("[data-chat-scroll]");
+    if (scroll) {
+      const overlay = scroll
+        .closest('[data-testid="chat-pane"]')
+        ?.querySelector<HTMLElement>('[data-testid="request-context-overlay"]');
+      const viewport = scroll.getBoundingClientRect();
+      const visibleTop = viewport.top + (overlay?.offsetHeight ?? 0) + 4;
+      const readerTop = reader.getBoundingClientRect().top;
+      if (readerTop < visibleTop || readerTop >= viewport.bottom) {
+        scroll.scrollTo?.({
+          top: scroll.scrollTop + readerTop - visibleTop,
+          behavior: reduced ? "instant" : "smooth",
+        });
+      }
+    }
     reader.scrollTo({
       top: !back
         ? 0

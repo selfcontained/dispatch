@@ -113,9 +113,15 @@ it("follows new text at the end and preserves the reader's place while reviewing
 it("jumps to the beginning of a multi-screen final answer after earlier progress", () => {
   const setHeight = dimensions();
   setHeight(2000);
+  let readerTop = 10;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
-      const top = this.dataset.testid === "answer" ? 710 : 10;
+      const top =
+        this.dataset.testid === "answer"
+          ? readerTop + 700
+          : this.dataset.testid === "chat-scroll"
+            ? 100
+            : readerTop;
       return {
         x: 0,
         y: top,
@@ -130,6 +136,9 @@ it("jumps to the beginning of a multi-screen final answer after earlier progress
     }
   );
   render(<Reader result />);
+  const chat = screen.getByTestId("chat-scroll");
+  chat.scrollTop = 200;
+  chat.scrollTo = vi.fn();
   const reader = screen.getByTestId("reader");
   reader.scrollTop = 100;
   reader.scrollTo = vi.fn();
@@ -138,6 +147,13 @@ it("jumps to the beginning of a multi-screen final answer after earlier progress
   expect(reader.scrollTo).toHaveBeenCalledWith(
     expect.objectContaining({ top: 800 })
   );
+  expect(chat.scrollTo).toHaveBeenCalledWith(
+    expect.objectContaining({ top: 106 })
+  );
+  vi.mocked(chat.scrollTo).mockClear();
+  readerTop = 150;
+  fireEvent.click(screen.getByRole("button", { name: "Result" }));
+  expect(chat.scrollTo).not.toHaveBeenCalled();
 });
 
 it("offers navigation only after the output outgrows the reader", () => {
