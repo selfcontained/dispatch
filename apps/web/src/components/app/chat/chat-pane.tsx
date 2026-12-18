@@ -1700,6 +1700,7 @@ export function ChatPane({
                 <StopTurnButton
                   agents={agents.length ? agents : agent ? [agent] : []}
                   selectedAgentId={agentId}
+                  selectedAgentOnly
                   onError={setSendError}
                 />
               }

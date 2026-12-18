@@ -1146,7 +1146,7 @@ describe("ChatPane running turn", () => {
     );
   });
 
-  it("uses the same composer control to choose between active agents", async () => {
+  it("stops only the page agent when multiple agents have active turns", async () => {
     const current = {
       ...agent,
       currentTurn: { blockId: "turn:1", threadId: null },
@@ -1159,26 +1159,23 @@ describe("ChatPane running turn", () => {
     };
     renderPane({ agent: current, agents: [current, other] });
     vi.mocked(api).mockClear();
-    fireEvent.pointerDown(
-      screen.getByTestId("chat-stop-turn"),
-      new MouseEvent("pointerdown", { bubbles: true, button: 0 })
-    );
-    expect(
-      (await screen.findByTestId("chat-stop-agent-agt_1")).textContent
-    ).toContain("current");
-    expect(screen.getByTestId("chat-stop-agent-agt_2").textContent).toContain(
-      "Second agent"
-    );
-    expect(api).not.toHaveBeenCalledWith(
-      "/api/v1/agents/agt_1/runtime/cancel",
-      { method: "POST" }
-    );
-    fireEvent.click(screen.getByTestId("chat-stop-agent-agt_2"));
+    const stop = screen.getByTestId("chat-stop-turn");
+    expect(stop.getAttribute("aria-haspopup")).toBeNull();
+    fireEvent.click(stop);
     await waitFor(() =>
-      expect(api).toHaveBeenCalledWith("/api/v1/agents/agt_2/runtime/cancel", {
+      expect(api).toHaveBeenCalledWith("/api/v1/agents/agt_1/runtime/cancel", {
         method: "POST",
       })
     );
+    expect(api).not.toHaveBeenCalledWith(
+      "/api/v1/agents/agt_2/runtime/cancel",
+      {
+        method: "POST",
+      }
+    );
+    expect(screen.queryByTestId("chat-stop-agent-agt_1")).toBeNull();
+    expect(screen.queryByTestId("chat-stop-agent-agt_2")).toBeNull();
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("disables Stop once the newest turn has settled", () => {
