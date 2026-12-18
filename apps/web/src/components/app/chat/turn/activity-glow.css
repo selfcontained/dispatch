@@ -82,30 +82,7 @@
   }
 }
 
-.dispatch-live-frame {
-  max-width: 534px;
-}
-.dispatch-live-dock {
-  position: sticky;
-  bottom: var(--activity-inset, 1rem);
-  z-index: 1;
-  isolation: isolate;
-}
-.dispatch-live-dock::before {
-  content: "";
-  position: absolute;
-  inset: -12px -4px calc(-1 * var(--activity-inset, 1rem) - 0.5rem) -4px;
-  z-index: -1;
-  pointer-events: none;
-  background: linear-gradient(transparent, hsl(var(--background)) 21px);
-}
-
-/* Latest already goes to the end of this turn. Keep the feed jump
- * available for other messages without covering the sticky controls. */
-[data-chat-scroll]:has([data-activity-pinned]) + .dispatch-chat-jump {
-  bottom: 9rem;
-}
-[data-chat-scroll]:has([data-live-reader="text"] [data-activity-pinned])
-  + .dispatch-chat-jump:not(:has([data-pending="true"])) {
-  display: none;
+/* The reader scrolls above its controls; attachments follow in normal flow. */
+.dispatch-live-dock .dispatch-placeholder {
+  background: hsl(var(--surface));
 }

@@ -52,6 +52,13 @@ const CELL_GAP = 2;
 const MAX_CELL_SIZE = 6;
 const ROW_PITCH = MAX_CELL_SIZE + CELL_GAP;
 
+/** Fit complete stream rows using the existing 5px blocks and 2px gaps. */
+export function streamGridSize(width: number) {
+  const columns = Math.max(1, Math.floor(width / 7));
+  const rows = Math.max(2, Math.ceil(96 / columns));
+  return { columns, rows, slots: columns * rows };
+}
+
 /** Small seeded PRNG: random per turn, stable while that turn runs. */
 function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -129,9 +136,11 @@ export function defragCells(
   categories: ActivityCategory[],
   repackAt: ReadonlySet<number> = new Set(),
   slots = DEFAULT_SLOTS,
-  previousFills: DefragFill[] = []
+  previousFills: DefragFill[] = [],
+  dense = false
 ): DefragCell[] {
-  return defragHistory(seed, categories, repackAt, slots, previousFills).cells;
+  return defragHistory(seed, categories, repackAt, slots, previousFills, dense)
+    .cells;
 }
 
 /** One time the grid filled up and scattered for a new pass. */
@@ -429,6 +438,7 @@ export function ResponsePlaceholder({
     () => (categoryKey ? categoryKey.split(",") : []),
     [categoryKey]
   );
+  const stream = !!children;
   const reducedLayout = useMemo(() => {
     const cache = new Map<number, DefragCell[]>();
     return (slots: number, count: number) => {
@@ -438,16 +448,20 @@ export function ResponsePlaceholder({
           seed,
           Array(count).fill("checks"),
           undefined,
-          slots
+          slots,
+          [],
+          stream
         );
         cache.set(slots, cells);
       }
       return cells;
     };
-  }, [seed]);
+  }, [seed, stream]);
   const buildLayout = useCallback(
     (slots: number, previous: FillHistory) => {
-      const count = Math.round(slots * (0.62 + rng(seedOf(seed))() * 0.14));
+      const count = stream
+        ? slots
+        : Math.round(slots * (0.62 + rng(seedOf(seed))() * 0.14));
       const history = advanceFillHistory(previous, modes, count);
       // A narrower grid can show only the tail of an unfinished pass.
       const offset = Math.max(history.passStart, modes.length - count);
@@ -465,7 +479,8 @@ export function ResponsePlaceholder({
         active.map((mode) => mode.replace("compact:", "") as ActivityCategory),
         starts,
         slots,
-        history.fills
+        history.fills,
+        stream
       );
       for (const cell of cells)
         if (cell.step !== undefined) cell.step += offset;
@@ -476,7 +491,7 @@ export function ResponsePlaceholder({
         reducedCells: compactionId ? reducedLayout(slots, count) : undefined,
       };
     },
-    [seed, modes, compactionId, reducedLayout]
+    [seed, modes, compactionId, reducedLayout, stream]
   );
   // The live card already tracks its counts in the tool disclosure.
   const sum = useActivitySum(children ? undefined : steps);
@@ -580,7 +595,7 @@ export function ResponsePlaceholderVisual({
   fills?: DefragFill[];
 }): JSX.Element {
   const compact = !!children;
-  const rows = compact ? 3 : ROWS;
+
   const pitch = compact ? 7 : ROW_PITCH;
   const maxSize = compact ? 5 : MAX_CELL_SIZE;
   const gridRef = useRef<HTMLDivElement>(null);
@@ -589,6 +604,7 @@ export function ResponsePlaceholderVisual({
   const columns = usesMeasuredCapacity
     ? (measuredColumns ?? MIN_COLUMNS)
     : MIN_COLUMNS;
+  const rows = compact ? streamGridSize(columns * pitch).rows : ROWS;
   const [animatedColumns, setAnimatedColumns] = useState(MIN_COLUMNS);
   const reflowing = columns !== animatedColumns;
   useEffect(() => {
@@ -634,7 +650,11 @@ export function ResponsePlaceholderVisual({
     const grid = gridRef.current;
     if (!usesMeasuredCapacity || !grid) return;
     const updateColumns = (width: number) => {
-      setMeasuredColumns(Math.max(MIN_COLUMNS, Math.floor(width / pitch)));
+      setMeasuredColumns(
+        compact
+          ? streamGridSize(width).columns
+          : Math.max(MIN_COLUMNS, Math.floor(width / pitch))
+      );
     };
     // Measure before the first paint, before committing the first fill history.
     updateColumns(grid.getBoundingClientRect().width);
@@ -644,7 +664,7 @@ export function ResponsePlaceholderVisual({
     });
     observer.observe(grid);
     return () => observer.disconnect();
-  }, [usesMeasuredCapacity, pitch]);
+  }, [usesMeasuredCapacity, pitch, compact]);
   const [label, setLabel] = useState<string | null>(null);
   // A pass can move the group away from a stationary mouse or touch point.
   // Dismiss before the new layout travels rather than keeping a stale anchor.
@@ -712,7 +732,7 @@ export function ResponsePlaceholderVisual({
         "dispatch-placeholder relative w-full rounded-lg border border-border-subtle bg-surface-subtle overflow-clip",
         !quiet && !settled && "dispatch-placeholder-chase",
         compact
-          ? "dispatch-live-frame px-2.5 pt-2.5 pb-1.5"
+          ? "max-w-[52rem] px-2.5 pt-2.5 pb-1.5"
           : "mt-3 md:max-w-md px-2 pt-2",
         !compact && (hasFooter ? "pb-1" : "pb-2"),
         reducedCells && "dispatch-defrag-reduced"
@@ -892,10 +912,10 @@ export function DefragBlocks({
             data-category={c.category}
             data-compaction={piece?.compaction || undefined}
             className={cn(
-              "absolute left-0 top-0",
+              "absolute left-0 top-0 motion-reduce:transition-none",
               reflowing
                 ? "transition-none"
-                : "transition-transform duration-[900ms] ease-in-out motion-reduce:transition-none"
+                : "transition-transform duration-[900ms] ease-in-out"
             )}
             style={
               {

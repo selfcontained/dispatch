@@ -764,7 +764,10 @@ describe("TurnEntryView", () => {
         // The control sits outside the status region, with a stable name.
         const show = screen.getByTestId("chat-response-show-progress");
         expect(screen.getByRole("status").contains(show)).toBe(false);
-        expect(show.textContent).toBe("Looking at the testsMore");
+        expect(show.textContent).toBe("More");
+        expect(
+          screen.getByTestId("harness-activity-explainer").textContent
+        ).toBe("Looking at the testsMore");
         const grid = placeholder();
         expect(show.getAttribute("aria-expanded")).toBe("false");
         fireEvent.click(show);
@@ -781,6 +784,12 @@ describe("TurnEntryView", () => {
       });
 
       it("finishes unfolding before an immediate Start jump measures the transcript", () => {
+        vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(
+          1000
+        );
+        vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(
+          200
+        );
         const { container: scroll } = renderTurn(
           STATES["streaming lead text"]!(),
           ctx,
@@ -794,10 +803,9 @@ describe("TurnEntryView", () => {
         )!;
         // JSDOM has no layout. Click on the first frame, while the panel
         // is clipped, and inspect the layout at the moment scrolling starts.
-        expect(panel.style.overflow).toBe("clip");
+        expect(panel.style.overflow).toBe("hidden");
         const atJump = vi.fn();
-        scroll.scrollTo = () =>
-          atJump(panel.style.height, panel.style.overflow);
+        panel.scrollTo = () => atJump(panel.style.height, panel.style.overflow);
         fireEvent.click(screen.getByRole("button", { name: "Start" }));
         expect(atJump).toHaveBeenCalledWith("", "");
       });
@@ -826,8 +834,12 @@ describe("TurnEntryView", () => {
         );
         const grid = placeholder();
         const peek = screen.getByTestId("chat-response-show-progress");
-        expect(peek.textContent).toContain("Latest");
-        expect(peek.textContent).toContain("The mobile draft stays visible");
+        expect(
+          screen.getByTestId("harness-activity-explainer").textContent
+        ).toContain("Latest");
+        expect(
+          screen.getByTestId("harness-activity-explainer").textContent
+        ).toContain("The mobile draft stays visible");
         expect(peek.textContent).not.toMatch(/First|Now test/);
         fireEvent.click(peek);
         const text = screen.getByTestId("chat-turn-live-text");
@@ -892,11 +904,17 @@ describe("TurnEntryView", () => {
         const more = screen.getByTestId("chat-response-show-progress");
         expect(more.textContent).toBe("More");
         view.updateTurn(tick("Checking the layout."));
-        expect(more.textContent).toBe("Checking the layoutMore");
+        expect(more.textContent).toBe("More");
+        expect(
+          screen.getByTestId("harness-activity-explainer").textContent
+        ).toContain("Checking the layout");
         view.updateTurn(
           tick("Checking the layout. The draft stayed in place.")
         );
-        expect(more.textContent).toBe("LatestThe draft stayed in placeMore");
+        expect(more.textContent).toBe("More");
+        expect(
+          screen.getByTestId("harness-activity-explainer").textContent
+        ).toBe("LatestThe draft stayed in placeMore");
         more.focus();
         fireEvent.click(more);
         expect(document.activeElement).toBe(

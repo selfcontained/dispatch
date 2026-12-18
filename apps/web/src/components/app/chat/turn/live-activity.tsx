@@ -14,6 +14,7 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { motion } from "framer-motion";
+import { Button } from "@/components/ui/button";
 import { RowButton } from "@/components/ui/row-button";
 import { cn } from "@/lib/utils";
 import { useChatRowState } from "../chat-row-state";
@@ -62,7 +63,7 @@ export function LiveActivity({
     setTools(false);
     onRead(false);
   }, [setTools, onRead]);
-  const { dock, end, reveal, remember, back, jump, reduced } =
+  const { dock, end, reveal, remember, back, canScroll, jump, reduced } =
     useReadingPosition(panel, closing, close);
   const visible = textLength > 0 || reading;
   const latestRow = useLatestRow(visible, reduced);
@@ -108,7 +109,13 @@ export function LiveActivity({
           <div
             ref={reveal}
             id={id}
-            className="flex min-w-0 flex-col justify-end"
+            className={cn(
+              "flex max-h-[min(40dvh,28rem)] min-w-0 max-w-[52rem] flex-col overflow-y-auto",
+              canScroll && "overscroll-y-contain"
+            )}
+            role="region"
+            aria-label={tools ? "Activity steps" : "Progress output"}
+            tabIndex={0}
           >
             <div className="min-w-0 shrink-0 pt-1">
               {tools ? (
@@ -188,10 +195,11 @@ export function LiveActivity({
                 className="flex min-w-0 items-center gap-2 overflow-clip text-label-sm text-muted-foreground"
                 data-testid="harness-activity-explainer"
               >
-                {expanded ? (
-                  <RowButton
-                    dense
-                    className="min-h-6 w-auto gap-1 pr-2 animate-activity-label motion-reduce:animate-none"
+                {expanded && canScroll ? (
+                  <Button
+                    variant="link"
+                    size="inline"
+                    className="shrink-0 no-underline hover:underline animate-activity-label motion-reduce:animate-none"
                     onMouseDown={keepDraftFocus}
                     onClick={jump}
                   >
@@ -201,10 +209,34 @@ export function LiveActivity({
                       <ArrowUp className="size-3.5" aria-hidden />
                     )}
                     {back ? (outcome ? "Result" : "Latest") : "Start"}
-                  </RowButton>
+                  </Button>
                 ) : null}
-                <RowButton
-                  dense
+                {!expanded && sentence && (
+                  <span className="flex min-w-0 flex-1 items-center">
+                    {hasEarlier && (
+                      <motion.span
+                        initial={reduced ? false : { width: 0, opacity: 0 }}
+                        animate={{ width: "auto", opacity: 1 }}
+                        transition={reduced ? { duration: 0 } : arrive()}
+                        className="shrink-0 overflow-clip whitespace-nowrap text-label-xs"
+                      >
+                        <span className="mr-2 block w-max border-r border-border pr-2">
+                          Latest
+                        </span>
+                      </motion.span>
+                    )}
+                    <span
+                      key={sentence}
+                      className="min-w-0 flex-1 truncate text-body-sm text-foreground/soft animate-activity-label motion-reduce:animate-none"
+                      title={sentence}
+                    >
+                      {sentence}
+                    </span>
+                  </span>
+                )}
+                <Button
+                  variant="link"
+                  size="inline"
                   ref={moreButton}
                   onMouseDown={keepDraftFocus}
                   onClick={() => change(expanded ? null : "text")}
@@ -216,31 +248,8 @@ export function LiveActivity({
                       ? "chat-response-hide-progress"
                       : "chat-response-show-progress"
                   }
-                  className="min-h-6 min-w-0 flex-1 justify-end gap-2"
+                  className="ml-auto shrink-0 text-primary no-underline hover:underline"
                 >
-                  {!expanded && sentence && (
-                    <span className="flex min-w-0 flex-1 items-center">
-                      {hasEarlier && (
-                        <motion.span
-                          initial={reduced ? false : { width: 0, opacity: 0 }}
-                          animate={{ width: "auto", opacity: 1 }}
-                          transition={reduced ? { duration: 0 } : arrive()}
-                          className="shrink-0 overflow-clip whitespace-nowrap text-label-xs"
-                        >
-                          <span className="mr-2 block w-max border-r border-border pr-2">
-                            Latest
-                          </span>
-                        </motion.span>
-                      )}
-                      <span
-                        key={sentence}
-                        className="min-w-0 flex-1 truncate text-body-sm text-foreground/soft animate-activity-label motion-reduce:animate-none"
-                        title={sentence}
-                      >
-                        {sentence}
-                      </span>
-                    </span>
-                  )}
                   <span className="inline-flex shrink-0 items-center gap-1 text-primary">
                     {expanded ? "Less" : "More"}
                     <ChevronUp
@@ -251,7 +260,7 @@ export function LiveActivity({
                       )}
                     />
                   </span>
-                </RowButton>
+                </Button>
               </div>
             )}
           </ResponsePlaceholder>

@@ -50,7 +50,14 @@ export function useLatestRow(visible: boolean, reduced: boolean | null) {
   return row;
 }
 
-type ReadingPosition = { bottom: number; height: number; offset: number };
+const READER_SCROLL_EPSILON = 1;
+
+type ReadingPosition = {
+  bottom: number;
+  height: number;
+  scrollTop: number;
+  atEnd: boolean;
+};
 
 /** Let only the visible slice of a long transcript unfold. The last line
  * stays by the card, including when closing halfway up the transcript. */
@@ -60,36 +67,36 @@ function unfold(
   marker: HTMLElement,
   before: ReadingPosition,
   closing: boolean,
+  fromEnd: boolean,
   finish: () => void
 ) {
-  const inner = panel.firstElementChild as HTMLElement;
-  const full = inner.getBoundingClientRect().height;
+  const full = panel.getBoundingClientRect().height;
   const start = Math.min(before.height, scroll.clientHeight);
-  // Hold on to the visible part of a finished answer while its lead closes.
-  const answer =
-    closing && !before.offset
-      ? panel.querySelector("[data-answer-start]")
-      : null;
+  const answer = closing ? panel.querySelector("[data-answer-start]") : null;
   const end = closing
     ? Math.min(start, answer?.getBoundingClientRect().height ?? 0)
     : Math.min(full, scroll.clientHeight);
-  const offset = closing ? before.offset : 0;
   const align = () => {
     const delta = marker.getBoundingClientRect().top - before.bottom;
     if (Math.abs(delta) >= 0.5) scroll.scrollTop += delta;
   };
   const draw = (height: number) => {
     panel.style.height = height + "px";
+    panel.scrollTop = closing
+      ? before.atEnd
+        ? panel.scrollHeight
+        : before.scrollTop
+      : fromEnd
+        ? panel.scrollHeight
+        : 0;
     align();
   };
   const clear = () => {
     panel.style.height = "";
     panel.style.overflow = "";
-    inner.style.transform = "";
   };
 
-  panel.style.overflow = "clip";
-  if (offset) inner.style.transform = `translateY(${offset}px)`;
+  panel.style.overflow = "hidden";
   draw(start);
   const release = () => {
     scroll.removeEventListener("wheel", complete);
@@ -99,6 +106,7 @@ function unfold(
     release();
     if (!closing) {
       clear();
+      panel.scrollTop = fromEnd ? panel.scrollHeight : 0;
       align();
     }
     finish();
@@ -127,9 +135,8 @@ function unfold(
   };
 }
 
-/** The transcript is part of the post, above the sticky card. Its end marker
- * stays in normal flow so it can locate the latest paragraph even while the
- * card is pinned. Measure only when the reader opens or closes a disclosure. */
+/** Keep the bounded reader and its controls together in normal chat flow.
+ * Only the transcript scrolls while reading earlier progress. */
 export function useReadingPosition(
   panel: string | null,
   closing: boolean,
@@ -141,6 +148,7 @@ export function useReadingPosition(
   const previous = useRef<ReadingPosition | null>(null);
   const finishOpening = useRef<(() => void) | null>(null);
   const [back, setBack] = useState(false);
+  const [canScroll, setCanScroll] = useState(false);
   const reduced = useReducedMotion();
   function remember() {
     const card = dock.current;
@@ -148,7 +156,6 @@ export function useReadingPosition(
     if (!scroll || !card) return;
     const { bottom, top } = card.getBoundingClientRect();
     const box = reveal.current?.getBoundingClientRect();
-    const inner = reveal.current?.firstElementChild?.getBoundingClientRect();
     const edge =
       scroll.getBoundingClientRect().bottom -
       parseFloat(getComputedStyle(scroll).paddingBottom || "0");
@@ -161,11 +168,16 @@ export function useReadingPosition(
       0,
       Math.min(Math.min(feedEnd, edge) - bottom, scroll.clientHeight / 3)
     );
-    card.style.setProperty("--activity-inset", inset + "px");
     previous.current = {
       bottom: edge - inset,
       height: box ? Math.max(0, top - box.top) : 0,
-      offset: inner ? Math.max(0, inner.bottom - top) : 0,
+      scrollTop: reveal.current?.scrollTop ?? 0,
+      atEnd:
+        !reveal.current ||
+        reveal.current.scrollHeight -
+          reveal.current.clientHeight -
+          reveal.current.scrollTop <=
+          READER_SCROLL_EPSILON,
     };
   }
   useLayoutEffect(() => {
@@ -181,6 +193,7 @@ export function useReadingPosition(
         marker,
         before,
         closing,
+        panel === "text",
         () => {
           finishOpening.current = null;
           if (closing) close();
@@ -199,59 +212,70 @@ export function useReadingPosition(
       scroll.scrollTop += marker.getBoundingClientRect().top - before.bottom;
   }, [panel, closing, reduced, close]);
   useLayoutEffect(() => {
-    const card = dock.current,
-      marker = end.current;
-    const scroll = card?.closest<HTMLElement>("[data-chat-scroll]");
-    if (!panel || !scroll || !card || !marker) return;
+    const transcript = reveal.current;
+    if (!panel || !transcript) return;
+    let following = true;
     const measure = () => {
-      const rect = card.getBoundingClientRect();
-      const view = scroll.getBoundingClientRect();
-      const pinned = marker.getBoundingClientRect().top - rect.bottom > 24;
-      setBack(pinned);
-      card.toggleAttribute(
-        "data-activity-pinned",
-        pinned && rect.bottom > view.top && rect.top < view.bottom
+      following =
+        transcript.scrollHeight -
+          transcript.clientHeight -
+          transcript.scrollTop <=
+        READER_SCROLL_EPSILON;
+      setBack(!following);
+      setCanScroll(
+        transcript.scrollHeight >
+          transcript.clientHeight + READER_SCROLL_EPSILON
       );
     };
+    const resize = () => {
+      if (following) transcript.scrollTop = transcript.scrollHeight;
+      measure();
+    };
+    transcript.scrollTop = panel === "text" ? transcript.scrollHeight : 0;
     measure();
-    scroll.addEventListener("scroll", measure);
+    transcript.addEventListener("scroll", measure);
     const observer =
       typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(measure)
+        ? new ResizeObserver(resize)
         : undefined;
-    if (card.parentElement) observer?.observe(card.parentElement);
-    observer?.observe(scroll);
+    observer?.observe(transcript);
+    if (transcript.firstElementChild)
+      observer?.observe(transcript.firstElementChild);
     return () => {
-      card.removeAttribute("data-activity-pinned");
-      scroll.removeEventListener("scroll", measure);
+      transcript.removeEventListener("scroll", measure);
       observer?.disconnect();
     };
   }, [panel]);
   function jump() {
     finishOpening.current?.();
-    const card = dock.current,
-      marker = end.current;
-    const scroll = card?.closest<HTMLElement>("[data-chat-scroll]");
-    if (!scroll || !card || !marker) return;
-    const header = scroll
-      .closest('[data-testid="chat-pane"]')
-      ?.querySelector<HTMLElement>('[data-testid="request-context-overlay"]');
-    const top =
-      scroll.getBoundingClientRect().top + (header?.offsetHeight ?? 0);
-    const post =
-      card.closest('[data-testid="chat-message"]') ?? card.parentElement!;
-    const result = card.parentElement?.querySelector("[data-answer-start]");
-    const distance = back
-      ? Math.min(
-          marker.getBoundingClientRect().top -
-            card.getBoundingClientRect().bottom,
-          result ? result.getBoundingClientRect().top - top - 4 : Infinity
-        )
-      : post.getBoundingClientRect().top - top - 4;
-    scroll.scrollTo({
-      top: scroll.scrollTop + distance,
+    const reader = reveal.current;
+    if (!reader) return;
+    const answer = reader.querySelector("[data-answer-start]");
+    const scroll = reader.closest<HTMLElement>("[data-chat-scroll]");
+    if (scroll) {
+      const overlay = scroll
+        .closest('[data-testid="chat-pane"]')
+        ?.querySelector<HTMLElement>('[data-testid="request-context-overlay"]');
+      const viewport = scroll.getBoundingClientRect();
+      const visibleTop = viewport.top + (overlay?.offsetHeight ?? 0) + 4;
+      const readerTop = reader.getBoundingClientRect().top;
+      if (readerTop < visibleTop || readerTop >= viewport.bottom) {
+        scroll.scrollTo?.({
+          top: scroll.scrollTop + readerTop - visibleTop,
+          behavior: reduced ? "instant" : "smooth",
+        });
+      }
+    }
+    reader.scrollTo({
+      top: !back
+        ? 0
+        : answer
+          ? answer.getBoundingClientRect().top -
+            reader.getBoundingClientRect().top +
+            reader.scrollTop
+          : reader.scrollHeight,
       behavior: reduced ? "instant" : "smooth",
     });
   }
-  return { dock, end, reveal, remember, back, jump, reduced };
+  return { dock, end, reveal, remember, back, canScroll, jump, reduced };
 }
