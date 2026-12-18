@@ -151,6 +151,8 @@ export function StopTurnButton({
     </IconButton>
   );
 
+  if (selectedAgentOnly) return button;
+
   return (
     <DropdownMenu
       open={turns.length > 1 && menuOpen}

@@ -178,6 +178,23 @@ describe("StopTurnButton runtime state", () => {
 });
 
 describe("StopTurnButton page scope", () => {
+  it.each(["Enter", " "])(
+    "allows native %s activation for the page agent",
+    async (key) => {
+      const { trigger } = setup(true);
+      trigger.focus();
+      // Native buttons activate on an uncancelled key event. jsdom does not
+      // synthesize that click, so check cancellation before dispatching it.
+      expect(fireEvent.keyDown(trigger, { key })).toBe(true);
+      fireEvent.keyUp(trigger, { key });
+      fireEvent.click(trigger);
+      await waitFor(() => expect(api).toHaveBeenCalledTimes(1));
+      expect(api).toHaveBeenCalledWith("/api/v1/agents/agt_1/runtime/cancel", {
+        method: "POST",
+      });
+      expect(screen.queryByRole("menu")).toBeNull();
+    }
+  );
   it("stops only the page agent directly while another agent works", async () => {
     const { trigger } = setup(true);
     expect(trigger.getAttribute("aria-haspopup")).toBeNull();
