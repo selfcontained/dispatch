@@ -50,7 +50,12 @@ export function useLatestRow(visible: boolean, reduced: boolean | null) {
   return row;
 }
 
-type ReadingPosition = { bottom: number; height: number; offset: number };
+type ReadingPosition = {
+  bottom: number;
+  height: number;
+  scrollTop: number;
+  atEnd: boolean;
+};
 
 /** Let only the visible slice of a long transcript unfold. The last line
  * stays by the card, including when closing halfway up the transcript. */
@@ -60,36 +65,36 @@ function unfold(
   marker: HTMLElement,
   before: ReadingPosition,
   closing: boolean,
+  fromEnd: boolean,
   finish: () => void
 ) {
-  const inner = panel.firstElementChild as HTMLElement;
   const full = panel.getBoundingClientRect().height;
   const start = Math.min(before.height, scroll.clientHeight);
-  // Hold on to the visible part of a finished answer while its lead closes.
-  const answer =
-    closing && !before.offset
-      ? panel.querySelector("[data-answer-start]")
-      : null;
+  const answer = closing ? panel.querySelector("[data-answer-start]") : null;
   const end = closing
     ? Math.min(start, answer?.getBoundingClientRect().height ?? 0)
     : Math.min(full, scroll.clientHeight);
-  const offset = closing ? before.offset : 0;
   const align = () => {
     const delta = marker.getBoundingClientRect().top - before.bottom;
     if (Math.abs(delta) >= 0.5) scroll.scrollTop += delta;
   };
   const draw = (height: number) => {
     panel.style.height = height + "px";
+    panel.scrollTop = closing
+      ? before.atEnd
+        ? panel.scrollHeight
+        : before.scrollTop
+      : fromEnd
+        ? panel.scrollHeight
+        : 0;
     align();
   };
   const clear = () => {
     panel.style.height = "";
     panel.style.overflow = "";
-    inner.style.transform = "";
   };
 
-  panel.style.overflow = "clip";
-  if (offset) inner.style.transform = `translateY(${offset}px)`;
+  panel.style.overflow = "hidden";
   draw(start);
   const release = () => {
     scroll.removeEventListener("wheel", complete);
@@ -99,7 +104,7 @@ function unfold(
     release();
     if (!closing) {
       clear();
-      panel.scrollTop = panel.scrollHeight;
+      panel.scrollTop = fromEnd ? panel.scrollHeight : 0;
       align();
     }
     finish();
@@ -141,6 +146,7 @@ export function useReadingPosition(
   const previous = useRef<ReadingPosition | null>(null);
   const finishOpening = useRef<(() => void) | null>(null);
   const [back, setBack] = useState(false);
+  const [canScroll, setCanScroll] = useState(false);
   const reduced = useReducedMotion();
   function remember() {
     const card = dock.current;
@@ -163,7 +169,13 @@ export function useReadingPosition(
     previous.current = {
       bottom: edge - inset,
       height: box ? Math.max(0, top - box.top) : 0,
-      offset: 0,
+      scrollTop: reveal.current?.scrollTop ?? 0,
+      atEnd:
+        !reveal.current ||
+        reveal.current.scrollHeight -
+          reveal.current.clientHeight -
+          reveal.current.scrollTop <=
+          24,
     };
   }
   useLayoutEffect(() => {
@@ -179,6 +191,7 @@ export function useReadingPosition(
         marker,
         before,
         closing,
+        panel === "text",
         () => {
           finishOpening.current = null;
           if (closing) close();
@@ -207,6 +220,7 @@ export function useReadingPosition(
           transcript.scrollTop <=
         24;
       setBack(!following);
+      setCanScroll(transcript.scrollHeight > transcript.clientHeight + 1);
     };
     const resize = () => {
       if (following) transcript.scrollTop = transcript.scrollHeight;
@@ -229,10 +243,19 @@ export function useReadingPosition(
   }, [panel]);
   function jump() {
     finishOpening.current?.();
-    reveal.current?.scrollTo({
-      top: back ? reveal.current.scrollHeight : 0,
+    const reader = reveal.current;
+    if (!reader) return;
+    const answer = reader.querySelector("[data-answer-start]");
+    reader.scrollTo({
+      top: !back
+        ? 0
+        : answer
+          ? answer.getBoundingClientRect().top -
+            reader.getBoundingClientRect().top +
+            reader.scrollTop
+          : reader.scrollHeight,
       behavior: reduced ? "instant" : "smooth",
     });
   }
-  return { dock, end, reveal, remember, back, jump, reduced };
+  return { dock, end, reveal, remember, back, canScroll, jump, reduced };
 }

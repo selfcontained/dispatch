@@ -63,7 +63,7 @@ export function LiveActivity({
     setTools(false);
     onRead(false);
   }, [setTools, onRead]);
-  const { dock, end, reveal, remember, back, jump, reduced } =
+  const { dock, end, reveal, remember, back, canScroll, jump, reduced } =
     useReadingPosition(panel, closing, close);
   const visible = textLength > 0 || reading;
   const latestRow = useLatestRow(visible, reduced);
@@ -192,7 +192,7 @@ export function LiveActivity({
                 className="flex min-w-0 items-center gap-2 overflow-clip text-label-sm text-muted-foreground"
                 data-testid="harness-activity-explainer"
               >
-                {expanded ? (
+                {expanded && canScroll ? (
                   <Button
                     variant="link"
                     size="inline"

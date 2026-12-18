@@ -10,8 +10,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useReadingPosition } from "./use-activity-motion";
 
 const close = () => undefined;
-function Reader() {
-  const { dock, end, reveal, back, jump } = useReadingPosition(
+function Reader({ result = false }: { result?: boolean }) {
+  const { dock, end, reveal, back, canScroll, jump } = useReadingPosition(
     "text",
     false,
     close
@@ -19,10 +19,21 @@ function Reader() {
   return (
     <div data-chat-scroll data-testid="chat-scroll">
       <div ref={reveal} data-testid="reader">
-        <div>Progress paragraphs</div>
+        <div>
+          Progress paragraphs
+          {result && (
+            <div data-answer-start data-testid="answer">
+              Long final answer
+            </div>
+          )}
+        </div>
       </div>
       <div ref={dock}>
-        <button onClick={jump}>{back ? "Latest" : "Start"}</button>
+        {canScroll && (
+          <button onClick={jump}>
+            {back ? (result ? "Result" : "Latest") : "Start"}
+          </button>
+        )}
       </div>
       <div ref={end} />
       <div data-testid="attachment">Image attachment</div>
@@ -97,4 +108,55 @@ it("follows new text at the end and preserves the reader's place while reviewing
   act(() => resize());
   expect(reader.scrollTop).toBe(100);
   expect(screen.getByRole("button", { name: "Latest" })).toBeTruthy();
+});
+
+it("jumps to the beginning of a multi-screen final answer after earlier progress", () => {
+  const setHeight = dimensions();
+  setHeight(2000);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      const top = this.dataset.testid === "answer" ? 710 : 10;
+      return {
+        x: 0,
+        y: top,
+        top,
+        bottom: top + 200,
+        left: 0,
+        right: 400,
+        width: 400,
+        height: 200,
+        toJSON: () => ({}),
+      };
+    }
+  );
+  render(<Reader result />);
+  const reader = screen.getByTestId("reader");
+  reader.scrollTop = 100;
+  reader.scrollTo = vi.fn();
+  fireEvent.scroll(reader);
+  fireEvent.click(screen.getByRole("button", { name: "Result" }));
+  expect(reader.scrollTo).toHaveBeenCalledWith(
+    expect.objectContaining({ top: 800 })
+  );
+});
+
+it("offers navigation only after the output outgrows the reader", () => {
+  const setHeight = dimensions();
+  setHeight(100);
+  let resize!: () => void;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  render(<Reader />);
+  expect(screen.queryByRole("button")).toBeNull();
+  setHeight(500);
+  act(() => resize());
+  expect(screen.getByRole("button", { name: "Start" })).toBeTruthy();
 });

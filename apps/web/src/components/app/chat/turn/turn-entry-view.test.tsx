@@ -784,6 +784,12 @@ describe("TurnEntryView", () => {
       });
 
       it("finishes unfolding before an immediate Start jump measures the transcript", () => {
+        vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(
+          1000
+        );
+        vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(
+          200
+        );
         const { container: scroll } = renderTurn(
           STATES["streaming lead text"]!(),
           ctx,
@@ -797,7 +803,7 @@ describe("TurnEntryView", () => {
         )!;
         // JSDOM has no layout. Click on the first frame, while the panel
         // is clipped, and inspect the layout at the moment scrolling starts.
-        expect(panel.style.overflow).toBe("clip");
+        expect(panel.style.overflow).toBe("hidden");
         const atJump = vi.fn();
         panel.scrollTo = () => atJump(panel.style.height, panel.style.overflow);
         fireEvent.click(screen.getByRole("button", { name: "Start" }));
