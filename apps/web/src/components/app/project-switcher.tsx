@@ -252,7 +252,7 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
           }
           side="bottom"
           avoidCollisions={false}
-          className="w-[var(--radix-popover-trigger-width)]"
+          className="w-[var(--radix-popover-trigger-width)] min-w-[min(18rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)]"
           footer={
             <div className="shrink-0 border-t border-border-subtle p-1">
               <Button
