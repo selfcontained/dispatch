@@ -44,6 +44,12 @@ import {
   composerWaitReason,
 } from "@/components/app/chat/composer-disabled";
 import { turnAnswerText } from "@/components/app/chat/turn/answer-text";
+import { ComposerActivity } from "./turn/composer-activity";
+import {
+  isComposerPlaceholder,
+  usePlaceholderId,
+  useLiveComposerId,
+} from "./turn/composer-activity-context";
 import { BackgroundActivity } from "./turn/background-activity";
 import {
   backgroundLabel,
@@ -573,10 +579,16 @@ export function ChatPane({
       : undefined;
   // Sends retried in this pane keep their row while the receipt settles.
   const [retried, setRetried] = useState<ReadonlySet<string>>(() => new Set());
-  const visibleEntries = useMemo(
-    () => visibleStreamEntries(entries, view, true, reveal, retried),
-    [entries, view, reveal, retried]
-  );
+  const composerId = useLiveComposerId();
+  const placeholderId = usePlaceholderId();
+  const visibleEntries = useMemo(() => {
+    const visible = visibleStreamEntries(entries, view, true, reveal, retried);
+    return placeholderId
+      ? visible.filter(
+          ({ block }) => !isComposerPlaceholder(block, placeholderId)
+        )
+      : visible;
+  }, [entries, view, reveal, retried, placeholderId]);
   // The page agent's own rows: what its composer answers, what its Stop
   // button stops, whose plan sits above the composer.
   const ownEntries = useMemo(
@@ -1477,6 +1489,7 @@ export function ChatPane({
     <MotionConfig reducedMotion="user">
       <div
         className="relative flex h-full min-h-0 min-w-0 max-w-full overflow-hidden bg-background"
+        data-chat-surface=""
         data-testid="chat-pane"
         data-parent-mode={quiet}
       >
@@ -1616,7 +1629,7 @@ export function ChatPane({
           </div>
           <div
             className={cn(
-              "relative min-w-0 max-w-full shrink-0 overflow-hidden border-t border-foreground/tint-strong bg-background px-3 pt-2 md:px-4 md:pt-3",
+              "relative min-w-0 max-w-full shrink-0 overflow-hidden has-[[data-composer-reader]]:overflow-visible has-[[data-composer-reader]]:z-sticky border-t border-foreground/tint-strong bg-background px-3 pt-2 md:px-4 md:pt-3",
               isMobile ? "pb-2" : "pb-3"
             )}
           >
@@ -1667,7 +1680,9 @@ export function ChatPane({
               onDispatchCommand={onDispatchCommand}
               canQueue={Boolean(agentId)}
               activity={
-                activity && agentId ? (
+                agentId && (composerId || !activity) ? (
+                  <ComposerActivity agentId={agentId} />
+                ) : activity && agentId ? (
                   <BackgroundActivity
                     entry={activity}
                     open={!!inspecting}

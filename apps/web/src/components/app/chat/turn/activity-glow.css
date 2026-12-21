@@ -86,3 +86,30 @@
 .dispatch-live-dock .dispatch-placeholder {
   background: hsl(var(--surface));
 }
+
+.composer-defrag[data-glow] {
+  position: relative;
+  container-type: inline-size;
+  height: 11px;
+  margin: 0 2px 5px;
+  overflow: clip;
+  overflow-clip-margin: 5px;
+  --neon-near: 3px;
+  --neon-far: 7px;
+  background: radial-gradient(
+      circle at center,
+      hsl(var(--foreground) / 0.045) 1.75px,
+      transparent 2.2px
+    )
+    left -1px;
+}
+.composer-defrag [data-defrag-cell] > span {
+  border-radius: 0.8px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-defrag [data-defrag-cell],
+  .composer-defrag [data-defrag-cell] > span {
+    animation: none;
+    transition: none;
+  }
+}

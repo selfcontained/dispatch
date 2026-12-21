@@ -1834,7 +1834,10 @@ html[data-hidden] .animate-sidebar-nav-pulse {
   }
 
   .chat-composer[data-mobile-idle="true"]:not(
-      :has(:focus:not([data-background-activity]), [data-state="open"])
+      :has(
+        :focus:not([data-background-activity], [data-composer-activity] *),
+        [data-state="open"]:not([data-composer-activity] *)
+      )
     ) {
     .chat-composer-details {
       grid-template-rows: 0fr;
@@ -1892,7 +1895,10 @@ html[data-hidden] .animate-sidebar-nav-pulse {
 
   /* Collapsed at rest, the row's padding would hold 8px open below the box. */
   .chat-composer[data-mobile-idle="true"]:not(
-      :has(:focus:not([data-background-activity]), [data-state="open"])
+      :has(
+        :focus:not([data-background-activity], [data-composer-activity] *),
+        [data-state="open"]:not([data-composer-activity] *)
+      )
     )
     .chat-composer-footer-layout {
     padding-top: 0;

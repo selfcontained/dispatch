@@ -35,6 +35,7 @@ import {
 import { useChatRowState } from "../chat-row-state";
 import { LiveActivity } from "./live-activity";
 import { progressSummary } from "./activity-summary";
+import { useLiveComposerId } from "./composer-activity-context";
 import { type FoldedEntry, TurnAttachments } from "./turn-attachments";
 
 /** A turn prompt is never a question, so its post never offers an answer. */
@@ -126,6 +127,7 @@ export function TurnAnswer({
   ctx: FeedContext;
   folded?: readonly FoldedEntry[];
 }): JSX.Element {
+  const composerId = useLiveComposerId();
   const showProgressText = useAtomValue(chatShowProgressTextAtom);
   const trace = useMemo(() => turnTrace(turn), [turn]);
   const result = useMemo(
@@ -257,7 +259,13 @@ export function TurnAnswer({
       data-turn-id={block.id}
       data-settled={turn.settled ? "true" : undefined}
     >
-      {!showProgressText && (!turn.settled || reading) ? (
+      {/* Keep explicit inline text and handoffs without duplicating the live controls. */}
+      {!turn.settled && composerId === block.id ? (
+        <>
+          {showProgressText && body}
+          <TurnAttachments items={folded} ctx={ctx} />
+        </>
+      ) : !showProgressText && (!turn.settled || reading) ? (
         <div data-testid="chat-turn-body">
           <LiveActivity
             seed={block.id}

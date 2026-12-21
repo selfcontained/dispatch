@@ -294,14 +294,14 @@ test.describe("Live agent", () => {
 
     // A long turn shows Stop while it runs; Stop ends it as interrupted.
     await sendChat(page, "sleep:20000");
-    await expect(turns).toHaveCount(3, { timeout: TURN_TIMEOUT });
-    // Compact progress renders the turn before the engine starts the delay.
-    await expect(turns.nth(2)).toContainText(
+    // Live output stays by the editor until the answer lands.
+    await expect(page.getByTestId("composer-activity")).toContainText(
       "Waiting for the requested delay",
       {
         timeout: TURN_TIMEOUT,
       }
     );
+    await expect(turns).toHaveCount(2);
     const stop = page.getByTestId("chat-stop-turn");
     await expect(stop).toBeVisible({ timeout: TURN_TIMEOUT });
     await stopTurn(page, agent);

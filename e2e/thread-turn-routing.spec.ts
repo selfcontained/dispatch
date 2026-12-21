@@ -104,15 +104,34 @@ for (const mobile of [false, true]) {
     const discussion = page
       .getByTestId("chat-thread-panel")
       .filter({ visible: true });
-    // The compact summary only shows a completed sentence. Read the full
-    // in-flight echo to verify the steering input reached this thread.
-    await discussion.getByTestId("chat-response-show-progress").click();
+    const strip = discussion.getByTestId("composer-activity");
+    await expect(discussion.getByTestId("chat-thread-turn")).toHaveCount(0);
+    await strip.getByRole("button", { name: "More" }).click();
+    const output = strip.getByRole("region", { name: "Progress output" });
+    await expect(output).toContainText("Steered:");
+    await expect(output).toContainText("same discussion steering");
+    await page
+      .getByTestId("drawer-close")
+      .filter({ visible: true })
+      .first()
+      .click();
+    const home = page.getByTestId("chat-pane").getByTestId("composer-activity");
     await expect(
-      discussion
-        .getByTestId("chat-thread-turn")
-        .filter({ hasText: "Steered:" })
-        .filter({ hasText: "same discussion steering" })
+      home.getByRole("region", { name: "Progress output" })
+    ).toContainText("same discussion steering");
+    await capture("following-thread-at-home");
+    await home.getByRole("button", { name: "Open Thread" }).click();
+    await expect(strip).toBeVisible();
+    await strip.getByRole("button", { name: /^Activity/ }).click();
+    await expect(
+      strip.getByRole("region", { name: "Commands and tools" })
     ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(
+      strip.getByRole("region", { name: "Commands and tools" })
+    ).toHaveCount(0);
+    await expect(discussion).toBeVisible();
+    await expect(page).toHaveURL(new RegExp("thread=" + root.id));
     const steered = await call("get_conversation_context");
     expect(steered.current).toEqual(initial.current);
     // A pickup may split the response block, but must keep the execution turn.
@@ -150,9 +169,8 @@ for (const mobile of [false, true]) {
       panel.getByText("Queued for a reply here", { exact: true })
     ).toHaveCount(0);
     const moved = await call("get_conversation_context");
-    await expect(
-      panel.locator(`[data-chat-entry-id="${moved.activeTurnId}"]`)
-    ).toContainText("Waiting for the requested delay");
+    await expect(strip).toHaveAttribute("data-turn-id", moved.activeTurnId);
+    await expect(strip).toContainText("Waiting for the requested delay");
     await capture("send-now-interrupts-into-thread");
     await expect
       .poll(async () => (await call("get_conversation_context")).current, {
@@ -167,12 +185,8 @@ for (const mobile of [false, true]) {
     await location(root.id);
     const released = await call("get_conversation_context");
     expect(released.activeTurnId).not.toBe(initial.activeTurnId);
-    await expect(
-      page
-        .getByTestId("chat-thread-panel")
-        .filter({ visible: true })
-        .locator(`[data-chat-entry-id="${released.activeTurnId}"]`)
-    ).toContainText("Waiting for the requested delay");
+    await expect(strip).toHaveAttribute("data-turn-id", released.activeTurnId);
+    await expect(strip).toContainText("Waiting for the requested delay");
     await capture("queue-released-after-reload");
   });
 }

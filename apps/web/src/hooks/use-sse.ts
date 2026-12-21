@@ -55,6 +55,7 @@ import {
   upcomingSchedulesKey,
   scheduledMessagesKey,
 } from "@/components/app/scheduled-messages";
+import { updateComposerTurn } from "./use-composer-turn";
 import { isTurnEntry } from "@/components/app/chat/turn/trace";
 import {
   isOpenInput,
@@ -394,6 +395,7 @@ export function applyStreamEntry(
   entry: StreamEntry
 ): void {
   if (entry.block.streamId !== agentId) return;
+  updateComposerTurn(queryClient, entry);
   const feeds = queryClient.getQueryCache().findAll(streamFeedFilters(agentId));
   if (entry.type === "block" && entry.block.threadId !== null) {
     const reply = entry.block;
@@ -657,7 +659,7 @@ export function useSSE(authState: AuthState): void {
           invalidateReviewSummary(queryClient);
           invalidateInboxReviews(queryClient);
           // `stream.changed` is not replayed after a gap, so every mounted
-          // feed (and open thread) refetches on (re)connect — otherwise an
+          // feed, thread and composer refetches on (re)connect — otherwise an
           // open Chat tab keeps missing whatever landed while the stream was
           // down. Prefix match: one key per agent.
           void queryClient.invalidateQueries({ queryKey: STREAM_QUERY_PREFIX });

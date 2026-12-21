@@ -1410,7 +1410,7 @@ export function ChatComposer({
       >
         <div
           className={cn(
-            "rounded-lg border bg-card/soft transition-colors",
+            "rounded-lg border bg-card/soft transition-colors has-[[data-composer-reader]]:rounded-t-none",
             disabled
               ? "border-border opacity-70"
               : draggingFiles
