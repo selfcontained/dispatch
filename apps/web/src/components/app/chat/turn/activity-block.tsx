@@ -7,19 +7,21 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { ChevronDown, ChevronRight, Clock, Square, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import { RowButton } from "@/components/ui/row-button";
 import { useTurnDetail } from "@/hooks/use-stream";
 
 import type { Step, Trace } from "./contracts";
 import { formatStepDuration } from "./format";
 import { arrive, burstIndex } from "./motion";
-import { activeStepLabel, runningTurnVerb } from "./registry";
+import { activeStepLabel, runningTurnVerb, stepDetailData } from "./registry";
 import { LiveDuration, StatusGlyph, StepRow } from "./step-row";
 import { useStreamTicker } from "./use-stream-ticker";
 import { useChatRowState } from "../chat-row-state";
@@ -139,10 +141,11 @@ function ActivityBlockImpl({
               workspace block renders the same list on its own, always open. */}
           {listMounted ? (
             details ? (
-              <FullTraceStepList
+              <TurnStepList
                 rootId={details.rootId}
                 blockId={details.blockId}
-                compactTrace={trace}
+                trace={trace}
+                detailsOmitted
                 disclosures={[stepOverrides, setStepOverrides]}
               />
             ) : (
@@ -161,37 +164,85 @@ function ActivityBlockImpl({
 
 export const ActivityBlock = memo(ActivityBlockImpl);
 
-/** Fetch one full turn only after its compact activity is opened. */
-function FullTraceStepList({
+// Compaction removes large fields, including from nested steps. Keep what
+// the reader already saw while loading, using the final statuses and order.
+function keepStepDetails(steps: Step[], previous: Step[]): Step[] {
+  const byId = new Map(previous.map((step) => [step.id, step]));
+  return steps.map((step) => {
+    const prior = byId.get(step.id);
+    if (!prior) return step;
+    return {
+      ...step,
+      detail: { ...stepDetailData(prior), ...stepDetailData(step) },
+      children:
+        step.children && prior.children
+          ? keepStepDetails(step.children, prior.children)
+          : step.children,
+    };
+  });
+}
+
+/** One mounted list keeps disclosures, focus and scroll through settlement. */
+export function TurnStepList({
   rootId,
   blockId,
-  compactTrace,
+  trace,
+  detailsOmitted,
   disclosures,
 }: {
   rootId: string;
   blockId: string;
-  compactTrace: Trace;
+  trace: Trace;
+  detailsOmitted: boolean;
   disclosures: [
     Record<string, boolean>,
     Dispatch<SetStateAction<Record<string, boolean>>>,
   ];
 }): JSX.Element {
-  const { turn: fullTurn, isLoading, error } = useTurnDetail(rootId, blockId);
-  const trace = useMemo(
-    () => (fullTurn ? turnTrace(fullTurn) : null),
-    [fullTurn]
+  const { turn, isLoading, error, refetch } = useTurnDetail(
+    rootId,
+    blockId,
+    detailsOmitted
   );
-  if (trace) return <StepList trace={trace} disclosures={disclosures} />;
+  const live = useRef<{ blockId: string; steps: Step[] }>();
+  useEffect(() => {
+    if (!detailsOmitted) live.current = { blockId, steps: trace.steps };
+  }, [blockId, trace, detailsOmitted]);
+  const shown = useMemo(() => {
+    if (!detailsOmitted) return trace;
+    if (turn) return turnTrace(turn);
+    return live.current?.blockId === blockId
+      ? { ...trace, steps: keepStepDetails(trace.steps, live.current.steps) }
+      : trace;
+  }, [blockId, trace, detailsOmitted, turn]);
   return (
     <>
-      <div className="py-2 text-body-sm text-muted-foreground" role="status">
-        {error
-          ? "Some details could not load. Close and reopen to try again."
-          : isLoading
-            ? "Loading full activity details…"
-            : "Some activity details are unavailable."}
-      </div>
-      <StepList trace={compactTrace} disclosures={disclosures} />
+      <StepList
+        trace={shown}
+        disclosures={disclosures}
+        freshness={!detailsOmitted}
+      />
+      {detailsOmitted && !turn && (
+        <div className="py-2 text-body-sm text-muted-foreground" role="status">
+          {error ? (
+            <>
+              Some details could not load.{" "}
+              <Button
+                type="button"
+                variant="link"
+                size="inline"
+                onClick={() => void refetch()}
+              >
+                Retry
+              </Button>
+            </>
+          ) : isLoading ? (
+            "Loading full activity details…"
+          ) : (
+            "Some activity details are unavailable."
+          )}
+        </div>
+      )}
     </>
   );
 }

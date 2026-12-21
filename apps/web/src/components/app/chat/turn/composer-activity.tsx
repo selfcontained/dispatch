@@ -15,7 +15,7 @@ import { useDrawerRoute } from "@/hooks/use-drawer-route";
 import { IconButton } from "@/components/ui/icon-button";
 import { Button } from "@/components/ui/button";
 import { RowButton } from "@/components/ui/row-button";
-import { StepList } from "./activity-block";
+import { TurnStepList } from "./activity-block";
 import { progressSummary, useActivitySum } from "./activity-summary";
 import { turnAnswerText } from "./answer-text";
 import { ComposerDefrag } from "./composer-defrag";
@@ -150,7 +150,13 @@ function Strip({
                       : "No commands or tools yet"}
                   </div>
                 )}
-                <StepList trace={trace} disclosures={disclosures} freshness />
+                <TurnStepList
+                  rootId={block.streamId}
+                  blockId={block.id}
+                  trace={trace}
+                  detailsOmitted={turn.settled && !!turn.trace.detailsOmitted}
+                  disclosures={disclosures}
+                />
               </>
             ) : (
               <ResultText content={output} streaming={!turn.settled} />

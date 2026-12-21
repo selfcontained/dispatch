@@ -504,9 +504,10 @@ export function useThread(
 }
 
 /** Full settled activity is fetched only while its fold is open. */
-export function useTurnDetail(rootId: string, blockId: string) {
+export function useTurnDetail(rootId: string, blockId: string, enabled = true) {
   const query = useQuery<{ turn: ChatTurnEntry }, Error>({
     queryKey: [...streamFeedQueryKey(rootId), "turn-detail", blockId],
+    enabled,
     queryFn: () =>
       api<{ turn: ChatTurnEntry }>(`${blockPath(rootId, blockId)}/turn`),
     staleTime: Infinity,
@@ -515,6 +516,7 @@ export function useTurnDetail(rootId: string, blockId: string) {
   });
   return {
     turn: query.data?.turn ?? null,
+    refetch: query.refetch,
     isLoading: query.isLoading,
     error: query.error,
   };

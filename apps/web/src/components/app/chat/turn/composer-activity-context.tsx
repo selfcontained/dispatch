@@ -14,6 +14,7 @@ import { useDrawerRoute } from "@/hooks/use-drawer-route";
 import { chatShowProgressTextAtom } from "@/lib/store";
 import { turnTrace } from "./trace";
 
+type ActivityAgent = Pick<Agent, "id" | "currentTurn">;
 type Location = NonNullable<Agent["currentTurn"]>;
 export type Panel = "tools" | "text";
 type Session = {
@@ -26,7 +27,7 @@ type Session = {
   positions: Record<Panel, number | null>;
 };
 
-function useActivity(agent: Agent | null) {
+function useActivity(agent: ActivityAgent | null) {
   const { threadId, findingId } = useDrawerRoute();
   const here = findingId ?? threadId;
   const [session, setSession] = useState<Session | null>(null);
@@ -92,7 +93,7 @@ export function ComposerActivityProvider({
   agent,
   children,
 }: {
-  agent: Agent | null;
+  agent: ActivityAgent | null;
   children: ReactNode;
 }) {
   const activity = useActivity(agent);
