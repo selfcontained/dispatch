@@ -3269,6 +3269,29 @@ export class AgentManager {
       checkoutContext,
       !directory
     );
+    // An existing branch has one checkout owner on a runner. Refuse before
+    // preparation, rather than reusing that owner's folder or a path collision.
+    if (
+      p.checkout &&
+      !p.checkout.createNewBranch &&
+      p.checkout.source !== "pullRequest" &&
+      p.checkout.branch &&
+      origin
+    ) {
+      const {
+        rows: [holder],
+      } = await this.pool.query<{ id: string; name: string }>(
+        `SELECT id, name FROM agents WHERE deleted_at IS NULL AND runner_id = $1
+         AND runner_repository->>'url' = $2 AND worktree_branch = $3
+         AND worktree_path IS NOT NULL LIMIT 1`,
+        [runnerIdForPlacement(placement), origin, p.checkout.branch]
+      );
+      if (holder)
+        throw new AgentError(
+          `Branch "${p.checkout.branch}" is held by agent "${holder.name}" (${holder.id}). Set createNewBranch: true for a separate checkout, or archive that agent first.`,
+          409
+        );
+    }
     const worktree = p.checkout
       ? toLocalWorktreeRequest(p.checkout, p.name, input.worktreeLocation)
       : null;

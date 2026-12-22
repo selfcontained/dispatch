@@ -1277,6 +1277,33 @@ describe("createMcpHandlers", () => {
           expect(input.launcherFolder).toBeUndefined();
         }
       );
+      it("gives two independent repository project launches unique new checkouts by default", async () => {
+        const { resolveCheckoutIntent, toRunnerCheckout } =
+          await import("../src/agents/checkout-intent.js");
+        const checkouts: unknown[] = [];
+        deps.agentManager.createAgent.mockImplementation(async (input: any) => {
+          const id = `agt_launch${checkouts.length}`;
+          const { checkout } = await resolveCheckoutIntent(input, {
+            id,
+            name: input.name,
+          });
+          expect(checkout?.createNewBranch).toBe(true);
+          checkouts.push(toRunnerCheckout(checkout!));
+          return { id, name: input.name };
+        });
+        for (let i = 0; i < 2; i++)
+          await handlers.launchAgent("agt_test1", {
+            name: "Builder",
+            prompt: "work",
+            projectId: "proj_repo",
+            child: false,
+            baseBranch: "main",
+          });
+        expect(checkouts).toEqual([
+          { kind: "new", branch: "agt_launch0/builder", base: "main" },
+          { kind: "new", branch: "agt_launch1/builder", base: "main" },
+        ]);
+      });
       it("launches a child into its parent's own project", async () => {
         await handlers.launchAgent("agt_test1", {
           name: "Builder",
@@ -1535,7 +1562,7 @@ describe("createMcpHandlers", () => {
           expect(call[0]).toMatchObject({
             cwd: "/worktrees/parent",
             useWorktree,
-            createNewBranch: false,
+            createNewBranch: useWorktree,
             launchedByAgentId: "agt_test1",
             fullAccess: true,
             ...lineage,
@@ -2947,7 +2974,7 @@ describe("createMcpHandlers", () => {
       });
     });
 
-    it("defaults useWorktree and createNewBranch to false", async () => {
+    it("defaults to sharing the caller checkout", async () => {
       await handlers.launchAgent("agt_test1", {
         name: "child",
         prompt: "work",
