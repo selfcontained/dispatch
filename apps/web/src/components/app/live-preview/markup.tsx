@@ -108,9 +108,12 @@ export function PreviewMarkup({
     // resize the page. Hovering only requests the element's bounding box.
     const viewport = { width, height };
     const selection = area ? bounds : { ...start, width: 0, height: 0 };
+    // The proxy injects the capture helper into every preview page, so a
+    // frame without it is one whose CSP refused the script.
+    const canCapture = connection.canCapture;
     const [context, screenshot] = await Promise.all([
       connection.pick(point, true).catch(() => null),
-      connection.canCapture && !screenshotLimit
+      canCapture && !screenshotLimit
         ? captureSelection(connection.capture, viewport, selection)
         : null,
     ]);
@@ -133,6 +136,12 @@ export function PreviewMarkup({
       context,
       viewport,
       screenshot: screenshot ?? undefined,
+      captureIssue:
+        screenshot || screenshotLimit
+          ? undefined
+          : canCapture
+            ? "failed"
+            : "blocked",
       x: left / width,
       y: top / height,
       width: Math.max(0, Math.min(width, rect.x + rect.width) - left) / width,

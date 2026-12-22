@@ -2,7 +2,10 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { fastifyCookie } from "@fastify/cookie";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PreviewMetadata, PreviewSessionResponse } from "@dispatch/shared";
-import { registerPreviewRoutes } from "../../src/routes/previews.js";
+import {
+  controllerOriginOf,
+  registerPreviewRoutes,
+} from "../../src/routes/previews.js";
 import { PreviewSessionAuth } from "../../src/previews/session-auth.js";
 import type { PreviewWakeContext } from "../../src/previews/service.js";
 
@@ -325,5 +328,71 @@ describe("preview routes", () => {
         })
       ).statusCode
     ).toBe(404);
+  });
+  it("trusts only the same-origin Dispatch page that asks for a session", async () => {
+    const { app, session: wake } = await build();
+    const ask = (headers: Record<string, string>) =>
+      app.inject({
+        method: "POST",
+        url: `/api/v1/previews/${ID}/session`,
+        headers: { cookie: session, ...headers },
+      });
+    expect(
+      (
+        await ask({
+          host: "Dispatch.test:6767",
+          origin: "http://dispatch.test:6767",
+        })
+      ).statusCode
+    ).toBe(200);
+    // Another port on the same host (a preview, the app) is never trusted.
+    await ask({
+      host: "dispatch.test:6767",
+      origin: "http://dispatch.test:47001",
+    });
+    await ask({
+      host: "dispatch.test:6767",
+      origin: "https://dispatch.test:6767",
+    });
+    await ask({ host: "dispatch.test:6767" });
+    await ask({ host: "dispatch.test:6767", origin: "null" });
+    expect(wake.mock.calls.map(([, ctx]) => ctx.controllerOrigin)).toEqual([
+      "http://dispatch.test:6767",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    // A top-level open has no framing page to trust.
+    await app.inject({
+      url: `/api/v1/previews/${ID}/open`,
+      headers: {
+        accept: "text/html",
+        cookie: session,
+        host: "dispatch.test:6767",
+        origin: "http://dispatch.test:6767",
+      },
+    });
+    expect(wake.mock.calls.at(-1)![1].controllerOrigin).toBeUndefined();
+  });
+  it("records an https Dispatch origin, default port and all", () => {
+    const at = (protocol: string, host: string, origin?: string) =>
+      controllerOriginOf({ protocol, headers: { host, origin } } as never);
+    expect(
+      at("https", "dispatch.test:6767", "https://dispatch.test:6767")
+    ).toBe("https://dispatch.test:6767");
+    expect(at("https", "dispatch.test", "https://dispatch.test")).toBe(
+      "https://dispatch.test"
+    );
+    expect(at("https", "[::1]:6767", "https://[::1]:6767")).toBe(
+      "https://[::1]:6767"
+    );
+    // A plain-HTTP page never vouches for an HTTPS Dispatch, or vice versa.
+    expect(at("https", "dispatch.test:6767", "http://dispatch.test:6767")).toBe(
+      undefined
+    );
+    expect(at("http", "dispatch.test:6767", "https://dispatch.test:6767")).toBe(
+      undefined
+    );
   });
 });

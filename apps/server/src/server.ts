@@ -55,6 +55,7 @@ import { registerPreviewRoutes } from "./routes/previews.js";
 import { PreviewStore } from "./previews/store.js";
 import { PreviewSessionAuth } from "./previews/session-auth.js";
 import { PreviewProxyManager } from "./previews/proxy-manager.js";
+import { previewHelperScript } from "./previews/helper-script.js";
 import { PreviewService } from "./previews/service.js";
 import {
   previewAllowedHostnames,
@@ -1276,6 +1277,8 @@ async function registerRoutes() {
     tls: config.tls ? { cert: config.tls.cert, key: config.tls.key } : null,
     listenHosts: previewListenHosts(config),
     allowedHostnames: () => previewAllowedHostnames(config),
+    // Markup's helper, injected into previewed pages (no app opt-in).
+    helperScript: previewHelperScript(staticTheme.staticAssets),
     // An app's own Authorization headers pass through; Dispatch's never do.
     refuseAuthorization: (value) =>
       value.startsWith("Bearer ") &&

@@ -10,6 +10,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { isPreviewId, type PreviewSessionResponse } from "@dispatch/shared";
 import { canonicalHostname } from "../previews/header-hygiene.js";
+import { isControllerOrigin } from "../previews/helper-injection.js";
 import type { PreviewService } from "../previews/service.js";
 import type {
   PreviewAuthResult,
@@ -99,6 +100,23 @@ function transportProblem(
   return undefined;
 }
 
+/**
+ * The Dispatch page origin behind a same-origin browser request, for the
+ * preview's injected helper to trust. Only an exact match of this request's
+ * own scheme and Host counts: a page on another port of the same host
+ * (another preview, the app itself) never qualifies.
+ */
+export function controllerOriginOf(
+  request: Pick<FastifyRequest, "protocol" | "headers">
+): string | undefined {
+  const origin = request.headers.origin;
+  const host = request.headers.host;
+  if (typeof origin !== "string" || typeof host !== "string") return undefined;
+  if (origin !== `${request.protocol}://${host.toLowerCase()}`)
+    return undefined;
+  return isControllerOrigin(origin) ? origin : undefined;
+}
+
 function authorizationOf(request: FastifyRequest) {
   return request.headers.authorization;
 }
@@ -146,7 +164,8 @@ export async function registerPreviewRoutes(
 
   async function wake(
     request: FastifyRequest,
-    id: string
+    id: string,
+    options: { controller: boolean }
   ): Promise<PreviewSessionResponse | null> {
     const hostname = requestHostname(request);
     if (!hostname) return null;
@@ -157,6 +176,9 @@ export async function registerPreviewRoutes(
       scheme: deps.tls ? "https" : "http",
       hostname,
       unavailable: transportProblem(request, deps),
+      controllerOrigin: options.controller
+        ? controllerOriginOf(request)
+        : undefined,
     });
   }
 
@@ -232,7 +254,10 @@ export async function registerPreviewRoutes(
           reason: "password_required",
         } satisfies PreviewSessionResponse;
       }
-      const result = await wake(request, request.params.id);
+      // The page asking will frame the preview: its helper answers it.
+      const result = await wake(request, request.params.id, {
+        controller: true,
+      });
       if (!result) return reply.code(404).send({ error: "Preview not found." });
       return result;
     }
@@ -271,7 +296,8 @@ export async function registerPreviewRoutes(
       }
       if (!isPreviewId(id))
         return reply.code(404).send({ error: "Preview not found." });
-      const result = await wake(request, id);
+      // A top-level open has no framing Dispatch page to trust.
+      const result = await wake(request, id, { controller: false });
       if (!result) return reply.code(404).send({ error: "Preview not found." });
       if (result.status !== "ready") {
         const status = result.status === "closed" ? 410 : 503;

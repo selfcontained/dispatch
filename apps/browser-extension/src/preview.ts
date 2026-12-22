@@ -1,6 +1,13 @@
-import { installPreviewInspector } from "./lib/preview-inspector";
+import {
+  installPreviewInspector,
+  trustedOrigins,
+} from "./lib/preview-inspector";
 
-// Opt-in for a non-Dispatch preview. The page owner pins the one origin
-// allowed to request context. Never infer it from the framing window.
-const origin = document.currentScript?.getAttribute("data-dispatch-origin");
-if (origin) installPreviewInspector([origin]);
+// Dispatch's preview proxy injects this script into every previewed page and
+// names the Dispatch pages that woke the preview in `data-dispatch-origin`
+// (space-separated). A page may still include its own copy, which pins one
+// origin. Never infer the origin from the framing window.
+const origins = trustedOrigins(
+  document.currentScript?.getAttribute("data-dispatch-origin")
+);
+if (origins.length) installPreviewInspector(origins);

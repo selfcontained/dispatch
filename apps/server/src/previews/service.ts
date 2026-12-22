@@ -96,6 +96,11 @@ export type PreviewWakeContext = {
   hostname: string;
   /** Set when this server cannot serve preview ports to this browser. */
   unavailable?: string;
+  /**
+   * Origin of the Dispatch page asking, when the request was same-origin:
+   * the frame's injected helper answers that page.
+   */
+  controllerOrigin?: string;
 };
 
 export class PreviewService {
@@ -299,7 +304,9 @@ export class PreviewService {
     let port: number;
     try {
       await proxy.probe(target, AbortSignal.timeout(15_000));
-      ({ port } = await proxy.ensure(target));
+      ({ port } = await proxy.ensure(target, {
+        controllerOrigin: context.controllerOrigin,
+      }));
     } catch (error) {
       const reason = wakeFailureOf(error);
       if (!(error instanceof PreviewProxyError))

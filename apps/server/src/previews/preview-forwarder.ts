@@ -16,6 +16,15 @@ import {
   validateListenerHost,
   type PreviewTarget,
 } from "./header-hygiene.js";
+import {
+  helperTag,
+  HELPER_PATH,
+  injectedResponseHeaders,
+  injectHelper,
+  isDocumentNavigation,
+  planInjection,
+  restrictAcceptEncoding,
+} from "./helper-injection.js";
 import { getHeader } from "./http1.js";
 import {
   StreamHttpError,
@@ -40,6 +49,16 @@ export interface PreviewForwarderOptions {
     request: BrowserRequest,
     context: { proxyOrigin: string }
   ) => Promise<Denial | null> | Denial | null;
+  /**
+   * Dispatch's preview helper, injected into the HTML documents this
+   * listener forwards (see helper-injection.ts). Omit to forward untouched.
+   */
+  helper?: {
+    /** The current `dispatch-preview.js` bytes; null when unavailable. */
+    script: () => Buffer | null;
+    /** Dispatch page origins the helper may answer (read per document). */
+    controllerOrigins: () => readonly string[];
+  };
   onError?: (error: unknown, context: string) => void;
 }
 
@@ -52,6 +71,19 @@ function deny(status: number): Denial {
       ["Cache-Control", "no-store"],
       ["Content-Type", "text/plain; charset=utf-8"],
     ],
+  };
+}
+
+function helperResponse(method: string, script: Buffer | null): Denial {
+  if (!script || (method !== "GET" && method !== "HEAD")) return deny(404);
+  return {
+    status: 200,
+    headers: [
+      ["Cache-Control", "no-store"],
+      ["Content-Type", "text/javascript; charset=utf-8"],
+      ["X-Content-Type-Options", "nosniff"],
+    ],
+    body: script,
   };
 }
 
@@ -100,16 +132,31 @@ export function createPreviewForwarder(
       const { request } = exchange;
       const proxyOrigin = proxyOrigins.get(request);
       if (!proxyOrigin) return exchange.respond(deny(403));
+      const { helper } = options;
+      // The helper's own path is the listener's: it never reaches the app.
+      if (helper && request.target.split("?", 1)[0] === HELPER_PATH)
+        return exchange.respond(
+          helperResponse(request.method.toUpperCase(), helper.script())
+        );
+      const origins = helper?.controllerOrigins() ?? [];
+      const inject =
+        helper !== undefined &&
+        origins.length > 0 &&
+        isDocumentNavigation(request.method, request.headers) &&
+        helper.script() !== null;
+      const upstreamHeaders = buildUpstreamRequestHeaders(request.headers, {
+        target,
+        proxyOrigin,
+      });
       let response;
       try {
         response = await client.request(
           {
             method: request.method,
             target: request.target,
-            headers: buildUpstreamRequestHeaders(request.headers, {
-              target,
-              proxyOrigin,
-            }),
+            headers: inject
+              ? restrictAcceptEncoding(upstreamHeaders)
+              : upstreamHeaders,
             body: request.bodyLength === 0 ? null : request.body,
             bodyLength: request.bodyLength,
           },
@@ -120,13 +167,25 @@ export function createPreviewForwarder(
         if (request.signal.aborted) return;
         return exchange.respond(errorResponse(error));
       }
+      const headers = buildDownstreamResponseHeaders(response.headers, {
+        target,
+        proxyOrigin,
+      });
+      const plan = inject ? planInjection(response) : null;
+      if (plan) {
+        await exchange.respond({
+          status: response.status,
+          statusText: response.statusText,
+          headers: injectedResponseHeaders(headers),
+          body: injectHelper(response.body, plan, helperTag(origins)),
+          bodyLength: null,
+        });
+        return;
+      }
       await exchange.respond({
         status: response.status,
         statusText: response.statusText,
-        headers: buildDownstreamResponseHeaders(response.headers, {
-          target,
-          proxyOrigin,
-        }),
+        headers,
         body: response.body,
         bodyLength: response.bodyLength,
       });

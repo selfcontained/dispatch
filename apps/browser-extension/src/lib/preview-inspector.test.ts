@@ -1,6 +1,11 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from "vitest";
-import { inspect } from "./preview-inspector";
+import {
+  CONNECT,
+  inspect,
+  installPreviewInspector,
+  trustedOrigins,
+} from "./preview-inspector";
 
 it("omits custom textbox drafts from the element details sent with a crop", () => {
   document.body.innerHTML = `<section>Message
@@ -39,4 +44,41 @@ it("only collects text and locators on selection and omits form values and edita
   });
   expect(JSON.stringify(element)).not.toMatch(/private|secret|draft|ignored/);
   vi.restoreAllMocks();
+});
+
+it("reads a space-separated list of trusted origins", () => {
+  expect(
+    trustedOrigins(" https://a.example:6767  http://10.0.0.2:6767 ")
+  ).toEqual(["https://a.example:6767", "http://10.0.0.2:6767"]);
+  expect(trustedOrigins(null)).toEqual([]);
+});
+
+it("answers a trusted parent once even when the page has its own copy", () => {
+  const parent = { postMessage: vi.fn() } as unknown as Window;
+  const parentSpy = vi.spyOn(window, "parent", "get").mockReturnValue(parent);
+  const topSpy = vi.spyOn(window, "top", "get").mockReturnValue(parent);
+  const injected = installPreviewInspector(["https://dispatch.example"]);
+  const appCopy = vi.fn();
+  window.addEventListener("message", appCopy);
+  try {
+    const { port1, port2 } = new MessageChannel();
+    const readies: unknown[] = [];
+    port1.onmessage = ({ data }) => readies.push(data);
+    const message = (origin: string) =>
+      new MessageEvent("message", {
+        data: CONNECT,
+        origin,
+        source: parent,
+        ports: [port2],
+      });
+    window.dispatchEvent(message("https://evil.example"));
+    expect(appCopy).toHaveBeenCalledOnce();
+    window.dispatchEvent(message("https://dispatch.example"));
+    expect(appCopy).toHaveBeenCalledOnce();
+  } finally {
+    injected();
+    window.removeEventListener("message", appCopy);
+    parentSpy.mockRestore();
+    topSpy.mockRestore();
+  }
 });
