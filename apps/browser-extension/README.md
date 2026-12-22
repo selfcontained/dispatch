@@ -64,7 +64,8 @@ secret URL parameters.
 ## Element picking in live previews
 
 The build also emits `dispatch-preview.js`, an opt-in script a dev app includes
-so Dispatch's Markup can pick elements inside a live preview. It answers only
+so Dispatch's Markup can pick elements and render selected areas with
+html2canvas. Replace older copies to enable screenshots. It answers only
 the exact trusted controller origin named in its `data-dispatch-origin`
 attribute. See [Live previews](../../docs/live-previews.md#element-picking-with-dispatch-previewjs)
 for which origin to trust across hostnames, aliases and remote runners.

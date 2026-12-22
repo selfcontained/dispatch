@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  Camera,
   CircleSlash,
   CloudOff,
   ExternalLink,
@@ -26,6 +27,13 @@ import { redactUrl } from "@dispatch/browser-extension/src/lib/element-context";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   Popover,
@@ -39,6 +47,7 @@ import { usePreview, usePreviewSession } from "@/hooks/use-previews";
 import { seatClasses } from "@/lib/agent-seat";
 import { cn } from "@/lib/utils";
 import {
+  PREVIEW_SCREENSHOT_LIMIT,
   useSendFeedback,
   type FeedbackSource,
   type PreviewNote,
@@ -168,8 +177,57 @@ function paneStatus(
   return session.data?.status ?? "waking";
 }
 
+function Screenshot({
+  image,
+  number,
+  onRemove,
+}: {
+  image: Blob;
+  number: number;
+  onRemove: () => void;
+}) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const src = URL.createObjectURL(image);
+    setUrl(src);
+    return () => URL.revokeObjectURL(src);
+  }, [image]);
+  if (!url) return null;
+  return (
+    <div className="flex items-center gap-2 rounded-md border bg-background p-1">
+      <Dialog>
+        <DialogTrigger
+          type="button"
+          className="min-w-0 flex-1 cursor-zoom-in rounded-sm focus-ring"
+          aria-label="Enlarge screenshot"
+        >
+          <img
+            className="mx-auto max-h-20 rounded-sm object-contain"
+            src={url}
+            alt={`Screenshot for note ${number}`}
+          />
+        </DialogTrigger>
+        <DialogContent size="lg" aria-describedby={undefined}>
+          <DialogHeader>
+            <DialogTitle>Screenshot for note {number}</DialogTitle>
+          </DialogHeader>
+          <img
+            className="min-h-0 object-contain"
+            alt="Enlarged screenshot"
+            src={url}
+          />
+        </DialogContent>
+      </Dialog>
+      <IconButton label="Remove screenshot" size="icon-sm" onClick={onRemove}>
+        <X />
+      </IconButton>
+    </div>
+  );
+}
+
 function NoteEditor({
   draft,
+  screenshotLimit,
   preview,
   saved,
   onSave,
@@ -177,6 +235,7 @@ function NoteEditor({
   onCancel,
 }: {
   draft: PreviewNote;
+  screenshotLimit: boolean;
   preview: FeedbackSource;
   saved: boolean;
   onSave: (note: PreviewNote) => void;
@@ -184,6 +243,7 @@ function NoteEditor({
   onCancel: () => void;
 }) {
   const [text, setText] = useState(draft.note);
+  const [screenshot, setScreenshot] = useState(draft.screenshot);
   const element = draft.context?.element;
   const label =
     draft.kind === "area"
@@ -199,7 +259,7 @@ function NoteEditor({
       )}
       onSubmit={(event) => {
         event.preventDefault();
-        if (text.trim()) onSave({ ...draft, note: text.trim() });
+        if (text.trim()) onSave({ ...draft, note: text.trim(), screenshot });
       }}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
@@ -231,6 +291,22 @@ function NoteEditor({
           </IconButton>
         )}
       </div>
+      {screenshot ? (
+        <Screenshot
+          image={screenshot}
+          number={draft.number}
+          onRemove={() => setScreenshot(undefined)}
+        />
+      ) : (
+        !saved &&
+        !draft.screenshot && (
+          <p className="text-label-sm text-muted-foreground">
+            {screenshotLimit
+              ? "Screenshot limit reached"
+              : "Screenshot unavailable"}
+          </p>
+        )
+      )}
       <Textarea
         dense
         autoFocus
@@ -327,6 +403,7 @@ export function PreviewPane({
     status: "ready" | "error" | "timeout";
   } | null>(null);
   const [markup, setMarkup] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [inspecting, setInspecting] = useState(false);
   const [view, setView] = useState(0);
   const [dimensions, setDimensions] = useState("");
@@ -385,7 +462,9 @@ export function PreviewPane({
     setReceipt(status);
     setMarkup(false);
   });
-  const busy = send.isPending;
+  const busy = send.isPending || picking;
+  const screenshotLimit =
+    notes.filter((n) => n.screenshot).length >= PREVIEW_SCREENSHOT_LIMIT;
 
   useEffect(() => {
     if (state !== "ready") setMarkup(false);
@@ -432,7 +511,7 @@ export function PreviewPane({
   useEffect(() => {
     if (markup || !frame || !notes.some((note) => note.view === view)) return;
     const invalidate = () => setView((n) => n + 1);
-    const doc = frame.contentDocument;
+    const doc = frameOrigin === location.origin ? frame.contentDocument : null;
     if (!doc) {
       // We can't observe keyboard navigation or scrolling across origins.
       invalidate();
@@ -447,7 +526,7 @@ export function PreviewPane({
       doc.removeEventListener("focusin", invalidate);
       doc.removeEventListener("scroll", invalidate, true);
     };
-  }, [frame, markup, notes, view]);
+  }, [frame, frameOrigin, markup, notes, view]);
 
   useEffect(() => {
     if (editor || !restoreToggleFocus.current) return;
@@ -641,6 +720,8 @@ export function PreviewPane({
             notes={notes}
             editor={editor}
             disabled={busy}
+            screenshotLimit={screenshotLimit}
+            onPicking={setPicking}
             onEdit={edit}
             onReady={setInspecting}
             onExit={() => {
@@ -649,7 +730,15 @@ export function PreviewPane({
             }}
           />
         )}
-        {send.isError && !editor && (
+        {picking && (
+          <div
+            role="status"
+            className="pointer-events-none absolute bottom-2 right-2 flex items-center gap-1 rounded-md bg-background p-1 text-label-sm"
+          >
+            <Spinner /> Preparing note…
+          </div>
+        )}
+        {send.isError && !editor && !picking && (
           <Alert
             className="absolute inset-x-3 bottom-3 bg-background shadow-elev-floating"
             title="Couldn’t confirm the post."
@@ -695,6 +784,12 @@ export function PreviewPane({
                   >
                     {note.number}
                   </span>
+                  {note.screenshot && (
+                    <Camera
+                      className="size-icon-sm shrink-0"
+                      aria-label="Screenshot attached"
+                    />
+                  )}
                   <span className="min-w-0 flex-1 break-words">
                     {note.note}
                     <span className="block truncate text-label-xs text-muted-foreground">
@@ -738,8 +833,8 @@ export function PreviewPane({
             <Button
               variant="primary"
               size="sm"
-              pending={busy}
-              disabled={!running || !!editor}
+              pending={send.isPending}
+              disabled={!running || !!editor || picking}
               onClick={() => send.send(notes, message)}
               aria-label={`Send feedback to ${agentName}`}
             >
@@ -773,6 +868,7 @@ export function PreviewPane({
           <NoteEditor
             key={editor.id}
             draft={editor}
+            screenshotLimit={screenshotLimit}
             preview={source}
             saved={notes.some((n) => n.id === editor.id)}
             onSave={(note) =>
