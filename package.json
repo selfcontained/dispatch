@@ -1,6 +1,6 @@
 {
   "name": "dispatch",
-  "version": "2.1.8",
+  "version": "2.1.9",
   "license": "MIT",
   "private": true,
   "packageManager": "pnpm@9.15.9",
