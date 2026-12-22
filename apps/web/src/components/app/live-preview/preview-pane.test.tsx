@@ -25,6 +25,8 @@ import { feedbackText } from "./feedback";
 import { openPreviewWindow, windowPreview } from "./window";
 import { PREVIEW_LOAD_TIMEOUT_MS, PreviewPane } from "./preview-pane";
 import { connectInspector, readInspection } from "./inspect";
+import * as inspector from "./inspect";
+import * as screenshots from "./screenshot";
 import {
   OpenPreview,
   isLoopbackHost,
@@ -312,7 +314,16 @@ it("keeps the shadow host in both locators when picking in an iframe", async () 
   });
 });
 
-async function setup() {
+async function setup(sameOrigin = false) {
+  // jsdom exposes contentDocument even on a cross-origin frame. Use a real
+  // same-origin URL in the cases that rely on observing the frame's document.
+  if (sameOrigin)
+    sessions = [
+      readySession({
+        frameUrl: new URL("/shop", location.origin).href,
+        frameOrigin: location.origin,
+      }),
+    ];
   const pane = renderPane();
   const frame = (await screen.findByTitle(
     "Live preview of Shop"
@@ -351,8 +362,83 @@ it("shows the feedback bar only while marking up or holding notes", async () => 
   expect(bar().classList.contains("hidden")).toBe(true);
 });
 
+it("keeps a live crop with the note until removed, without recapturing it", async () => {
+  const capture = vi.fn();
+  vi.spyOn(inspector, "connectInspector").mockReturnValue({
+    canCapture: true,
+    pick: vi.fn().mockResolvedValue(null),
+    capture,
+    close: vi.fn(),
+  });
+  const crop = vi
+    .spyOn(screenshots, "captureSelection")
+    .mockResolvedValue(new Blob(["crop"], { type: "image/png" }));
+  const revoke = vi.fn();
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = () => "blob:crop";
+      static revokeObjectURL = revoke;
+    }
+  );
+  const { frame, layer } = await setup();
+  await add(layer, "This spot");
+  expect(crop).toHaveBeenCalledWith(
+    capture,
+    { width: 400, height: 300 },
+    { x: 200, y: 150, width: 0, height: 0 }
+  );
+  expect(feedbackApi).not.toHaveBeenCalled();
+  expect(revoke).toHaveBeenCalledWith("blob:crop");
+  fireEvent.click(button("Markup"));
+  expect(screen.getByTitle("Live preview of Shop")).toBe(frame);
+  fireEvent.click(button("Review 1 note"));
+  fireEvent.click(await screen.findByText("This spot"));
+  await screen.findByAltText("Screenshot for note 1");
+  fireEvent.click(button("Remove screenshot"));
+  fireEvent.click(button("Save note"));
+  expect(crop).toHaveBeenCalledOnce();
+  feedbackApi
+    .mockResolvedValueOnce({ file: { id: 1 } })
+    .mockResolvedValueOnce({ delivered: true });
+  fireEvent.click(button("Send feedback to Child"));
+  await screen.findByText("Feedback posted");
+  expect(feedbackApi).toHaveBeenCalledTimes(2);
+  expect(
+    JSON.parse(feedbackApi.mock.calls[1][1].body).attachments
+  ).toHaveLength(1);
+});
+
+it("keeps selected element details when rendering fails", async () => {
+  const capture = vi.fn().mockRejectedValue(new Error("unsupported CSS"));
+  vi.spyOn(inspector, "connectInspector").mockReturnValue({
+    canCapture: true,
+    pick: vi.fn().mockResolvedValue({
+      url: "/",
+      scroll: { x: 0, y: 0 },
+      rect: { x: 10, y: 10, width: 380, height: 280 },
+      element: { accessibleName: "Place order" },
+    }),
+    capture,
+    close: vi.fn(),
+  });
+  const { layer } = await setup();
+  Object.defineProperties(layer, {
+    clientWidth: { value: 400 },
+    clientHeight: { value: 300 },
+  });
+  fireEvent.keyDown(layer, { key: "Enter" });
+  await screen.findByText("Screenshot unavailable");
+  screen.getByText("Place order");
+  expect(capture).toHaveBeenCalledWith({
+    viewport: { width: 400, height: 300 },
+    rect: { x: 20, y: 40, width: 360, height: 220 },
+  });
+  expect(feedbackApi).not.toHaveBeenCalled();
+});
+
 it("keeps the frame mounted, edits and deletes a note and disables sending to a stopped agent", async () => {
-  const { frame, layer, stop } = await setup();
+  const { frame, layer, stop } = await setup(true);
   await add(layer, "First");
   expect(screen.queryByText("Child")).toBeNull();
   expect(screen.queryByText("Agent stopped")).toBeNull();
@@ -376,7 +462,7 @@ it("keeps the frame mounted, edits and deletes a note and disables sending to a 
 });
 
 it("retires markers after a keyboard scroll inside the frame and keeps the note editable", async () => {
-  const { frame, layer } = await setup();
+  const { frame, layer } = await setup(true);
   const doc = frame.contentDocument!;
   const scroller = doc.createElement("main");
   doc.append(scroller);
@@ -396,12 +482,10 @@ it("retires markers after a keyboard scroll inside the frame and keeps the note 
 it("keeps notes without reusing markers when frame interactions cannot be observed", async () => {
   const { frame, layer } = await setup();
   await add(layer, "Check the totals");
-  const inaccessible = vi
-    .spyOn(frame, "contentDocument", "get")
-    .mockReturnValue(null);
+  const inaccessible = vi.spyOn(frame, "contentDocument", "get");
   fireEvent.click(button("Markup"));
-  inaccessible.mockRestore();
   fireEvent.click(button("Markup"));
+  expect(inaccessible).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: "Edit note 1" })).toBeNull();
   button("Review 1 note");
 });

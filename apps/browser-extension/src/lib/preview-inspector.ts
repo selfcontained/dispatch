@@ -17,6 +17,31 @@ export type Inspection = {
 };
 
 export const CONNECT = "dispatch:preview-inspect-v1";
+export const CAPTURE_READY = "dispatch:preview-capture-v1";
+export type CaptureRequest = {
+  rect: Rect;
+  viewport: { width: number; height: number };
+};
+
+export async function capture(
+  doc: Document,
+  { rect, viewport }: CaptureRequest
+) {
+  let timer: number | undefined;
+  try {
+    // Images/fonts on the page can stall. A screenshot is optional.
+    return await Promise.race([
+      import("./preview-capture").then(({ renderPreviewCrop }) =>
+        renderPreviewCrop(doc, rect, viewport)
+      ),
+      new Promise<null>((resolve) => {
+        timer = window.setTimeout(() => resolve(null), 2500);
+      }),
+    ]);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 
 export function inspect(
   doc: Document,
@@ -69,12 +94,29 @@ export function installPreviewInspector(origins: string[]) {
       !origins.includes(event.origin)
     )
       return;
-    port.onmessage = ({ data }) => {
+    let rendering = false;
+    port.onmessage = async ({ data }) => {
+      if (data?.capture && Number.isSafeInteger(data.id)) {
+        if (rendering) {
+          port.postMessage({ id: data.id, image: null });
+          return;
+        }
+        rendering = true;
+        try {
+          const image = await capture(document, data.capture).catch(() => null);
+          port.postMessage({ id: data.id, image });
+        } finally {
+          rendering = false;
+        }
+        return;
+      }
       if (!Number.isFinite(data?.x) || !Number.isFinite(data?.y)) return;
       const result = inspect(document, data, data.detail === true);
       port.postMessage({ id: data.id, result });
     };
     port.postMessage("ready");
+    // Older clients and helpers still use the original inspection handshake.
+    port.postMessage(CAPTURE_READY);
   }
   window.addEventListener("message", connect);
   return () => window.removeEventListener("message", connect);

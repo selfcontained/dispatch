@@ -20,6 +20,7 @@
     "vitest": "^4.1.2"
   },
   "dependencies": {
-    "css-selector-generator": "3.9.2"
+    "css-selector-generator": "3.9.2",
+    "html2canvas": "1.4.1"
   }
 }

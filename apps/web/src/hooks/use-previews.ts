@@ -205,6 +205,23 @@ export function usePreviewSession(id: string) {
           available: false,
           reason: session.reason,
         });
+      // When testing Dispatch inside another Dispatch, the outer proxy
+      // strips the cookie needed by an inner proxy. A dev stack can opt
+      // one managed preview into its own bundled sample. Never load a
+      // runner-supplied URL or path on the controller origin.
+      if (
+        import.meta.env.DEV &&
+        id === import.meta.env.VITE_DISPATCH_STREAM_MOTION_PREVIEW_ID &&
+        session.status === "ready" &&
+        preview.id === id &&
+        preview.path === "/stream-motion.html"
+      ) {
+        return {
+          ...session,
+          frameUrl: new URL("/stream-motion.html", location.origin).href,
+          frameOrigin: location.origin,
+        };
+      }
       return session;
     },
     enabled: isPreviewId(id),

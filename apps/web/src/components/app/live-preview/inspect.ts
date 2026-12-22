@@ -1,6 +1,9 @@
 import { redactUrl } from "@dispatch/browser-extension/src/lib/element-context";
 import {
+  CAPTURE_READY,
   CONNECT,
+  capture,
+  type CaptureRequest,
   inspect,
   type Point,
   type Inspection,
@@ -70,10 +73,12 @@ export function connectInspector(
   origin: string,
   ready: () => void
 ) {
-  const doc = frame.contentDocument;
-  if (origin === location.origin && doc) {
+  const doc = origin === location.origin ? frame.contentDocument : null;
+  if (doc) {
     ready();
     return {
+      canCapture: true,
+      capture: (request: CaptureRequest) => capture(doc, request),
       pick: async (point: Point, detail: boolean) => {
         try {
           return readInspection(inspect(doc, point, detail), origin);
@@ -86,34 +91,64 @@ export function connectInspector(
   }
   const { port1, port2 } = new MessageChannel();
   let connected = false;
+  let canCapture = false;
   let id = 0;
-  let pending: ((value: Inspection | null) => void) | undefined;
+  // Hover requests supersede one another. A committed selection can ask for
+  // both element details and the crop without either canceling the other.
+  const pending = new Map<
+    number,
+    (data?: { result?: Inspection; image?: unknown }) => void
+  >();
+  let lastPick: number | undefined;
   port1.onmessage = ({ data }) => {
     if (data === "ready") {
       connected = true;
       ready();
-    } else if (data?.id === id) pending?.(readInspection(data.result, origin));
+    } else if (data === CAPTURE_READY) {
+      canCapture = connected;
+    } else {
+      pending.get(data?.id)?.(data);
+    }
   };
   frame.contentWindow?.postMessage(CONNECT, origin, [port2]);
   return {
+    get canCapture() {
+      return canCapture;
+    },
+    capture(request: CaptureRequest): Promise<Blob | null> {
+      if (!canCapture) return Promise.resolve(null);
+      return new Promise((resolve) => {
+        const key = ++id;
+        const timeout = window.setTimeout(() => pending.get(key)?.(), 3000);
+        pending.set(key, (data) => {
+          window.clearTimeout(timeout);
+          pending.delete(key);
+          resolve(data?.image instanceof Blob ? data.image : null);
+        });
+        port1.postMessage({ id: key, capture: request });
+      });
+    },
     pick(point: Point, detail: boolean): Promise<Inspection | null> {
-      pending?.(null);
+      if (lastPick !== undefined) pending.get(lastPick)?.();
       if (!connected) return Promise.resolve(null);
       return new Promise((resolve) => {
+        const key = ++id;
+        lastPick = key;
         const timeout = window.setTimeout(
-          () => pending?.(null),
+          () => pending.get(key)?.(),
           detail ? 500 : 150
         );
-        pending = (result) => {
+        pending.set(key, (data) => {
           window.clearTimeout(timeout);
-          pending = undefined;
-          resolve(result);
-        };
-        port1.postMessage({ ...point, detail, id: ++id });
+          pending.delete(key);
+          resolve(readInspection(data?.result, origin));
+        });
+        port1.postMessage({ ...point, detail, id: key });
       });
     },
     close() {
-      pending?.(null);
+      connected = canCapture = false;
+      pending.forEach((finish) => finish());
       port1.close();
     },
   };

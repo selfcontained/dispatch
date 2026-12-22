@@ -6,6 +6,7 @@ dist
 *.tsbuildinfo
 .env
 .env.local
+apps/web/.env.development.local
 data
 tmp-*.mjs
 *.png

@@ -113,11 +113,35 @@ no-store`, and service worker script requests are refused.
 | `unreachable`             | Nothing answers on the target port, the runner could not dial it, or the agent moved runners (`agent_moved`). |
 | `blocked`                 | The preview's path leaves the proxy origin, or the runner refused a stale stream grant.                       |
 
+## Screenshots in Markup
+
+Turn on **Markup** and tap or click the preview, or drag a box. With the
+current preview helper, each selection adds a PNG to its note. A box shows
+only the selected area. A tap or click shows nearby context with a red ring
+at the selected point. Element details still accompany the note when available.
+
+Select the thumbnail to enlarge it. Remove the image to keep only the note and
+its position and details. **Save note** keeps the image locally, even after
+you interact with the live page again. **Send** uploads the remaining PNGs and
+a JSON file matching note numbers to image file IDs, then posts them to the
+preview's agent. A batch can contain up to 19 screenshots. You can still add
+notes without an image.
+
+The helper renders the selection with html2canvas inside the preview. No
+screen sharing or browser extension is needed. It masks form fields and
+editable regions and skips nested frames and elements marked
+`data-html2canvas-ignore`. Check the thumbnail for sensitive text or images
+before sending. Complex CSS, animations, skipped content, and cross-origin
+images may look different or be missing. If rendering fails, the note still
+works without an image.
+
 ## Element picking with `/dispatch-preview.js`
 
 Markup pins and boxes work on every preview. Picking an element, with its
-selector, text and role, needs the page's cooperation, because the preview is
-served from the proxy origin, never from Dispatch's own origin.
+selector, text and role, and attaching screenshots both need the page’s
+cooperation. The preview runs on a separate proxy origin. If you already
+installed an earlier copy of the helper, replace it with the current script
+to enable images. Earlier versions still provide element details.
 
 To opt in, copy `dispatch-preview.js` (served by Dispatch at
 `/dispatch-preview.js`) into the dev app's public folder and include it in the
@@ -132,8 +156,8 @@ page with the **trusted controller origin**:
 
 The script answers only a top-level parent window whose origin exactly matches
 `data-dispatch-origin`, over a private channel that closes when the page
-navigates. That origin can read page text and selectors, so keep the script out
-of production builds.
+navigates. That origin can read page text, selectors and rendered
+regions of the page. Keep the script out of production builds.
 
 ### Which origin to trust
 
@@ -180,4 +204,4 @@ Dispatch's Vite app installs the same inspector in development only, from
 `http://<web host>:<DISPATCH_PORT>`, `http://localhost:<DISPATCH_PORT>` and
 `http://127.0.0.1:<DISPATCH_PORT>`; set `DISPATCH_PREVIEW_ORIGINS` to replace
 that list, for example with an `https` controller origin, or to an empty value
-to turn picking off.
+to turn off element picking and screenshots.

@@ -32,15 +32,23 @@ export function BrowserFeedbackContent() {
           previews, or leaving the workspace.
         </P>
         <P>
-          Same-origin pages and trusted Dispatch dev previews support element
-          picking. Other sites support pins and boxes. To enable picking on
-          another development site you control, download{" "}
+          On supported pages, a box captures the area you draw. A tap or click
+          captures nearby content with a red ring at the spot. Select the
+          thumbnail to enlarge it or remove the screenshot before sending.
+          Images stay local until you send. Check for private content and
+          rendering differences.
+        </P>
+        <P>
+          Trusted Dispatch dev previews and same-origin pages support
+          screenshots and element picking. Other pages still support pins and
+          boxes. To enable images on a development site you control, install or
+          update{" "}
           <a href="/dispatch-preview.js" download className="underline">
             dispatch-preview.js
           </a>{" "}
-          into its public folder and include the script below in its preview
-          HTML. The specified Dispatch origin can read page text and selectors.
-          Keep this script out of production.
+          in its public folder and include the script below in its preview HTML.
+          The specified Dispatch origin can read page text, selectors and images
+          of page regions. Keep this script out of production.
         </P>
         <CodeBlock>{`<script src="/dispatch-preview.js"
   data-dispatch-origin="${window.location.origin}"></script>`}</CodeBlock>

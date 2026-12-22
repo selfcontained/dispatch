@@ -63,6 +63,42 @@ function wrapper(client: QueryClient) {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+describe("nested Dispatch development previews", () => {
+  it.each([
+    [ID, "/stream-motion.html", true],
+    ["prv_another0001", "/stream-motion.html", false],
+    [ID, "/agents", false],
+    [ID, "/stream-motion.html?redirect=/agents", false],
+  ] as const)(
+    "limits the local sample to the configured preview (%s, %s)",
+    async (configuredId, path, local) => {
+      vi.stubEnv("VITE_DISPATCH_STREAM_MOTION_PREVIEW_ID", configuredId);
+      const { fetch, resolve } = deferredFetch();
+      const { result } = renderHook(() => usePreviewSession(ID), {
+        wrapper: wrapper(new QueryClient()),
+      });
+      await waitFor(() => expect(fetch).toHaveBeenCalled());
+      const proxy = "http://127.0.0.1:41000";
+      await act(async () =>
+        resolve({
+          status: "ready",
+          preview: meta({ path }),
+          frameOrigin: proxy,
+          frameUrl: proxy + path,
+        } satisfies PreviewSessionResponse)
+      );
+      const origin = local ? location.origin : proxy;
+      await waitFor(() =>
+        expect(result.current.data).toMatchObject({
+          frameOrigin: origin,
+          frameUrl: origin + path,
+        })
+      );
+    }
+  );
 });
 
 describe("closing a preview is terminal", () => {

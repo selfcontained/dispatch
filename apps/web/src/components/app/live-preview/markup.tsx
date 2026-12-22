@@ -5,6 +5,7 @@ import { seatClasses } from "@/lib/agent-seat";
 import { cn } from "@/lib/utils";
 import { connectInspector, type Point, type Rect } from "./inspect";
 import type { PreviewNote } from "./feedback";
+import { captureSelection } from "./screenshot";
 
 function local(event: PointerEvent<HTMLDivElement>) {
   const bounds = event.currentTarget.getBoundingClientRect();
@@ -34,6 +35,8 @@ export function PreviewMarkup({
   notes,
   editor,
   disabled,
+  screenshotLimit,
+  onPicking,
   onEdit,
   onReady,
   onExit,
@@ -44,6 +47,8 @@ export function PreviewMarkup({
   notes: PreviewNote[];
   editor: PreviewNote | null;
   disabled: boolean;
+  screenshotLimit: boolean;
+  onPicking: (picking: boolean) => void;
   onEdit: (note: PreviewNote) => void;
   onReady: (ready: boolean) => void;
   onExit: () => void;
@@ -52,9 +57,9 @@ export function PreviewMarkup({
   const layer = useRef<HTMLDivElement>(null);
   const drag = useRef<(Point & { pointerId: number }) | null>(null);
   const [box, setBox] = useState<Rect | null>(null);
-  const [picking, setPicking] = useState(false);
+  const picking = useRef(false);
   const revision = useRef(0);
-  const blocked = disabled || !!editor || picking;
+  const blocked = disabled || !!editor;
 
   useEffect(() => {
     // A keyboard resize can remount the layer while a user is typing.
@@ -63,17 +68,21 @@ export function PreviewMarkup({
     // A touch selection opens the editor on pointerup. Suppress the
     // compatibility click that could otherwise hit its Save/Cancel buttons.
     const surface = layer.current;
-    const preventClick = (event: TouchEvent) => event.preventDefault();
+    const preventClick = (event: TouchEvent) => {
+      if (event.cancelable) event.preventDefault();
+    };
     surface?.addEventListener("touchend", preventClick, { passive: false });
     const connection = connectInspector(frame, origin, () => onReady(true));
     inspector.current = connection;
     return () => {
       surface?.removeEventListener("touchend", preventClick);
       inspector.current = undefined;
+      picking.current = false;
       connection.close();
       onReady(false);
+      onPicking(false);
     };
-  }, [frame, origin, onReady]);
+  }, [frame, origin, onReady, onPicking]);
 
   function clearBox() {
     revision.current++;
@@ -82,7 +91,8 @@ export function PreviewMarkup({
 
   async function select(start: Point, end: Point) {
     const surface = layer.current;
-    if (blocked || !surface) return;
+    const connection = inspector.current;
+    if (blocked || !surface || !connection || picking.current) return;
     const width = surface.clientWidth;
     const height = surface.clientHeight;
     if (!width || !height) return;
@@ -92,11 +102,23 @@ export function PreviewMarkup({
       ? { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
       : start;
     const rev = ++revision.current;
-    setPicking(true);
-    const context = (await inspector.current?.pick(point, true)) ?? null;
-    setPicking(false);
-    if (!inspector.current || rev !== revision.current) return;
+    picking.current = true;
+    onPicking(true);
+    // Sample both at release, before an editor or on-screen keyboard can
+    // resize the page. Hovering only requests the element's bounding box.
+    const viewport = { width, height };
+    const selection = area ? bounds : { ...start, width: 0, height: 0 };
+    const [context, screenshot] = await Promise.all([
+      connection.pick(point, true).catch(() => null),
+      connection.canCapture && !screenshotLimit
+        ? captureSelection(connection.capture, viewport, selection)
+        : null,
+    ]);
+    if (connection !== inspector.current) return;
+    picking.current = false;
+    onPicking(false);
     setBox(null);
+    if (rev !== revision.current) return;
     const rect = area
       ? bounds
       : (context?.rect ?? { ...start, width: 0, height: 0 });
@@ -109,7 +131,8 @@ export function PreviewMarkup({
       note: "",
       view,
       context,
-      viewport: { width, height },
+      viewport,
+      screenshot: screenshot ?? undefined,
       x: left / width,
       y: top / height,
       width: Math.max(0, Math.min(width, rect.x + rect.width) - left) / width,
@@ -139,8 +162,8 @@ export function PreviewMarkup({
           if (event.key !== "Enter" && event.key !== " ") return;
           event.preventDefault();
           const center = {
-            x: frame.clientWidth / 2,
-            y: frame.clientHeight / 2,
+            x: event.currentTarget.clientWidth / 2,
+            y: event.currentTarget.clientHeight / 2,
           };
           void select(center, center);
         }}
@@ -163,7 +186,7 @@ export function PreviewMarkup({
           }
         }}
         onPointerLeave={() => {
-          if (!drag.current && !picking) clearBox();
+          if (!drag.current && !picking.current) clearBox();
         }}
         onLostPointerCapture={() => {
           if (drag.current) {
