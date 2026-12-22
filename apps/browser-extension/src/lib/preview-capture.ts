@@ -1,15 +1,17 @@
 import html2canvas from "html2canvas";
+import { editableSelector } from "./element-context";
 import type { Rect } from "./preview-inspector";
 
-const privateFields =
-  'input, textarea, select, option, output, [contenteditable]:not([contenteditable="false" i]), [role="textbox"]';
+const privateFields = `input, textarea, select, option, output, ${editableSelector}`;
 
 /** Render only the visible selection in this preview's own document. */
 export async function renderPreviewCrop(
   doc: Document,
   rect: Rect,
-  viewport: { width: number; height: number }
+  viewport: { width: number; height: number },
+  signal?: AbortSignal
 ): Promise<Blob> {
+  signal?.throwIfAborted();
   const view = doc.defaultView;
   const { x, y, width, height } = rect;
   if (
@@ -37,9 +39,15 @@ export async function renderPreviewCrop(
     'body > div > img[width="1"][height="1"][src^="data:image/gif"] { display: inline !important }';
   baseline.setAttribute("data-html2canvas-ignore", "");
   document.head.append(baseline);
-  let container: Element | null | undefined;
+  let container: Element | undefined;
+  const cleanup = () => {
+    baseline.remove();
+    container?.remove();
+  };
+  signal?.addEventListener("abort", cleanup, { once: true });
   try {
-    const canvas = await html2canvas(doc.documentElement, {
+    const previous = doc.body.lastElementChild;
+    const rendering = html2canvas(doc.documentElement, {
       x: Math.round(view.scrollX + x),
       y: Math.round(view.scrollY + y),
       width,
@@ -48,11 +56,13 @@ export async function renderPreviewCrop(
       // Leave time to finish the PNG before the inspector deadline.
       imageTimeout: 1500,
       logging: false,
-      // Even hidden frames would reload their URLs before onclone runs.
+      // Frames reload before onclone. html2canvas also strips attributes
+      // from custom element hosts, so identify private hosts here.
       ignoreElements: (el) =>
-        el.matches("iframe, object, embed, [data-html2canvas-ignore]"),
+        el.matches("iframe, object, embed, [data-html2canvas-ignore]") ||
+        (el.localName.includes("-") && el.matches(privateFields)),
       onclone(clone) {
-        container = clone.defaultView?.frameElement;
+        signal?.throwIfAborted();
         // Hide private subtrees without moving the surrounding layout.
         const masked = `${privateFields}, :is(${privateFields}) *`;
         for (const el of clone.querySelectorAll<HTMLElement>(masked)) {
@@ -64,6 +74,17 @@ export async function renderPreviewCrop(
         clone.head.append(style);
       },
     });
+    // html2canvas 1.4 appends its frame synchronously but only calls
+    // onclone after images and fonts load. Own just this call's frame,
+    // including when those resources never finish loading.
+    const added = doc.body.lastElementChild;
+    if (
+      added !== previous &&
+      added?.matches("iframe.html2canvas-container[data-html2canvas-ignore]")
+    )
+      container = added;
+    const canvas = await rendering;
+    signal?.throwIfAborted();
     return new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
         (png) =>
@@ -72,8 +93,7 @@ export async function renderPreviewCrop(
       );
     });
   } finally {
-    baseline.remove();
-    // html2canvas removes its clone only on a successful render.
-    container?.remove();
+    signal?.removeEventListener("abort", cleanup);
+    cleanup();
   }
 }

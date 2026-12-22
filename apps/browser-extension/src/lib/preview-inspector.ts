@@ -27,12 +27,13 @@ export async function capture(
   doc: Document,
   { rect, viewport }: CaptureRequest
 ) {
+  const controller = new AbortController();
   let timer: number | undefined;
   try {
     // Images/fonts on the page can stall. A screenshot is optional.
     return await Promise.race([
       import("./preview-capture").then(({ renderPreviewCrop }) =>
-        renderPreviewCrop(doc, rect, viewport)
+        renderPreviewCrop(doc, rect, viewport, controller.signal)
       ),
       new Promise<null>((resolve) => {
         timer = window.setTimeout(() => resolve(null), 2500);
@@ -40,6 +41,8 @@ export async function capture(
     ]);
   } finally {
     window.clearTimeout(timer);
+    // Also release a still-loading clone, or cancel a late dynamic import.
+    controller.abort();
   }
 }
 

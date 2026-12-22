@@ -234,14 +234,15 @@ export function buildXPath(element: Element): string {
     : absoluteXPathWithinRoot(element).slice(0, MAX_XPATH_LENGTH);
 }
 
+const textboxSelector = '[role~="textbox" i], [role~="searchbox" i]';
+export const editableSelector = `[contenteditable]:not([contenteditable="false" i]), ${textboxSelector}`;
+
 function isInsideEditable(element: Element): boolean {
   let current: Element | null = element;
   while (current) {
-    const contentEditable = current.getAttribute("contenteditable");
-    if (contentEditable !== null) {
-      return contentEditable.toLowerCase() !== "false";
-    }
-    current = current.parentElement;
+    if (current.closest(editableSelector)) return true;
+    const root = current.getRootNode();
+    current = isShadowRoot(root) ? root.host : null;
   }
   return false;
 }
@@ -275,9 +276,11 @@ export function sanitizeElement(element: Element): Element {
     if (control.matches("textarea")) control.textContent = "";
   }
 
-  clone.querySelectorAll("[contenteditable]").forEach((node) => {
-    node.textContent = "[editable content omitted]";
-  });
+  clone
+    .querySelectorAll(`[contenteditable], ${textboxSelector}`)
+    .forEach((node) => {
+      node.textContent = "[editable content omitted]";
+    });
 
   for (const node of [clone, ...clone.querySelectorAll("*")]) {
     node.removeAttribute("srcdoc");
