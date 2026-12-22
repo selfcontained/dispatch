@@ -44,22 +44,25 @@ of retyping the prompt — see the `templates` skill.
 
 ### Worktrees and branches
 
-By default, a new agent shares your checkout (`useWorktree: false`). Give it its
-own checkout when its edits must not collide with yours:
+Without a template, launches share your checkout unless you select a repository-only
+project or supply `worktreeBranch`; those launches get a fresh worktree and branch.
+Request a separate checkout explicitly when its edits must not collide with yours:
 
 | Want                           | Pass                                                                                                           |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------- |
 | A new branch in a new worktree | `useWorktree: true, createNewBranch: true`; optional `worktreeBranch` (name) and `baseBranch` (default `main`) |
 | An existing branch             | `useWorktree: true, baseBranch: "<branch>", createNewBranch: false`                                            |
 
-- `worktreeBranch` is ignored unless `createNewBranch` is true. Without it, the
-  new branch is named after the agent.
+- `worktreeBranch` names a new branch. It is rejected when `useWorktree` or
+  `createNewBranch` is explicitly false. Without a name, the new branch uses the agent ID and name.
 - An `origin/` prefix on `baseBranch` is stripped.
 - git checks out a branch in only one worktree at a time. You can't check out
   `main`, or any branch another worktree already has, as an "existing branch".
   Start a new branch from it instead.
-- `createNewBranch` defaults to true only when a `templateId` template itself
-  uses a worktree; otherwise it defaults to false. Pass it explicitly either way.
+- Creating a worktree without a template defaults `createNewBranch` to true.
+  Pass false to check out the existing `baseBranch` itself. An occupied branch
+  returns a 409 naming its holder; create a new branch or archive that holder.
+- With `templateId`, `createNewBranch` follows the template’s worktree setting.
 - With `templateId`, the template's other worktree settings fill in whatever you
   don't pass.
 

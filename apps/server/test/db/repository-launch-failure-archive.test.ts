@@ -223,6 +223,53 @@ it("launches two MCP builders from main into separate repository project worktre
   await expect(
     launch({ worktreeBranch: "ignored", createNewBranch: false })
   ).rejects.toThrow(/worktreeBranch requires/);
+  const sessionHolder = await handlers.launchAgent(first.agentId, {
+    name: "Session holder",
+    prompt: "work",
+    child: false,
+    useWorktree: true,
+    worktreeBranch: "session-topic",
+  });
+  await expect(
+    launch({ createNewBranch: false, baseBranch: "session-topic" })
+  ).rejects.toMatchObject({
+    statusCode: 409,
+    message: expect.stringContaining(sessionHolder.agentId),
+  });
+  const defaultHolder = await launch({
+    createNewBranch: false,
+    baseBranch: undefined,
+  });
+  await expect(
+    launch({ createNewBranch: false, baseBranch: undefined })
+  ).rejects.toMatchObject({
+    statusCode: 409,
+    message: expect.stringContaining(defaultHolder.agentId),
+  });
+  await git(path.join(root, "remote.git"), "branch", "race", "master");
+  const race = await Promise.allSettled([
+    launch({ createNewBranch: false, baseBranch: "race" }),
+    launch({ createNewBranch: false, baseBranch: "race" }),
+  ]);
+  const winner = race.find((result) => result.status === "fulfilled");
+  const loser = race.find((result) => result.status === "rejected");
+  expect(winner).toBeDefined();
+  expect(loser).toMatchObject({
+    reason: {
+      statusCode: 409,
+      message: expect.stringContaining(
+        winner!.status === "fulfilled" ? winner!.value.agentId : "missing"
+      ),
+    },
+  });
+  for (let i = 0; i < 2; i++) {
+    const failed = await launch({
+      createNewBranch: false,
+      baseBranch: "missing",
+    }).catch((error: Error) => error);
+    expect(failed).toBeInstanceOf(Error);
+    expect((failed as Error).message).not.toContain("is held by agent");
+  }
   const held = await launch({ createNewBranch: false });
   await expect(launch({ createNewBranch: false })).rejects.toMatchObject({
     statusCode: 409,
@@ -231,4 +278,16 @@ it("launches two MCP builders from main into separate repository project worktre
   await expect(launch({ createNewBranch: false })).rejects.toThrow(
     /createNewBranch: true/
   );
+  const retries = await Promise.allSettled([
+    launch({ createNewBranch: false }),
+    launch({ createNewBranch: false }),
+  ]);
+  for (const retry of retries)
+    expect(retry).toMatchObject({
+      status: "rejected",
+      reason: {
+        statusCode: 409,
+        message: expect.stringContaining(held.agentId),
+      },
+    });
 });

@@ -2835,6 +2835,36 @@ describe("createMcpHandlers", () => {
       );
     });
 
+    it.each([{ useWorktree: false }, { createNewBranch: false }])(
+      "drops inherited names when overriding the template policy: %j",
+      async (override) => {
+        const { resolveCheckoutIntent } =
+          await import("../src/agents/checkout-intent.js");
+        deps.templateService.getTemplate.mockResolvedValue(
+          templateRecord({
+            useWorktree: true,
+            branchName: "saved-topic",
+            baseBranch: "main",
+          })
+        );
+        deps.agentManager.createAgent.mockImplementation(async (input: any) => {
+          expect(input.worktreeBranch).toBeUndefined();
+          const { checkout } = await resolveCheckoutIntent(input, {
+            id: "agt_override",
+            name: input.name,
+          });
+          expect(checkout?.createNewBranch ?? false).toBe(false);
+          return { id: "agt_override", name: input.name };
+        });
+        await handlers.launchAgent("agt_test1", {
+          name: "Override",
+          prompt: "work",
+          templateId: "tmpl_123",
+          ...override,
+        });
+      }
+    );
+
     it("lets explicit worktree args override the template", async () => {
       deps.templateService.getTemplate.mockResolvedValue(
         templateRecord({

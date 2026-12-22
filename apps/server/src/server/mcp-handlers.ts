@@ -623,7 +623,9 @@ async function handleLaunchAgent(
     input.createNewBranch ??
     (template ? fromTemplate.useWorktree : useWorktree);
   const baseBranch = input.baseBranch ?? fromTemplate.baseBranch;
-  const worktreeBranch = input.worktreeBranch ?? fromTemplate.worktreeBranch;
+  const worktreeBranch =
+    input.worktreeBranch ??
+    (useWorktree && createNewBranch ? fromTemplate.worktreeBranch : undefined);
   if (agentType === "opencode" && !parent.fullAccess) {
     throw new Error(
       "Permission denied: a restricted agent cannot launch full-access OpenCode agents."
