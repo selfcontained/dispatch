@@ -1,6 +1,6 @@
 {
   "name": "@dispatch/runner-conformance",
-  "version": "2.1.10",
+  "version": "2.1.11",
   "license": "MIT",
   "private": true,
   "type": "module",
