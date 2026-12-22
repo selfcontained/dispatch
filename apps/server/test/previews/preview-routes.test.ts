@@ -326,4 +326,50 @@ describe("preview routes", () => {
       ).statusCode
     ).toBe(404);
   });
+  it("trusts only the same-origin Dispatch page that asks for a session", async () => {
+    const { app, session: wake } = await build();
+    const ask = (headers: Record<string, string>) =>
+      app.inject({
+        method: "POST",
+        url: `/api/v1/previews/${ID}/session`,
+        headers: { cookie: session, ...headers },
+      });
+    expect(
+      (
+        await ask({
+          host: "Dispatch.test:6767",
+          origin: "http://dispatch.test:6767",
+        })
+      ).statusCode
+    ).toBe(200);
+    // Another port on the same host (a preview, the app) is never trusted.
+    await ask({
+      host: "dispatch.test:6767",
+      origin: "http://dispatch.test:47001",
+    });
+    await ask({
+      host: "dispatch.test:6767",
+      origin: "https://dispatch.test:6767",
+    });
+    await ask({ host: "dispatch.test:6767" });
+    await ask({ host: "dispatch.test:6767", origin: "null" });
+    expect(wake.mock.calls.map(([, ctx]) => ctx.controllerOrigin)).toEqual([
+      "http://dispatch.test:6767",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    // A top-level open has no framing page to trust.
+    await app.inject({
+      url: `/api/v1/previews/${ID}/open`,
+      headers: {
+        accept: "text/html",
+        cookie: session,
+        host: "dispatch.test:6767",
+        origin: "http://dispatch.test:6767",
+      },
+    });
+    expect(wake.mock.calls.at(-1)![1].controllerOrigin).toBeUndefined();
+  });
 });

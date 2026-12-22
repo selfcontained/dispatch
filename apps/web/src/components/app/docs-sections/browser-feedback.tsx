@@ -1,4 +1,4 @@
-import { Code, CodeBlock, H3, P, Section } from "./primitives";
+import { Code, H3, P, Section } from "./primitives";
 
 export function BrowserFeedbackContent() {
   return (
@@ -39,19 +39,12 @@ export function BrowserFeedbackContent() {
           rendering differences.
         </P>
         <P>
-          Trusted Dispatch dev previews and same-origin pages support
-          screenshots and element picking. Other pages still support pins and
-          boxes. To enable images on a development site you control, install or
-          update{" "}
-          <a href="/dispatch-preview.js" download className="underline">
-            dispatch-preview.js
-          </a>{" "}
-          in its public folder and include the script below in its preview HTML.
-          The specified Dispatch origin can read page text, selectors and images
-          of page regions. Keep this script out of production.
+          Dispatch adds its capture helper to every preview page, so element
+          picking and screenshots need no change to the app. Only the Dispatch
+          page showing the preview can use it. A page whose security policy
+          blocks the helper still supports pins and boxes, and its notes say{" "}
+          <strong>Page blocked capture</strong>.
         </P>
-        <CodeBlock>{`<script src="/dispatch-preview.js"
-  data-dispatch-origin="${window.location.origin}"></script>`}</CodeBlock>
       </Section>
 
       <P>

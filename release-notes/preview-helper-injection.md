@@ -1,0 +1,1 @@
+Markup's element picking and screenshots now work on every live preview. Dispatch adds its capture helper to previewed pages, so apps no longer copy `dispatch-preview.js` in. A page whose security policy blocks the helper still takes pins and boxes, and its notes say "Page blocked capture".

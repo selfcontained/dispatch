@@ -286,6 +286,36 @@ describe("PreviewProxyManager", () => {
     expect(tunnel.calls).toHaveLength(5);
   });
 
+  it("remembers the Dispatch pages that woke a preview, newest last, bounded", async () => {
+    const previews = memoryPreviews();
+    previews.add("prv_ctrl");
+    const { manager } = make({ previews });
+    await manager.ensure(preview("prv_ctrl"), {
+      controllerOrigin: "https://a.test:6767",
+    });
+    await manager.ensure(preview("prv_ctrl"), {
+      controllerOrigin: "javascript:x",
+    });
+    await manager.ensure(preview("prv_ctrl"), {
+      controllerOrigin: "https://a.test/x",
+    });
+    await manager.ensure(preview("prv_ctrl"));
+    expect(manager.controllerOriginsOf("prv_ctrl")).toEqual([
+      "https://a.test:6767",
+    ]);
+    for (let i = 0; i < 10; i++)
+      await manager.ensure(preview("prv_ctrl"), {
+        controllerOrigin: `http://10.0.0.${i}:6767`,
+      });
+    await manager.ensure(preview("prv_ctrl"), {
+      controllerOrigin: "http://10.0.0.3:6767",
+    });
+    const origins = manager.controllerOriginsOf("prv_ctrl");
+    expect(origins).toHaveLength(8);
+    expect(origins.at(-1)).toBe("http://10.0.0.3:6767");
+    expect(origins).not.toContain("https://a.test:6767");
+  });
+
   it("skips quarantined ports and records the port before serving", async () => {
     const previews = memoryPreviews();
     previews.add("prv_ports");

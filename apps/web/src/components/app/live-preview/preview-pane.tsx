@@ -303,7 +303,9 @@ function NoteEditor({
           <p className="text-label-sm text-muted-foreground">
             {screenshotLimit
               ? "Screenshot limit reached"
-              : "Screenshot unavailable"}
+              : draft.captureIssue === "blocked"
+                ? "Page blocked capture"
+                : "Capture failed"}
           </p>
         )
       )}

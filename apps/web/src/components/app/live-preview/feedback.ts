@@ -23,6 +23,8 @@ export type PreviewNote = ImageCalloutRegion & {
   viewport: { width: number; height: number };
   context: Inspection | null;
   screenshot?: Blob;
+  /** Why a new note has no screenshot (UI only, never sent). */
+  captureIssue?: "blocked" | "failed";
 };
 
 export function feedbackText(notes: PreviewNote[], message = "") {
@@ -77,7 +79,7 @@ export function useSendFeedback(
       // Keep completed uploads if a later image, the JSON or the post fails.
       const images = [];
       const evidence = [];
-      for (const { screenshot, ...note } of notes) {
+      for (const { screenshot, captureIssue: _issue, ...note } of notes) {
         if (!screenshot) {
           evidence.push(note);
           continue;

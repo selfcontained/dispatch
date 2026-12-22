@@ -92,6 +92,9 @@ For a deployed site, a staging environment or any other external URL, post a
   and `Referer` from the proxy origin are rewritten to the target; same-target
   `Location` redirects are rewritten back to the proxy origin. Hop-by-hop and
   client-supplied `Forwarded`/`X-Forwarded-*` headers are dropped.
+- **One body rewrite.** HTML document navigations get Dispatch's preview
+  helper tag. No other body is changed. See
+  [Element picking and screenshots](#element-picking-and-screenshots).
 - **No caching or service workers.** Every response is `Cache-Control:
 no-store`, and service worker script requests are refused.
 - **Port quarantine.** A released proxy port is not reused for 24 hours, across
@@ -135,67 +138,63 @@ before sending. Complex CSS, animations, skipped content, and cross-origin
 images may look different or be missing. If rendering fails, the note still
 works without an image.
 
-## Element picking with `/dispatch-preview.js`
+## Element picking and screenshots
 
 Markup pins and boxes work on every preview. Picking an element, with its
-selector, text and role, and attaching screenshots both need the page’s
-cooperation. The preview runs on a separate proxy origin. If you already
-installed an earlier copy of the helper, replace it with the current script
-to enable images. Earlier versions still provide element details.
+selector, text and role, and attaching screenshots use Dispatch's preview
+helper, `dispatch-preview.js`, running inside the previewed page. The preview
+proxy adds it for you. The app needs no change.
 
-To opt in, copy `dispatch-preview.js` (served by Dispatch at
-`/dispatch-preview.js`) into the dev app's public folder and include it in the
-page with the **trusted controller origin**:
+### How the proxy injects the helper
 
-```html
-<script
-  src="/dispatch-preview.js"
-  data-dispatch-origin="https://dispatch.example.com:6767"
-></script>
-```
+- **Which responses.** Only `GET` document navigations (`Sec-Fetch-Mode:
+navigate` to a `document` or `iframe`; on plain-HTTP LAN without Fetch
+  Metadata, an `Accept` naming `text/html`) whose response is `text/html`.
+  Scripts, styles, images, `fetch` calls, `HEAD`, `204`/`304`/`206`, downloads
+  and UTF-16 documents stream through untouched.
+- **Where.** One tag right after `<head>`, or where the head would begin:
+  `<script src="/__dispatch/preview-helper.js" data-dispatch-origin="…">`. The
+  listener serves that path itself, behind the same Host, Fetch Metadata and
+  session checks as the rest of the preview. It is never forwarded to the
+  app, and in a release it serves the build embedded with Dispatch.
+- **Compression and streaming.** For these navigations the proxy asks the app
+  only for encodings it can decode (`gzip`, `deflate`, `br`, `zstd`), decodes
+  them, and sends the document uncompressed and chunked, without its
+  `Content-Length`, `Content-Encoding` or `ETag`. It holds back at most the
+  first 64 KiB while looking for `<head>`. Streamed HTML keeps streaming.
+- **Same path everywhere.** Runners only tunnel bytes. Dispatch parses and
+  rewrites HTTP itself, so local and remote runners behave the same.
 
-The script answers only a top-level parent window whose origin exactly matches
-`data-dispatch-origin`, over a private channel that closes when the page
-navigates. That origin can read page text, selectors and rendered
-regions of the page. Keep the script out of production builds.
+### Who the helper trusts
 
-### Which origin to trust
+The helper answers only a top-level parent window whose origin exactly matches
+one listed in `data-dispatch-origin`, over a private channel that closes when
+the page navigates. That window can read page text, selectors and rendered
+regions of the page.
 
-The trusted controller origin is the origin of the **Dispatch web page the
-user is looking at**, which is the window that frames the preview. Write it
-exactly as the browser serializes it: scheme, host and port, with a default port
-(`:443` for `https`, `:80` for `http`) left out.
+Dispatch fills in that list itself. When the Dispatch page you are looking at
+asks to wake a preview (`POST /api/v1/previews/:id/session`), the request's
+`Origin` is recorded for that preview when it exactly matches the request's
+own scheme and `Host`. Only an authenticated, same-origin Dispatch page
+qualifies. Each alias you open Dispatch by (hostname, LAN IP, `localhost`, a
+Tailscale name) adds its own origin, up to the last eight. These never qualify:
+the proxy origin, other preview ports, the app's own origin and a runner's
+address.
 
-| Dispatch is opened at                                   | `data-dispatch-origin`              |
-| ------------------------------------------------------- | ----------------------------------- |
-| `https://dispatch.example.com:6767/agents/…`            | `https://dispatch.example.com:6767` |
-| `https://dispatch.example.com/` (port 443)              | `https://dispatch.example.com`      |
-| `http://192.168.1.20:6767/` (LAN address)               | `http://192.168.1.20:6767`          |
-| A Dispatch dev stack's UI at `http://192.168.1.2:5173/` | `http://192.168.1.2:5173`           |
+### Pages that ship their own helper
 
-Never trust:
+An app that already includes a copy of `dispatch-preview.js` keeps working.
+The injected helper runs first. When it accepts a connection it stops the
+handshake there, so the page never runs two live helpers. You can remove your
+copy.
 
-- **the proxy origin** (`<Dispatch host>:<proxy port>`): it is the preview
-  itself, and its port changes;
-- **the runner's hostname or IP**: the browser never loads a preview from a
-  remote runner, so a remote runner needs exactly the same origin as a local
-  one;
-- **the app's own origin** (`http://localhost:<port>`), or a wildcard.
+### Pages that block the helper
 
-**Aliases.** Each name Dispatch is reached by (hostname, LAN IP, `localhost`,
-a VPN or Tailscale name) and each scheme is a separate origin. One script tag
-trusts one origin, so add a tag per alias you use:
-
-```html
-<script
-  src="/dispatch-preview.js"
-  data-dispatch-origin="https://dispatch.example.com:6767"
-></script>
-<script
-  src="/dispatch-preview.js"
-  data-dispatch-origin="https://192.168.1.20:6767"
-></script>
-```
+The proxy never edits a page's Content Security Policy. A CSP that allows
+`'self'` scripts runs the helper. A stricter one, such as nonce-only scripts,
+blocks it, and the page otherwise behaves as before. Pins and boxes still
+work, and new notes say **Page blocked capture** instead of attaching an
+image.
 
 ### Dispatch's own web UI in development
 

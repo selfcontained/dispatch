@@ -17,6 +17,11 @@ export type Inspection = {
 };
 
 export const CONNECT = "dispatch:preview-inspect-v1";
+
+/** Trusted controller origins from a helper tag's `data-dispatch-origin`. */
+export function trustedOrigins(attribute: string | null | undefined) {
+  return (attribute ?? "").split(/\s+/).filter(Boolean);
+}
 export const CAPTURE_READY = "dispatch:preview-capture-v1";
 export type CaptureRequest = {
   rect: Rect;
@@ -97,6 +102,10 @@ export function installPreviewInspector(origins: string[]) {
       !origins.includes(event.origin)
     )
       return;
+    // One live helper per page: the first that accepts answers. The proxy
+    // injects the current helper ahead of any copy the app ships itself, so
+    // an app's older or newer copy never sees a handshake it accepted.
+    event.stopImmediatePropagation();
     let rendering = false;
     port.onmessage = async ({ data }) => {
       if (data?.capture && Number.isSafeInteger(data.id)) {

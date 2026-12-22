@@ -428,13 +428,32 @@ it("keeps selected element details when rendering fails", async () => {
     clientHeight: { value: 300 },
   });
   fireEvent.keyDown(layer, { key: "Enter" });
-  await screen.findByText("Screenshot unavailable");
+  await screen.findByText("Capture failed");
   screen.getByText("Place order");
   expect(capture).toHaveBeenCalledWith({
     viewport: { width: 400, height: 300 },
     rect: { x: 20, y: 40, width: 360, height: 220 },
   });
   expect(feedbackApi).not.toHaveBeenCalled();
+});
+
+it("says the page blocked capture when the helper never connected", async () => {
+  const capture = vi.fn();
+  vi.spyOn(inspector, "connectInspector").mockReturnValue({
+    canCapture: false,
+    pick: vi.fn().mockResolvedValue(null),
+    capture,
+    close: vi.fn(),
+  });
+  const { layer } = await setup();
+  Object.defineProperties(layer, {
+    clientWidth: { value: 400 },
+    clientHeight: { value: 300 },
+  });
+  fireEvent.keyDown(layer, { key: "Enter" });
+  await screen.findByText("Page blocked capture");
+  expect(screen.queryByText("Screenshot unavailable")).toBeNull();
+  expect(capture).not.toHaveBeenCalled();
 });
 
 it("keeps the frame mounted, edits and deletes a note and disables sending to a stopped agent", async () => {

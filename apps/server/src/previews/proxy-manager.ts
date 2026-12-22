@@ -23,6 +23,7 @@ import {
 } from "./browser-listener.js";
 import { canonicalHostnames, type PreviewTarget } from "./header-hygiene.js";
 import { headerValues } from "./http1.js";
+import { isControllerOrigin } from "./helper-injection.js";
 import { createPreviewForwarder } from "./preview-forwarder.js";
 import type { PortQuarantineStore, PreviewRecordStore } from "./store.js";
 import { StreamHttpClient, StreamHttpError } from "./stream-http-client.js";
@@ -30,6 +31,9 @@ import type { PreviewAuthResult, PreviewAuthHeaders } from "./session-auth.js";
 
 /** How long the canonical allowed-host set is reused (interfaces can change). */
 const HOSTNAME_CACHE_MS = 5_000;
+
+/** Dispatch page origins remembered per preview (aliases, schemes). */
+const MAX_CONTROLLERS = 8;
 
 /** The runner tunnel, as `runnerDirectory(...).connectPort` provides it. */
 export type PreviewPortConnector = {
@@ -69,6 +73,11 @@ export type PreviewProxyOptions = {
   listenHosts: string[];
   /** Hostnames/IPs browsers may use to reach Dispatch (Host validation). */
   allowedHostnames: () => readonly string[];
+  /**
+   * The current `dispatch-preview.js`, injected into previewed HTML so Markup
+   * works without the app opting in. Omit (or return null) to inject nothing.
+   */
+  helperScript?: () => Buffer | null;
   /** Which `Authorization` values are refused (default: all). */
   refuseAuthorization?: (value: string) => boolean;
   maxListeners?: number;
@@ -139,6 +148,11 @@ type Entry = {
   bound: Promise<Entry>;
   lastUsed: number;
   tombstoneTimer: NodeJS.Timeout | null;
+  /**
+   * Origins of the Dispatch pages that woke this preview, newest last: the
+   * only windows the injected helper answers.
+   */
+  controllers: string[];
 };
 
 function deny(status: number): Denial {
@@ -228,7 +242,17 @@ export class PreviewProxyManager {
    * Bind (or reuse) the preview's listener. Concurrent wakes share one bind;
    * a close during the bind wins and the bind is torn down.
    */
-  async ensure(preview: ProxyPreview): Promise<{ port: number }> {
+  async ensure(
+    preview: ProxyPreview,
+    options: {
+      /**
+       * Origin of the Dispatch page waking the preview, already checked to be
+       * the same origin as the authenticated request. The injected helper
+       * answers only origins recorded here.
+       */
+      controllerOrigin?: string;
+    } = {}
+  ): Promise<{ port: number }> {
     if (this.shuttingDown)
       throw new PreviewProxyError("proxy_unavailable", "Shutting down.");
     const existing = this.entries.get(preview.id);
@@ -237,6 +261,7 @@ export class PreviewProxyManager {
         throw new PreviewProxyError("closed", "Preview is closed.");
       const entry = await existing.bound;
       entry.lastUsed = Date.now();
+      this.trustController(entry, options.controllerOrigin);
       return { port: entry.port };
     }
     let markReady!: () => void;
@@ -256,7 +281,9 @@ export class PreviewProxyManager {
       bound: Promise.resolve(null as never),
       lastUsed: Date.now(),
       tombstoneTimer: null,
+      controllers: [],
     };
+    this.trustController(entry, options.controllerOrigin);
     // The entry is reserved synchronously, before any await, so concurrent
     // cold wakes share this bind instead of each binding a listener.
     entry.bound = (async () => {
@@ -281,6 +308,19 @@ export class PreviewProxyManager {
     return { port: bound.port };
   }
 
+  private trustController(entry: Entry, origin: string | undefined): void {
+    if (!origin || !isControllerOrigin(origin)) return;
+    const index = entry.controllers.indexOf(origin);
+    if (index >= 0) entry.controllers.splice(index, 1);
+    entry.controllers.push(origin);
+    if (entry.controllers.length > MAX_CONTROLLERS) entry.controllers.shift();
+  }
+
+  /** Origins the injected helper answers for a preview (tests, diagnostics). */
+  controllerOriginsOf(previewId: string): readonly string[] {
+    return this.entries.get(previewId)?.controllers ?? [];
+  }
+
   private async bind(entry: Entry): Promise<void> {
     const attempts = this.options.bindAttempts ?? 8;
     await this.options.ports.prune().catch(() => {});
@@ -295,6 +335,12 @@ export class PreviewProxyManager {
           allowedHostnames: () => this.allowedHostnameSet(),
           listenerPort: (): number => listener.port,
           authenticate: (request) => this.authorize(entry, request),
+          helper: this.options.helperScript
+            ? {
+                script: this.options.helperScript,
+                controllerOrigins: () => entry.controllers,
+              }
+            : undefined,
           onError: (error, context) => this.report(error, context),
         }),
         drainTimeoutMs: this.options.drainTimeoutMs,
