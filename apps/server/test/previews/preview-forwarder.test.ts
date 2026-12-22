@@ -190,7 +190,7 @@ it("injects the helper into a gzipped HTML navigation and re-frames it", async (
   const { send, requests } = await htmlStack(
     Buffer.concat([
       Buffer.from(
-        `HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Encoding: gzip\r\nETag: "a"\r\nContent-Security-Policy: script-src 'self'\r\nContent-Length: ${gz.length}\r\n\r\n`
+        `HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Encoding: gzip\r\nETag: "a"\r\nCache-Control: max-age=3600\r\nLast-Modified: Tue, 22 Dec 2026 10:00:00 GMT\r\nContent-Security-Policy: script-src 'self'\r\nContent-Length: ${gz.length}\r\n\r\n`
       ),
       gz,
     ])
@@ -201,7 +201,11 @@ it("injects the helper into a gzipped HTML navigation and re-frames it", async (
   );
   expect(head).toMatch(/^HTTP\/1\.1 200 OK\r\n/);
   expect(head).toContain("Transfer-Encoding: chunked");
-  expect(head).not.toMatch(/content-encoding|content-length|etag/i);
+  expect(head).not.toMatch(
+    /content-encoding|content-length|etag|last-modified|max-age/i
+  );
+  // The tag carries this preview's current origins: never cached.
+  expect(head).toContain("Cache-Control: no-store");
   expect(head).toContain("Content-Security-Policy: script-src 'self'");
   expect(dechunk(raw)).toBe(
     `<!doctype html><html><head>${helperTag(["http://127.0.0.1:6767"])}<title>x</title>`

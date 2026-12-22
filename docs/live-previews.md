@@ -149,9 +149,11 @@ proxy adds it for you. The app needs no change.
 
 - **Which responses.** Only `GET` document navigations (`Sec-Fetch-Mode:
 navigate` to a `document` or `iframe`; on plain-HTTP LAN without Fetch
-  Metadata, an `Accept` naming `text/html`) whose response is `text/html`.
-  Scripts, styles, images, `fetch` calls, `HEAD`, `204`/`304`/`206`, downloads
-  and UTF-16 documents stream through untouched.
+  Metadata, `Upgrade-Insecure-Requests: 1` with `Accept` led by `text/html`)
+  whose response is `text/html`. Scripts, styles, images, `fetch` and htmx or
+  Turbo partial loads, `HEAD`, `204`/`304`/`206`, downloads and UTF-16
+  documents stream through untouched. Rewritten documents are never cached
+  or revalidated: they carry the preview's current trusted origins.
 - **Where.** One tag right after `<head>`, or where the head would begin:
   `<script src="/__dispatch/preview-helper.js" data-dispatch-origin="…">`. The
   listener serves that path itself, behind the same Host, Fetch Metadata and

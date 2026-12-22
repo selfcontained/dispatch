@@ -216,6 +216,8 @@ describe("planInjection", () => {
         ["Content-Encoding", "gzip"],
         ["Content-Length", "10"],
         ["ETag", '"a"'],
+        ["Last-Modified", "Tue, 22 Dec 2026 10:00:00 GMT"],
+        ["Expires", "Wed, 23 Dec 2026 10:00:00 GMT"],
         ["Content-Security-Policy", "script-src 'self'"],
       ])
     ).toEqual([
@@ -261,11 +263,40 @@ describe("isDocumentNavigation", () => {
         ["Sec-Fetch-Dest", "script"],
       ])
     ).toBe(false);
-    // Plain-HTTP LAN: no Fetch Metadata, judge by Accept.
+    // Plain-HTTP LAN: no Fetch Metadata. Only a real navigation qualifies.
+    const lanNav: Array<[string, string]> = [
+      ["Upgrade-Insecure-Requests", "1"],
+      ["Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8"],
+    ];
+    expect(nav("GET", lanNav)).toBe(true);
     expect(
       nav("GET", [["Accept", "text/html,application/xhtml+xml;q=0.9"]])
-    ).toBe(true);
-    expect(nav("GET", [["Accept", "*/*"]])).toBe(false);
+    ).toBe(false);
+    expect(
+      nav("GET", [
+        ["Upgrade-Insecure-Requests", "1"],
+        ["Accept", "*/*"],
+      ])
+    ).toBe(false);
+    // Fragment fetches (Turbo, htmx, XHR) without Fetch Metadata.
+    expect(
+      nav("GET", [
+        [
+          "Accept",
+          "text/vnd.turbo-stream.html, text/html, application/xhtml+xml",
+        ],
+      ])
+    ).toBe(false);
+    expect(
+      nav("GET", [
+        ["Accept", "text/html, */*"],
+        ["HX-Request", "true"],
+      ])
+    ).toBe(false);
+    expect(nav("GET", [...lanNav, ["HX-Request", "true"]])).toBe(false);
+    expect(
+      nav("GET", [...lanNav, ["X-Requested-With", "XMLHttpRequest"]])
+    ).toBe(false);
   });
 
   it("asks upstream only for encodings the rewrite can decode", () => {

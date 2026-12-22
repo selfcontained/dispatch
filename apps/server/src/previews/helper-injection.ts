@@ -80,10 +80,18 @@ export function isDocumentNavigation(
   const dest = getHeader(headers, "sec-fetch-dest")?.toLowerCase();
   if (mode !== undefined || dest !== undefined)
     return mode === "navigate" && (dest === "document" || dest === "iframe");
-  // No Fetch Metadata (plain-HTTP LAN): fall back to what the browser asks for.
-  return headerTokens(headers, "accept").some((token) =>
-    token.toLowerCase().startsWith("text/html")
-  );
+  // No Fetch Metadata (plain-HTTP LAN). Browsers still mark navigations with
+  // `Upgrade-Insecure-Requests` and lead their Accept with `text/html`;
+  // fetch/XHR partial loads (htmx, Turbo, Unpoly) do neither, and their HTML
+  // fragments must never get a script tag.
+  if (getHeader(headers, "upgrade-insecure-requests")?.trim() !== "1")
+    return false;
+  if (
+    getHeader(headers, "x-requested-with") !== undefined ||
+    getHeader(headers, "hx-request") !== undefined
+  )
+    return false;
+  return headerTokens(headers, "accept")[0]?.startsWith("text/html") ?? false;
 }
 
 /**
@@ -157,6 +165,9 @@ export function injectedResponseHeaders(headers: HeaderList): HeaderList {
     "content-md5",
     "digest",
     "accept-ranges",
+    // The tag carries this preview's current origins: never revalidate it.
+    "last-modified",
+    "expires",
   ]);
   return headers.filter(([name]) => !dropped.has(name.toLowerCase()));
 }
