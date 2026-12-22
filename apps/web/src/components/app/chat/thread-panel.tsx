@@ -21,6 +21,11 @@ import {
 import { type ChatUserAttachmentInput } from "@/components/app/chat/chat-attachments";
 import { StopTurnButton } from "./stop-turn-button";
 import { PermissionRequests } from "./permission-requests";
+import { ComposerActivity } from "./turn/composer-activity";
+import {
+  isComposerPlaceholder,
+  usePlaceholderId,
+} from "./turn/composer-activity-context";
 import { ChatComposer } from "@/components/app/chat/chat-composer";
 import {
   BlockView,
@@ -248,7 +253,16 @@ export function ThreadPanel({
   const post = usePostBlock(rootId);
   const { mutateAsync: postAsync } = post;
   const finding = thread.root?.kind === "finding";
-  const replies = thread.replies;
+  const placeholderId = usePlaceholderId();
+  const replies = useMemo(
+    () =>
+      placeholderId
+        ? thread.replies.filter(
+            (reply) => !isComposerPlaceholder(reply, placeholderId)
+          )
+        : thread.replies,
+    [thread.replies, placeholderId]
+  );
   const grouped = useMemo(() => groupReplies(replies, ctx), [ctx, replies]);
   // A finding's latest change is part of its discussion: who settled or
   // reopened it, and when, among the comments at the time it happened.
@@ -363,7 +377,7 @@ export function ThreadPanel({
     }
     return state;
   };
-  const replyCount = thread.replies.length;
+  const replyCount = replies.length;
   const seenRepliesRef = useRef<{ blockId: string; count: number } | null>(
     null
   );
@@ -431,6 +445,7 @@ export function ThreadPanel({
       data-escape-owner={escapeHandledByParent ? undefined : ""}
       role="complementary"
       aria-label={finding ? "Finding" : "Thread"}
+      data-chat-surface=""
       data-testid="chat-thread-panel"
       data-block-id={blockId}
       data-finding-id={findingId ?? undefined}
@@ -614,6 +629,9 @@ export function ThreadPanel({
           // keeping across reloads, and sharing the agent's key would
           // swap drafts with the main composer.
           agentId={null}
+          activity={
+            <ComposerActivity agentId={agentId} threadId={threadBlockId} />
+          }
           onSend={onSend}
           canQueue
           action={

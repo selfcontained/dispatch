@@ -117,7 +117,7 @@ describe("ActivityBlock step list", () => {
     );
     expect(useTurnDetailMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("harness-activity-summary"));
-    expect(useTurnDetailMock).toHaveBeenCalledWith("agt_1", "block-1");
+    expect(useTurnDetailMock).toHaveBeenCalledWith("agt_1", "block-1", true);
     fireEvent.click(
       screen.getByRole("button", { name: /edit example.ts, completed/ })
     );

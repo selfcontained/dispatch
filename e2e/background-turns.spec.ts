@@ -51,14 +51,17 @@ test("a peer turn stays quiet through reload and inspection, while handoffs and 
     to: target.id,
     text: "Check the layout sleep:30000",
   });
-  const inspect = page.getByRole("button", { name: "Inspect background turn" });
+  const activity = page.getByTestId("composer-activity");
+  const inspect = activity.getByRole("button", { name: "More" });
+  const reader = activity.getByRole("region", { name: "Progress output" });
   const scroll = page.getByTestId("chat-scroll");
   const waiting = "Waiting for the requested delay";
   await expect(inspect).toBeVisible({ timeout: 15000 });
   await expect(scroll).not.toContainText(waiting);
   await inspect.click();
-  await expect(scroll).toContainText(waiting);
-  await page.getByRole("button", { name: "Close background turn" }).click();
+  await expect(reader).toContainText(waiting);
+  await expect(scroll).not.toContainText(waiting);
+  await activity.getByRole("button", { name: "Less" }).click();
   await expect(scroll).not.toContainText(waiting);
   await expect(editor).toContainText("Keep my draft");
   // A managed preview: open it without its own card, then hand it off with
@@ -132,10 +135,12 @@ test("a scheduled delivery stays inspectable and its explicit result survives re
     message: "Check the sign-in layout. sleep:15000",
     deliver_at: new Date(Date.now() + 2000).toISOString(),
   });
-  const inspect = page.getByRole("button", { name: "Inspect background turn" });
+  const activity = page.getByTestId("composer-activity");
+  const inspect = activity.getByRole("button", { name: "More" });
+  const reader = activity.getByRole("region", { name: "Progress output" });
   const scroll = page.getByTestId("chat-scroll");
   const progress = "Waiting for the requested delay";
-  await expect(inspect).toContainText("Scheduled message", { timeout: 15000 });
+  await expect(activity).toContainText("Scheduled message", { timeout: 15000 });
   await expect(inspect).toBeInViewport();
   expect(await editorTop()).toBeCloseTo(beforeActivity, 0);
   await expect(scroll).not.toContainText(progress);
@@ -147,19 +152,20 @@ test("a scheduled delivery stays inspectable and its explicit result survives re
   });
   await expect(result).toHaveCount(1);
   await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(inspect).toContainText("Scheduled message");
+  await expect(activity).toContainText("Scheduled message");
   await expect(result).toBeInViewport();
   await testInfo.attach("scheduled desktop", {
     body: await page.screenshot(),
     contentType: "image/png",
   });
   await inspect.click();
-  await expect(scroll).toContainText(progress);
-  await page.getByRole("button", { name: "Close background turn" }).click();
+  await expect(reader).toContainText(progress);
+  await expect(scroll).not.toContainText(progress);
+  await activity.getByRole("button", { name: "Less" }).click();
   await expect(scroll).not.toContainText(progress);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(inspect).toContainText("Scheduled message");
+  await expect(activity).toContainText("Scheduled message");
   await expect(result).toHaveCount(1);
   await expect(scroll).not.toContainText(progress);
   await testInfo.attach("scheduled mobile", {
@@ -168,8 +174,9 @@ test("a scheduled delivery stays inspectable and its explicit result survives re
   });
   const beforeInspection = await inspect.boundingBox();
   await inspect.click();
-  await expect(scroll).toContainText(progress);
-  const close = page.getByRole("button", { name: "Close background turn" });
+  await expect(reader).toContainText(progress);
+  await expect(scroll).not.toContainText(progress);
+  const close = activity.getByRole("button", { name: "Less" });
   // A tap on the activity row must not expand the idle editor or move
   // the close button away from where the reader tapped.
   const composer = page.getByTestId("chat-composer");
@@ -217,7 +224,7 @@ test("a scheduled delivery stays inspectable and its explicit result survives re
     .toBe(true);
   // Check after the exit animation releases the row, not just when the
   // inspect action stops being available.
-  await expect(composer.locator("[data-background-activity]")).toHaveCount(0);
+  await expect(activity).toHaveCount(0);
   await expect(editor).toContainText("Keep this draft");
   expect(await editorTop()).toBeCloseTo(beforeFinish, 0);
   await expect(scroll).not.toContainText("You said:");

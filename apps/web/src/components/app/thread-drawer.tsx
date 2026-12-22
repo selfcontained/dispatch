@@ -25,7 +25,7 @@ import { IconButton } from "@/components/ui/icon-button";
 
 /** These take the thread's place, or sit over it, on their own click. */
 export const THREAD_KEEP_OPEN =
-  '[data-background-work-trigger], [data-testid="toggle-drawer"]';
+  '[data-composer-activity], [data-background-work-trigger], [data-testid="toggle-drawer"]';
 
 export type ThreadDrawerProps = {
   selectedAgentId: string | null;

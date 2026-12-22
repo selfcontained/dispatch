@@ -73,6 +73,7 @@ import {
   useSubmitForm,
   useToggleReaction,
 } from "./use-stream";
+import { useComposerTurn } from "./use-composer-turn";
 import { applyStreamEntry } from "./use-sse";
 
 afterEach(() => {
@@ -2288,5 +2289,63 @@ describe("active turn recovery", () => {
       client.clear();
       vi.useRealTimers();
     }
+  });
+});
+
+describe("a turn outside the loaded feed", () => {
+  const wrapper =
+    (client: QueryClient) =>
+    ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+  const entry = (id: string, text: string, settled = false) =>
+    blockEntry(
+      turnBlock({
+        id,
+        threadId: "closed",
+        streamId: "agt_1",
+        text,
+        turn: { settled },
+      })
+    );
+
+  it("keeps newer streamed output when a late snapshot arrives, without fetching the thread", async () => {
+    const client = seededClient([]);
+    let finish!: () => void;
+    apiMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ entry: entry("live", "Earlier") });
+        })
+    );
+    const { result } = renderHook(
+      () => useComposerTurn("agt_1", "live", true),
+      { wrapper: wrapper(client) }
+    );
+    act(() => applyStreamEntry(client, "agt_1", entry("live", "Latest")));
+    await waitFor(() => expect(result.current?.text).toBe("Latest"));
+    await act(async () => finish());
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(result.current?.text).toBe("Latest");
+    expect(apiMock).toHaveBeenCalledTimes(1);
+    expect(apiMock).toHaveBeenCalledWith("/api/v1/agents/agt_1/turn");
+    act(() => applyStreamEntry(client, "agt_1", entry("live", "Done", true)));
+    await waitFor(() => expect(result.current?.turn?.settled).toBe(true));
+  });
+
+  it("does not show another block or infer completion from an idle agent", async () => {
+    const client = seededClient([]);
+    apiMock.mockResolvedValue({ entry: entry("next", "Other") });
+    const { result, rerender } = renderHook(
+      ({ active }) => useComposerTurn("agt_1", "live", active),
+      { wrapper: wrapper(client), initialProps: { active: true } }
+    );
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(result.current).toBeNull();
+    act(() => applyStreamEntry(client, "agt_1", entry("live", "Working")));
+    await waitFor(() => expect(result.current?.text).toBe("Working"));
+    rerender({ active: false });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(result.current).toBeNull();
   });
 });

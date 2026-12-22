@@ -25,6 +25,7 @@ import { Routes, Route, useParams, useSearchParams } from "react-router-dom";
 
 import { type CenterTab } from "@/lib/store";
 
+import { ComposerActivityProvider } from "./chat/turn/composer-activity-context";
 import { AgentPane, ChatFiltersButton } from "@/components/app/agent-pane";
 import { ChangesTab } from "@/components/app/changes-tab";
 import { SplitDropZones } from "@/components/app/split-drop-zones";
@@ -814,6 +815,10 @@ export function AgentsView({
     </div>
   );
   return (
-    <OpenPreview.Provider value={openPreview}>{view}</OpenPreview.Provider>
+    <OpenPreview.Provider value={openPreview}>
+      <ComposerActivityProvider agent={focusedAgent}>
+        {view}
+      </ComposerActivityProvider>
+    </OpenPreview.Provider>
   );
 }

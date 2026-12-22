@@ -3,6 +3,7 @@ vi.mock("./chat/pending-inputs-button", () => ({
   PendingInputsButton: () => null,
 }));
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import {
   MemoryRouter,
@@ -453,13 +454,18 @@ function mount({
 
 function tree(path: string, props: ViewProps): JSX.Element {
   return (
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/agents/*" element={<AgentsView {...props} />} />
-        <Route path="/agents/:agentId/*" element={<AgentsView {...props} />} />
-      </Routes>
-      <LocationProbe />
-    </MemoryRouter>
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/agents/*" element={<AgentsView {...props} />} />
+          <Route
+            path="/agents/:agentId/*"
+            element={<AgentsView {...props} />}
+          />
+        </Routes>
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>
   );
 }
 
