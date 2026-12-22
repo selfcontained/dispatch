@@ -65,7 +65,7 @@ secret URL parameters.
 
 The build also emits `dispatch-preview.js`, the helper Dispatch's preview
 proxy injects into every previewed HTML page so Markup can pick elements and
-render selected areas with html2canvas. It answers only the exact Dispatch
+render selected areas with html2canvas-pro. It answers only the exact Dispatch
 origins named in its `data-dispatch-origin` attribute. See
 [Live previews](../../docs/live-previews.md#element-picking-and-screenshots)
 for how the proxy derives them.

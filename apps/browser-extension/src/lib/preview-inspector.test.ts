@@ -1,11 +1,17 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from "vitest";
+import { renderPreviewCrop } from "./preview-capture";
 import {
+  CaptureError,
   CONNECT,
+  capture,
   inspect,
   installPreviewInspector,
   trustedOrigins,
 } from "./preview-inspector";
+
+vi.mock("./preview-capture", () => ({ renderPreviewCrop: vi.fn() }));
+vi.mock("./preview-assets", () => ({ warmCaptureAssets: vi.fn() }));
 
 it("omits custom textbox drafts from the element details sent with a crop", () => {
   document.body.innerHTML = `<section>Message
@@ -81,4 +87,26 @@ it("answers a trusted parent once even when the page has its own copy", () => {
     parentSpy.mockRestore();
     topSpy.mockRestore();
   }
+});
+
+it("reports why a capture failed without the page's URLs", async () => {
+  const request = {
+    rect: { x: 0, y: 0, width: 10, height: 10 },
+    viewport: { width: 100, height: 100 },
+  };
+  const render = vi.mocked(renderPreviewCrop);
+  render.mockRejectedValueOnce(
+    new Error('No "color" for https://app.test/orders?token=1 here')
+  );
+  expect(await capture(document, request)).toEqual({
+    image: null,
+    failure: 'render: No "color" for [url] here',
+  });
+  render.mockRejectedValueOnce(
+    new CaptureError("viewport", "Preview selection unavailable")
+  );
+  expect(await capture(document, request)).toEqual({
+    image: null,
+    failure: "viewport: Preview selection unavailable",
+  });
 });

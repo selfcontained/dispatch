@@ -15,7 +15,10 @@ function png(width: number, height: number) {
   return new Blob([header], { type: "image/png" });
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 it("keeps the context inside small viewports and rounds fractional boxes", () => {
   expect(cropRect({ width: 320, height: 180 }, { ...pin, x: 10 })).toEqual({
@@ -30,7 +33,7 @@ it("keeps the context inside small viewports and rounds fractional boxes", () =>
 });
 
 it("re-encodes a bounded crop and puts the ring on the actual tap at the viewport edge", async () => {
-  const capture = vi.fn().mockResolvedValue(png(720, 440));
+  const capture = vi.fn().mockResolvedValue({ image: png(720, 440) });
   const bitmap = { width: 720, height: 440, close: vi.fn() };
   const ctx = {
     drawImage: vi.fn(),
@@ -58,8 +61,8 @@ it("re-encodes a bounded crop and puts the ring on the actual tap at the viewpor
 it("drops unexpected or oversized frame data before decoding", async () => {
   const decode = vi.fn();
   vi.stubGlobal("createImageBitmap", decode);
-  for (const invalid of [
-    null,
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  for (const image of [
     new Blob(["not an image"]),
     new Blob([new Uint8Array(40)], { type: "image/png" }),
     png(0, 0),
@@ -68,8 +71,25 @@ it("drops unexpected or oversized frame data before decoding", async () => {
     png(1080, 660),
   ]) {
     expect(
-      await captureSelection(async () => invalid, viewport, pin)
+      await captureSelection(async () => ({ image }), viewport, pin)
     ).toBeNull();
+    expect(warn).toHaveBeenLastCalledWith(
+      "Markup capture failed (encoding: Unusable image)"
+    );
   }
   expect(decode).not.toHaveBeenCalled();
+});
+
+it("logs why the page returned no image", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const failure = "timeout: No image in 5000ms";
+  expect(
+    await captureSelection(
+      async () => ({ image: null, failure }),
+      viewport,
+      pin
+    )
+  ).toBeNull();
+  expect(warn).toHaveBeenCalledOnce();
+  expect(warn).toHaveBeenCalledWith(`Markup capture failed (${failure})`);
 });

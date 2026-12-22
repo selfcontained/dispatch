@@ -1,4 +1,7 @@
-import type { CaptureRequest } from "@dispatch/browser-extension/src/lib/preview-inspector";
+import type {
+  CaptureRequest,
+  CaptureResult,
+} from "@dispatch/browser-extension/src/lib/preview-inspector";
 import type { Point, Rect } from "./inspect";
 
 type Viewport = CaptureRequest["viewport"];
@@ -83,17 +86,28 @@ async function encodeCrop(png: Blob, rect: Rect, pin?: Point) {
 }
 
 export async function captureSelection(
-  capture: (request: CaptureRequest) => Promise<Blob | null>,
+  capture: (request: CaptureRequest) => Promise<CaptureResult>,
   viewport: Viewport,
   selection: Rect
 ) {
   const rect = cropRect(viewport, selection);
+  let failure: string | undefined;
   try {
-    const png = await capture({ rect, viewport });
-    if (!png) return null;
-    return await encodeCrop(png, rect, selection.width ? undefined : selection);
+    const result = await capture({ rect, viewport });
+    failure = result.failure;
+    if (result.image) {
+      failure = "encoding: Unusable image";
+      const image = await encodeCrop(
+        result.image,
+        rect,
+        selection.width ? undefined : selection
+      );
+      if (image) return image;
+    }
   } catch {
     // A rejected render or unavailable decoder must never block a note.
-    return null;
   }
+  // The note only says "Capture failed", so leave the reason here.
+  console.warn(`Markup capture failed (${failure ?? "unknown"})`);
+  return null;
 }

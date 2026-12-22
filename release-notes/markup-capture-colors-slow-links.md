@@ -1,0 +1,1 @@
+Markup screenshots now work on pages that use modern CSS colors such as `color-mix()` and `oklch()`, which failed with "Capture failed". They also hold up on slow remote connections: a capture reuses the styles and images the page already loaded instead of downloading them again. When a capture still fails, the browser console says why.

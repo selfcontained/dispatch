@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
   CAPTURE_READY,
+  CAPTURE_TIMEOUT_MS,
   CONNECT,
 } from "@dispatch/browser-extension/src/lib/preview-inspector";
 import { connectInspector } from "./inspect";
@@ -61,7 +62,7 @@ it("keeps inspection and image replies separate and ignores stale responses", as
     id: 2,
     result: { url: origin + "/cart", scroll: { x: 0, y: 10 } },
   });
-  expect(await image).toBe(blob);
+  expect((await image).image).toBe(blob);
   expect(await detail).toMatchObject({ url: "/cart" });
   inspector.close();
 });
@@ -70,7 +71,7 @@ it("does not ask missing or older inspectors for images", async () => {
   const { inspector, send, receive } = setup();
   expect(inspector.canCapture).toBe(false);
   receive("ready");
-  expect(await inspector.capture(request)).toBeNull();
+  expect((await inspector.capture(request)).image).toBeNull();
   expect(send).not.toHaveBeenCalled();
   inspector.close();
 });
@@ -81,13 +82,13 @@ it("bounds waiting and drops replies on navigation", async () => {
   receive("ready");
   receive(CAPTURE_READY);
   const lost = inspector.capture(request);
-  await vi.advanceTimersByTimeAsync(3000);
-  expect(await lost).toBeNull();
+  await vi.advanceTimersByTimeAsync(CAPTURE_TIMEOUT_MS + 1000);
+  expect(await lost).toEqual({ image: null, failure: "timeout: No reply" });
   const invalid = inspector.capture(request);
-  receive({ id: 2, image: { fileId: 12 } });
-  expect(await invalid).toBeNull();
+  receive({ id: 2, image: { fileId: 12 }, failure: "x".repeat(500) });
+  expect(await invalid).toEqual({ image: null, failure: "x".repeat(200) });
   const pending = inspector.capture(request);
   inspector.close();
-  expect(await pending).toBeNull();
+  expect((await pending).image).toBeNull();
   expect(vi.getTimerCount()).toBe(0);
 });

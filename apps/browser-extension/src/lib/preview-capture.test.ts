@@ -1,9 +1,13 @@
 // @vitest-environment happy-dom
-import html2canvas from "html2canvas";
+import html2canvas from "html2canvas-pro";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { renderPreviewCrop } from "./preview-capture";
 
-vi.mock("html2canvas", () => ({ default: vi.fn() }));
+// Needs a real browser: see e2e/browser-extension-preview-capture.spec.ts.
+vi.mock("./preview-assets", () => ({
+  captureAssets: () => ({ skips: () => false, addFonts: async () => {} }),
+}));
+vi.mock("html2canvas-pro", () => ({ default: vi.fn() }));
 
 const viewport = { width: 1000, height: 800 };
 const rect = { x: 120, y: 30, width: 350, height: 200 };
@@ -86,15 +90,4 @@ it("excludes nested frames and opted-out elements, and hides sensitive fields on
     expect((field as HTMLElement).style.visibility).toBe("hidden");
   expect(label.hasAttribute("style")).toBe(false);
   expect(clone.head.textContent).toContain("animation: none");
-});
-
-it("restores the live page's image styles when rendering fails", async () => {
-  render.mockImplementationOnce(async () => {
-    expect(document.head.textContent).toContain("display: inline");
-    throw new Error("render failed");
-  });
-  await expect(renderPreviewCrop(document, rect, viewport)).rejects.toThrow(
-    "render failed"
-  );
-  expect(document.head.textContent).not.toContain("display: inline");
 });
