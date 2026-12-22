@@ -198,12 +198,6 @@ function Strip({
         </div>
       ) : (
         <div className="relative">
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-x-0 top-0 h-3 overflow-hidden rounded-t-lg"
-          >
-            <div className="dispatch-activity-sweep relative" />
-          </div>
           <ComposerDefrag
             seed={block.id}
             trace={trace}
@@ -273,6 +267,17 @@ function Strip({
               </span>
             </RowButton>
           )}
+        </div>
+      )}
+      {!turn.settled && (
+        // Anchored to the strip, the composer frame's first child, and pulled
+        // out by the frame's 1px border so the sweep runs on that border,
+        // clipped to its rounded corners, above the reader when it is open.
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -inset-x-px -top-px h-3 overflow-hidden rounded-t-lg"
+        >
+          <div className="dispatch-activity-sweep relative" />
         </div>
       )}
     </div>
