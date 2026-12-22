@@ -63,13 +63,15 @@
     animation-play-state: paused;
   }
 }
+/* Percentages of the 52%-wide streak: at each turn its brightest middle
+   runs just past the corner, so the sweep crosses the whole edge. */
 @keyframes dispatch-activity-glide {
   0%,
   100% {
-    transform: translateX(-34%);
+    transform: translateX(-55%);
   }
   50% {
-    transform: translateX(126%);
+    transform: translateX(150%);
   }
 }
 @keyframes dispatch-activity-fade {
