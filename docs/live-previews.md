@@ -197,12 +197,3 @@ The proxy never edits a page's Content Security Policy. A CSP that allows
 blocks it, and the page otherwise behaves as before. Pins and boxes still
 work, and new notes say **Page blocked capture** instead of attaching an
 image.
-
-### Dispatch's own web UI in development
-
-Dispatch's Vite app installs the same inspector in development only, from
-`VITE_DISPATCH_PREVIEW_ORIGINS` (comma-separated). `bin/dispatch-dev` sets it to
-`http://<web host>:<DISPATCH_PORT>`, `http://localhost:<DISPATCH_PORT>` and
-`http://127.0.0.1:<DISPATCH_PORT>`; set `DISPATCH_PREVIEW_ORIGINS` to replace
-that list, for example with an `https` controller origin, or to an empty value
-to turn off element picking and screenshots.

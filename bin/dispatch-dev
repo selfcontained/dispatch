@@ -622,14 +622,9 @@ cmd_up() {
 
   (
     cd "${cwd}/apps/web"
-    # Allow the local Dispatch UI to inspect this dev preview across ports.
-    # Pin exact parent origins. A custom deployment can override or clear them.
-    local parent_port="${DISPATCH_PORT:-6767}"
-    local parents="http://$web_host:$parent_port,http://localhost:$parent_port,http://127.0.0.1:$parent_port"
     # Tell Vite's proxy where the API server is
     env \
       DISPATCH_PORT="$DEV_API_PORT" \
-      VITE_DISPATCH_PREVIEW_ORIGINS="${DISPATCH_PREVIEW_ORIGINS-$parents}" \
       DISPATCH_VITE_CACHE_DIR="$vite_cache_dir" \
       pnpm exec vite --port "$DEV_VITE_PORT" --host "$DEV_BIND_HOST" \
         >> "$(log_dir)/vite.log" 2>&1 &
