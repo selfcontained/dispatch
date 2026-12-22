@@ -1629,7 +1629,7 @@ export function ChatPane({
           </div>
           <div
             className={cn(
-              "relative min-w-0 max-w-full shrink-0 overflow-hidden has-[[data-composer-reader]]:overflow-visible has-[[data-composer-reader]]:z-sticky border-t border-foreground/tint-strong bg-background px-3 pt-2 md:px-4 md:pt-3",
+              "relative min-w-0 max-w-full shrink-0 overflow-hidden has-[[data-composer-reader]]:flex has-[[data-composer-reader]]:min-h-0 has-[[data-composer-reader]]:shrink has-[[data-composer-reader]]:flex-col has-[[data-composer-reader]]:overflow-y-auto border-t border-foreground/tint-strong bg-background px-3 pt-2 md:px-4 md:pt-3",
               isMobile ? "pb-2" : "pb-3"
             )}
           >

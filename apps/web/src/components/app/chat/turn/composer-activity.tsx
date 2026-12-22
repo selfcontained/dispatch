@@ -119,7 +119,7 @@ function Strip({
       data-testid="composer-activity"
       data-composer-activity=""
       data-turn-id={block.id}
-      className="relative rounded-t-lg border-b border-border-subtle bg-card px-2 pb-1 pt-2 font-terminal text-body-sm has-[[data-composer-reader]]:rounded-t-none md:px-3 md:pb-1.5"
+      className="relative flex min-h-0 flex-col [&>:not([data-composer-reader])]:shrink-0 rounded-t-lg border-b border-border-subtle bg-card px-2 pb-1 pt-2 font-terminal text-body-sm has-[[data-composer-reader]]:rounded-t-none md:px-3 md:pb-1.5"
       onClickCapture={(event) => {
         // A button embedded in streamed markdown must never send a draft.
         if ((event.target as Element).closest("button")?.type === "submit")
@@ -197,7 +197,7 @@ function Strip({
           )}
         </div>
       ) : (
-        <>
+        <div className="relative">
           <div
             aria-hidden
             className="pointer-events-none absolute inset-x-0 top-0 h-3 overflow-hidden rounded-t-lg"
@@ -273,7 +273,7 @@ function Strip({
               </span>
             </RowButton>
           )}
-        </>
+        </div>
       )}
     </div>
   );
