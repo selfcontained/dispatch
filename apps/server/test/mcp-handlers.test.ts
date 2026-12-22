@@ -1241,6 +1241,36 @@ describe("createMcpHandlers", () => {
           }
         );
       });
+      it.each([undefined, "proj_parent"])(
+        "keeps untemplated folder launches shared (projectId=%s)",
+        async (projectId) => {
+          const { resolveCheckoutIntent } =
+            await import("../src/agents/checkout-intent.js");
+          deps.agentManager.createAgent.mockImplementation(
+            async (input: any) => {
+              expect(input).toMatchObject({
+                useWorktree: false,
+                createNewBranch: false,
+              });
+              const { checkout } = await resolveCheckoutIntent(input, {
+                id: "agt_folder",
+                name: input.name,
+              });
+              expect(checkout).toBeNull();
+              return { id: "agt_folder", name: input.name };
+            }
+          );
+          await handlers.launchAgent("agt_test1", {
+            name: "Folder builder",
+            prompt: "work",
+            child: false,
+            ...(projectId && { projectId }),
+          });
+          const input = deps.agentManager.createAgent.mock.lastCall![0];
+          expect(input.cwd).toBe(projectId ? "" : "/repo");
+          expect(input.worktreeBranch).toBeUndefined();
+        }
+      );
       it.each(["local", "runner-test"])(
         "launches into a project on %s as the UI's create route does",
         async (runner) => {
