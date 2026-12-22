@@ -52,7 +52,8 @@ export async function renderPreviewCrop(
     view.devicePixelRatio,
     1600 / Math.max(width, height)
   );
-  const assets = captureAssets(doc, rect, scale);
+  const assets = await captureAssets(doc, rect, scale);
+  signal?.throwIfAborted();
   let container: HTMLIFrameElement | undefined;
   const cleanup = () => container?.remove();
   signal?.addEventListener("abort", cleanup, { once: true });

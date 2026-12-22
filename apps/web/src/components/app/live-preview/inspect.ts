@@ -132,7 +132,9 @@ export function connectInspector(
           pending.delete(key);
           resolve({
             image: data?.image instanceof Blob ? data.image : null,
-            failure: bounded(data?.failure, 200) || "closed",
+            // An older helper gives no reason. No reply means the page left.
+            failure:
+              bounded(data?.failure, 200) || (data ? "unknown" : "closed"),
           });
         });
         port1.postMessage({ id: key, capture: request });

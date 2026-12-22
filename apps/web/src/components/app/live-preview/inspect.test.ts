@@ -87,8 +87,11 @@ it("bounds waiting and drops replies on navigation", async () => {
   const invalid = inspector.capture(request);
   receive({ id: 2, image: { fileId: 12 }, failure: "x".repeat(500) });
   expect(await invalid).toEqual({ image: null, failure: "x".repeat(200) });
+  const older = inspector.capture(request);
+  receive({ id: 3, image: null });
+  expect(await older).toEqual({ image: null, failure: "unknown" });
   const pending = inspector.capture(request);
   inspector.close();
-  expect((await pending).image).toBeNull();
+  expect(await pending).toEqual({ image: null, failure: "closed" });
   expect(vi.getTimerCount()).toBe(0);
 });

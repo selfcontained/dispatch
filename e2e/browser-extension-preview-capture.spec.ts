@@ -72,7 +72,14 @@ test("the packaged preview helper masks private controls and custom editors", as
         <test-editor contenteditable>draft</test-editor>
         <test-editor role="textbox">private</test-editor>
         <test-editor style="background:none">private</test-editor>
+        <div contenteditable style="background:none"><test-card></test-card></div>
         <script>
+          customElements.define("test-card", class extends HTMLElement {
+            connectedCallback() {
+              this.attachShadow({mode:"open"}).innerHTML =
+                '<span style="display:block;height:20px;background:red;visibility:visible!important">private</span>';
+            }
+          });
           customElements.define("test-editor", class extends HTMLElement {
             connectedCallback() {
               this.attachShadow({mode:"open"}).innerHTML =
@@ -167,45 +174,12 @@ test("captures modern CSS colors inside and outside the selection", async ({
   }
 });
 
-test("captures without downloading the page's assets again", async ({
-  page,
-  baseURL,
-}) => {
-  const counts = { css: 0, image: 0 };
-  await page.route("**/capture-asset.css", (route) => {
-    counts.css++;
-    // Only the page's own load is answered: a second one would hang.
-    if (counts.css === 1)
-      return route.fulfill({
-        contentType: "text/css",
-        headers: { "cache-control": "no-store" },
-        body: "body { margin: 0 } .box { height: 60px; background: lime }",
-      });
-  });
-  await page.route("**/capture-asset.svg", (route) => {
-    counts.image++;
-    if (counts.image === 1)
-      return route.fulfill({
-        contentType: "image/svg+xml",
-        headers: { "cache-control": "no-store" },
-        body: `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="60"><rect width="240" height="60" fill="blue"/></svg>`,
-      });
-  });
-  await page.route("**/capture-pending.svg", () => {});
-  const { capture, frame } = await openPreview(
-    page,
-    baseURL,
-    `<link rel="stylesheet" href="/capture-asset.css">
-     <div class="box"></div>
-     <img src="/capture-asset.svg" style="display:block">`
-  );
-  // An image the page itself is still waiting for must not hold it up.
-  await frame.evaluate(() => {
-    const image = new Image();
-    image.src = "/capture-pending.svg";
-    document.body.append(image);
-  });
-  const colors = await capture.evaluate(async (take) => {
+/** Take a capture and read its colors at these preview coordinates. */
+function captureColors(
+  capture: Awaited<ReturnType<typeof openPreview>>["capture"],
+  points: Array<[x: number, y: number]>
+) {
+  return capture.evaluate(async (take, at) => {
     const { image: png, failure } = await take();
     if (!png) throw new Error(failure);
     const image = await createImageBitmap(png);
@@ -215,15 +189,180 @@ test("captures without downloading the page's assets again", async ({
     const ctx = canvas.getContext("2d")!;
     ctx.drawImage(image, 0, 0);
     const scale = image.height / 180;
-    return [30, 90].map((y) => [
-      ...ctx.getImageData(20, y * scale, 1, 1).data.slice(0, 3),
-    ]);
+    return at.map(([x, y]) =>
+      [...ctx.getImageData(x * scale, y * scale, 1, 1).data.slice(0, 3)].join()
+    );
+  }, points);
+}
+
+const red = "255,0,0";
+const lime = "0,255,0";
+const blue = "0,0,255";
+
+// One glyph, "A": a solid square as big as the font size.
+const blockFont = Buffer.from(
+  "AAEAAAAKAIAAAwAgT1MvMkUhRcUAAAEoAAAAYGNtYXAADACUAAABkAAAADRnbHlmA24F4AAAAcwAAAAaaGVhZDGgthoAAACsAAAANmhoZWEHCgMiAAAA5AAAACRobXR4A+gAAAAAAYgAAAAGbG9jYQANAAAAAAHEAAAABm1heHAABAAGAAABCAAAACBuYW1lAIdKyAAAAegAAAA8cG9zdAADAAAAAAIkAAAAIAABAAAAAQAAmgX8oV8PPPUAAwPoAAAAAOdQuXEAAAAA51C5cQAA/zgD6AMgAAAAAwACAAAAAAAAAAEAAAMg/zgAAAPoAAAAAAPoAAEAAAAAAAAAAAAAAAAAAAABAAEAAAACAAQAAQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwPoAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAPz8/PwAAAEEAQQMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAAD6AAAAAAAAAAAAAIAAAADAAAAFAADAAEAAAAUAAQAIAAAAAQABAABAAAAQf//AAAAQf///8AAAQAAAAAAAAAAAA0AAAABAAD/OAPoAyAAAwAAFREhEQPoyAPo/BgAAAAAAAAEADYAAQAAAAAAAQABAAAAAQAAAAAAAgABAAEAAwABBAkAAQACAAIAAwABBAkAAgACAARCUgBCAFIAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+  "base64"
+);
+
+test("captures without downloading the page's assets again", async ({
+  page,
+  baseURL,
+}) => {
+  const counts: Record<string, number> = {};
+  // Later requests hang, so a capture that needs one can't look right.
+  const serve = async (
+    name: string,
+    contentType: string,
+    body: string | Buffer,
+    answers = 1
+  ) => {
+    counts[name] = 0;
+    await page.route(`**/capture-assets/${name}`, (route) => {
+      if (++counts[name] <= answers)
+        return route.fulfill({
+          contentType,
+          headers: { "cache-control": "no-store" },
+          body,
+        });
+    });
+  };
+  const svg = (fill: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="30"><rect width="240" height="30" fill="${fill}"/></svg>`;
+  await serve(
+    "page.css",
+    "text/css",
+    `@import url("nested/font.css");
+     body { margin: 0 } div { height: 30px } img { display: block; height: 30px }
+     .box { background: lime }`
+  );
+  await serve(
+    "nested/font.css",
+    "text/css",
+    `@font-face { font-family: Block; src: url("block.ttf") }
+     .text { font: 30px/30px Block; color: blue }`
+  );
+  // The page loads the font, then Markup fetches its bytes once.
+  await serve("nested/block.ttf", "font/ttf", blockFont, 2);
+  await serve("icon.svg", "image/svg+xml", svg("red"));
+  await serve("photo.svg", "image/svg+xml", svg("blue"));
+  await page.route("**/capture-assets/pending.svg", () => {});
+  const { capture, frame } = await openPreview(
+    page,
+    baseURL,
+    `<link rel="stylesheet" href="/capture-assets/page.css">
+     <div class="box"></div>
+     <div class="text">AAAA</div>
+     <x-icon></x-icon>
+     <img src="/capture-assets/photo.svg">
+     <script>
+       customElements.define("x-icon", class extends HTMLElement {
+         connectedCallback() {
+           this.attachShadow({ mode: "open" }).innerHTML =
+             '<img style="display:block" src="/capture-assets/icon.svg">';
+         }
+       });
+     </script>`
+  );
+  // An image the page itself is still waiting for must not hold it up.
+  await frame.evaluate(() => {
+    const image = new Image();
+    image.src = "/capture-assets/pending.svg";
+    document.body.append(image);
   });
-  expect(colors).toEqual([
-    [0, 255, 0],
-    [0, 0, 255],
-  ]);
-  expect(counts.css).toBe(1);
+  for (let i = 0; i < 2; i++)
+    expect(
+      await captureColors(capture, [
+        [20, 15],
+        // Corners of the glyph: any other font leaves them white.
+        [2, 32],
+        [118, 58],
+        [20, 75],
+        [20, 105],
+      ])
+    ).toEqual([lime, blue, blue, red, blue]);
+  expect(counts).toMatchObject({
+    "page.css": 1,
+    "nested/font.css": 1,
+    "nested/block.ttf": 2,
+  });
+  // Cloning an image starts a request before its pixels can be swapped in.
+  // It is dropped unanswered, so what counts is that both images painted.
+});
+
+test("keeps var() shorthands that browsers can't serialize", async ({
+  page,
+  baseURL,
+}) => {
+  let loads = 0;
+  await page.route("**/capture-shorthand.css", (route) => {
+    // The page's own load, then the source text Markup fetches once.
+    if (++loads <= 2)
+      return route.fulfill({
+        contentType: "text/css",
+        headers: { "cache-control": "no-store" },
+        body: `:root { --fill: lime } body { margin: 0 }
+          .linked { height: 60px; background: var(--fill); background-repeat: no-repeat }`,
+      });
+  });
+  const { capture } = await openPreview(
+    page,
+    baseURL,
+    `<link rel="stylesheet" href="/capture-shorthand.css">
+     <style>.inline { height: 60px; background: var(--fill); background-repeat: no-repeat }</style>
+     <div class="linked"></div><div class="inline"></div>`
+  );
+  for (let i = 0; i < 2; i++)
+    expect(
+      await captureColors(capture, [
+        [20, 30],
+        [20, 90],
+      ])
+    ).toEqual([lime, lime]);
+  expect(loads).toBe(2);
+});
+
+test("keeps cross-origin styles and their place in the cascade", async ({
+  page,
+  baseURL,
+}) => {
+  await page.route("**/capture-theme.css", (route) =>
+    route.fulfill({
+      contentType: "text/css",
+      body: ".early, .late, .imported { background: lime }",
+    })
+  );
+  const theme = new URL("/capture-theme.css", baseURL);
+  theme.hostname = "localhost";
+  const box = (name: string) => `<div class="${name}"></div>`;
+  const colors = async (head: string) => {
+    const { capture } = await openPreview(
+      page,
+      baseURL,
+      `<style>body { margin: 0 } div { height: 60px }</style>
+       ${head}${box("early")}${box("late")}${box("imported")}`
+    );
+    return captureColors(capture, [
+      [20, 30],
+      [20, 90],
+      [20, 150],
+    ]);
+  };
+  const before = "<style>.early { background: red }</style>";
+  const after = "<style>.late { background: blue }</style>";
+  expect(
+    await colors(`${before}<link rel="stylesheet" href="${theme}">${after}`)
+  ).toEqual([lime, blue, lime]);
+  await page.unrouteAll();
+  await page.route("**/capture-theme.css", (route) =>
+    route.fulfill({
+      contentType: "text/css",
+      body: ".early, .late, .imported { background: lime }",
+    })
+  );
+  expect(
+    await colors(`${before}<style>@import url("${theme}");</style>${after}`)
+  ).toEqual([lime, blue, lime]);
 });
 
 test("each stalled capture says why and removes its own frame at the deadline", async ({

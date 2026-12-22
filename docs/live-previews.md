@@ -139,13 +139,15 @@ images may look different or be missing.
 
 Rendering reuses the styles and images the page already loaded, so a slow link
 does not download them again. Fonts are fetched once, when Markup opens; text
-uses a fallback font if they take too long. CSS background images and
-cross-origin stylesheets still load again.
+uses a fallback font if they take too long. A stylesheet is also fetched once
+then if the browser can't report its rules in full, which happens with some
+`var()` shorthands. CSS background images, styles in shadow roots, and
+cross-origin stylesheets with any that come before them still load again.
 
 If rendering fails or takes over five seconds, the note still works without an
 image. The Dispatch tab's browser console then shows `Markup capture failed`
 with the reason: `render`, `timeout`, `viewport`, `encoding`, `blocked`,
-`busy` or `closed`.
+`busy`, `closed`, or `unknown` from an older helper.
 
 ## Element picking and screenshots
 
