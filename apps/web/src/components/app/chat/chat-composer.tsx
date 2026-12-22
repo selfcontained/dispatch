@@ -1390,7 +1390,7 @@ export function ChatComposer({
         />
       ) : null}
       <form
-        className="chat-composer flex flex-col gap-2"
+        className="chat-composer flex min-h-0 flex-col gap-2 has-[[data-composer-reader]]:shrink-0"
         onSubmit={(event) => {
           event.preventDefault();
           submit();
@@ -1410,7 +1410,7 @@ export function ChatComposer({
       >
         <div
           className={cn(
-            "rounded-lg border bg-card/soft transition-colors has-[[data-composer-reader]]:rounded-t-none",
+            "rounded-lg border bg-card/soft transition-colors has-[[data-composer-reader]]:flex has-[[data-composer-reader]]:min-h-0 has-[[data-composer-reader]]:flex-col",
             disabled
               ? "border-border opacity-70"
               : draggingFiles
@@ -1469,7 +1469,7 @@ export function ChatComposer({
               ))}
             </div>
           ) : null}
-          <div className="relative">
+          <div className="relative shrink-0">
             {mentionOpen ? (
               <MentionPicker
                 silent={mentionQuery?.silent}

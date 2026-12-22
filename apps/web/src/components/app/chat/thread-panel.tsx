@@ -613,7 +613,7 @@ export function ThreadPanel({
           </>
         ) : null}
       </div>
-      <div className="shrink-0 border-t border-foreground/tint-strong bg-background px-4 pb-3 pt-3">
+      <div className="shrink-0 border-t border-foreground/tint-strong bg-background px-4 pb-3 pt-3 has-[[data-composer-reader]]:flex has-[[data-composer-reader]]:min-h-0 has-[[data-composer-reader]]:shrink has-[[data-composer-reader]]:flex-col has-[[data-composer-reader]]:overflow-y-auto">
         {error || stopError ? (
           <div
             role="alert"
