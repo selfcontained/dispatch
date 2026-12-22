@@ -188,6 +188,14 @@ export async function resolveCheckoutIntent(
     ? assertSafeRefName(input.worktreeBranch, "worktreeBranch")
     : undefined;
 
+  if (
+    requestedBranch &&
+    (input.createNewBranch === false || input.useWorktree === false)
+  )
+    throw new CheckoutIntentError(
+      "worktreeBranch requires a new branch in a worktree. Set useWorktree and createNewBranch to true, or omit worktreeBranch."
+    );
+
   const useWorktree = input.useWorktree !== false;
   const base =
     requestedBase ?? (useWorktree ? await defaultBranch?.() : undefined);

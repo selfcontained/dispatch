@@ -1730,9 +1730,9 @@ describe("AgentManager", () => {
               source: {
                 repository: "https://example.test/test/manager",
                 checkout: {
-                  kind: "branch",
-                  branch: "develop",
-                  allowDefault: true,
+                  kind: "new",
+                  branch: expect.stringMatching(new RegExp(`^${created.id}/`)),
+                  base: "develop",
                 },
               },
             }),
@@ -1802,18 +1802,18 @@ describe("AgentManager", () => {
       };
       for (const [refs, checkout] of [
         [
-          { baseBranch: "origin/feature/x" },
+          { baseBranch: "origin/feature/x", createNewBranch: false },
           { kind: "branch", branch: "feature/x", allowDefault: true },
         ],
         [
-          { baseBranch: "origin/feature/x", worktreeBranch: "ignored" },
-          { kind: "branch", branch: "feature/x", allowDefault: true },
+          { baseBranch: "origin/feature/x", worktreeBranch: "topic" },
+          { kind: "new", branch: "topic", base: "feature/x" },
         ],
         [
-          { baseBranch: "main" },
+          { baseBranch: "main", createNewBranch: false },
           { kind: "branch", branch: "main", allowDefault: true },
         ],
-        [{}, { kind: "default" }],
+        [{ createNewBranch: false }, { kind: "default" }],
         [
           {
             createNewBranch: true,
@@ -3139,7 +3139,7 @@ describe("AgentManager", () => {
           baseBranch: "  origin/feature/x  ",
           useWorktree: true,
           createNewBranch,
-          worktreeBranch: "origin/explicit-name",
+          ...(createNewBranch && { worktreeBranch: "origin/explicit-name" }),
         });
         expect(agent.baseBranch).toBe("feature/x");
         expect(agent.worktreeBranch).toBe(

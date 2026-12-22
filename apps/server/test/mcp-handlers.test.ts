@@ -1241,6 +1241,36 @@ describe("createMcpHandlers", () => {
           }
         );
       });
+      it.each([undefined, "proj_parent"])(
+        "keeps untemplated folder launches shared (projectId=%s)",
+        async (projectId) => {
+          const { resolveCheckoutIntent } =
+            await import("../src/agents/checkout-intent.js");
+          deps.agentManager.createAgent.mockImplementation(
+            async (input: any) => {
+              expect(input).toMatchObject({
+                useWorktree: false,
+                createNewBranch: false,
+              });
+              const { checkout } = await resolveCheckoutIntent(input, {
+                id: "agt_folder",
+                name: input.name,
+              });
+              expect(checkout).toBeNull();
+              return { id: "agt_folder", name: input.name };
+            }
+          );
+          await handlers.launchAgent("agt_test1", {
+            name: "Folder builder",
+            prompt: "work",
+            child: false,
+            ...(projectId && { projectId }),
+          });
+          const input = deps.agentManager.createAgent.mock.lastCall![0];
+          expect(input.cwd).toBe(projectId ? "" : "/repo");
+          expect(input.worktreeBranch).toBeUndefined();
+        }
+      );
       it.each(["local", "runner-test"])(
         "launches into a project on %s as the UI's create route does",
         async (runner) => {
@@ -1277,6 +1307,33 @@ describe("createMcpHandlers", () => {
           expect(input.launcherFolder).toBeUndefined();
         }
       );
+      it("gives two independent repository project launches unique new checkouts by default", async () => {
+        const { resolveCheckoutIntent, toRunnerCheckout } =
+          await import("../src/agents/checkout-intent.js");
+        const checkouts: unknown[] = [];
+        deps.agentManager.createAgent.mockImplementation(async (input: any) => {
+          const id = `agt_launch${checkouts.length}`;
+          const { checkout } = await resolveCheckoutIntent(input, {
+            id,
+            name: input.name,
+          });
+          expect(checkout?.createNewBranch).toBe(true);
+          checkouts.push(toRunnerCheckout(checkout!));
+          return { id, name: input.name };
+        });
+        for (let i = 0; i < 2; i++)
+          await handlers.launchAgent("agt_test1", {
+            name: "Builder",
+            prompt: "work",
+            projectId: "proj_repo",
+            child: false,
+            baseBranch: "main",
+          });
+        expect(checkouts).toEqual([
+          { kind: "new", branch: "agt_launch0/builder", base: "main" },
+          { kind: "new", branch: "agt_launch1/builder", base: "main" },
+        ]);
+      });
       it("launches a child into its parent's own project", async () => {
         await handlers.launchAgent("agt_test1", {
           name: "Builder",
@@ -1535,7 +1592,7 @@ describe("createMcpHandlers", () => {
           expect(call[0]).toMatchObject({
             cwd: "/worktrees/parent",
             useWorktree,
-            createNewBranch: false,
+            createNewBranch: useWorktree,
             launchedByAgentId: "agt_test1",
             fullAccess: true,
             ...lineage,
@@ -2808,6 +2865,36 @@ describe("createMcpHandlers", () => {
       );
     });
 
+    it.each([{ useWorktree: false }, { createNewBranch: false }])(
+      "drops inherited names when overriding the template policy: %j",
+      async (override) => {
+        const { resolveCheckoutIntent } =
+          await import("../src/agents/checkout-intent.js");
+        deps.templateService.getTemplate.mockResolvedValue(
+          templateRecord({
+            useWorktree: true,
+            branchName: "saved-topic",
+            baseBranch: "main",
+          })
+        );
+        deps.agentManager.createAgent.mockImplementation(async (input: any) => {
+          expect(input.worktreeBranch).toBeUndefined();
+          const { checkout } = await resolveCheckoutIntent(input, {
+            id: "agt_override",
+            name: input.name,
+          });
+          expect(checkout?.createNewBranch ?? false).toBe(false);
+          return { id: "agt_override", name: input.name };
+        });
+        await handlers.launchAgent("agt_test1", {
+          name: "Override",
+          prompt: "work",
+          templateId: "tmpl_123",
+          ...override,
+        });
+      }
+    );
+
     it("lets explicit worktree args override the template", async () => {
       deps.templateService.getTemplate.mockResolvedValue(
         templateRecord({
@@ -2947,7 +3034,7 @@ describe("createMcpHandlers", () => {
       });
     });
 
-    it("defaults useWorktree and createNewBranch to false", async () => {
+    it("defaults to sharing the caller checkout", async () => {
       await handlers.launchAgent("agt_test1", {
         name: "child",
         prompt: "work",

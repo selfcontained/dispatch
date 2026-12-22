@@ -51,6 +51,11 @@ const repository = "https://github.com/fixture/hello-world";
 beforeAll(async () => {
   pool = await setupTestDb();
   await runTestMigrations();
+  await pool.query(
+    "INSERT INTO projects (id, name, repo_root, repository) VALUES ('hello', 'Hello-World', NULL, $1)",
+    [repository]
+  );
+
   root = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "repo-launch-failure-"))
   );
@@ -64,6 +69,11 @@ beforeAll(async () => {
   await git(source, "config", "user.name", "Test");
   await git(source, "config", "user.email", "test@example.test");
   await writeFile(path.join(source, "README"), "hello\n");
+  await mkdir(path.join(source, ".agents/personas"), { recursive: true });
+  await writeFile(
+    path.join(source, ".agents/personas/builder.md"),
+    "---\nname: Builder\ndescription: Test builder\ntype: task\n---\nInert test builder.\n"
+  );
   await git(source, "add", ".");
   await git(source, "commit", "-qm", "base");
   await git(root, "clone", "-q", "--bare", source, remote);
@@ -77,7 +87,10 @@ beforeAll(async () => {
   ]);
   vi.stubEnv("GIT_CONFIG_GLOBAL", config);
   vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-  child = await startInProcessCheckoutRunner({ stateRoot: state });
+  child = await startInProcessCheckoutRunner({
+    stateRoot: state,
+    installDependencies: async () => {},
+  });
   child.fixture.on("session.stop", async () => ({}));
 });
 
@@ -122,10 +135,6 @@ function manager() {
 }
 
 it("previews and archives a Local repository launch that failed before its checkout existed", async () => {
-  await pool.query(
-    "INSERT INTO projects (id, name, repo_root, repository) VALUES ('hello', 'Hello-World', NULL, $1)",
-    [repository]
-  );
   const agents = manager();
   await expect(
     agents.createAgent({
@@ -169,4 +178,116 @@ it("previews and archives a Local repository launch that failed before its check
   expect(
     (await readdir(state)).filter((name) => name.includes(failed!.id))
   ).toEqual([]);
+});
+
+it("launches two MCP builders from main into separate repository project worktrees", async () => {
+  const { createMcpHandlers } =
+    await import("../../src/server/mcp-handlers.js");
+  await git(path.join(root, "remote.git"), "branch", "main", "master");
+  const agents = manager();
+  const caller = await agents.createAgent({
+    name: "Caller",
+    cwd: path.join(root, "source"),
+    type: "codex",
+    useWorktree: false,
+  });
+  const handlers = createMcpHandlers({
+    pool,
+    agentManager: agents,
+    templateService: {},
+    publishUiEvent: () => {},
+    projectAgentForClient: (agent: unknown) => agent,
+  } as any);
+  const launch = (extra = {}) =>
+    handlers.launchAgent(caller.id, {
+      name: "Builder",
+      prompt: "Inert test",
+      projectId: "hello",
+      child: false,
+      persona: "builder",
+      baseBranch: "main",
+      ...extra,
+    });
+  const [first, second] = await Promise.all([launch(), launch()]);
+  const a = await agents.getAgent(first.agentId);
+  const b = await agents.getAgent(second.agentId);
+  expect(a!.status).toBe("running");
+  expect(b!.status).toBe("running");
+  expect(a!.worktreePath).toBeTruthy();
+  expect(b!.worktreePath).not.toBe(a!.worktreePath);
+  expect(await git(a!.cwd, "branch", "--show-current")).not.toBe(
+    await git(b!.cwd, "branch", "--show-current")
+  );
+  const named = await launch({ worktreeBranch: "topic" });
+  expect((await agents.getAgent(named.agentId))!.worktreeBranch).toBe("topic");
+  await expect(
+    launch({ worktreeBranch: "ignored", createNewBranch: false })
+  ).rejects.toThrow(/worktreeBranch requires/);
+  const sessionHolder = await handlers.launchAgent(first.agentId, {
+    name: "Session holder",
+    prompt: "work",
+    child: false,
+    useWorktree: true,
+    worktreeBranch: "session-topic",
+  });
+  await expect(
+    launch({ createNewBranch: false, baseBranch: "session-topic" })
+  ).rejects.toMatchObject({
+    statusCode: 409,
+    message: expect.stringContaining(sessionHolder.agentId),
+  });
+  const defaultHolder = await launch({
+    createNewBranch: false,
+    baseBranch: undefined,
+  });
+  await expect(
+    launch({ createNewBranch: false, baseBranch: undefined })
+  ).rejects.toMatchObject({
+    statusCode: 409,
+    message: expect.stringContaining(defaultHolder.agentId),
+  });
+  await git(path.join(root, "remote.git"), "branch", "race", "master");
+  const race = await Promise.allSettled([
+    launch({ createNewBranch: false, baseBranch: "race" }),
+    launch({ createNewBranch: false, baseBranch: "race" }),
+  ]);
+  const winner = race.find((result) => result.status === "fulfilled");
+  const loser = race.find((result) => result.status === "rejected");
+  expect(winner).toBeDefined();
+  expect(loser).toMatchObject({
+    reason: {
+      statusCode: 409,
+      message: expect.stringContaining(
+        winner!.status === "fulfilled" ? winner!.value.agentId : "missing"
+      ),
+    },
+  });
+  for (let i = 0; i < 2; i++) {
+    const failed = await launch({
+      createNewBranch: false,
+      baseBranch: "missing",
+    }).catch((error: Error) => error);
+    expect(failed).toBeInstanceOf(Error);
+    expect((failed as Error).message).not.toContain("is held by agent");
+  }
+  const held = await launch({ createNewBranch: false });
+  await expect(launch({ createNewBranch: false })).rejects.toMatchObject({
+    statusCode: 409,
+    message: expect.stringContaining(held.agentId),
+  });
+  await expect(launch({ createNewBranch: false })).rejects.toThrow(
+    /createNewBranch: true/
+  );
+  const retries = await Promise.allSettled([
+    launch({ createNewBranch: false }),
+    launch({ createNewBranch: false }),
+  ]);
+  for (const retry of retries)
+    expect(retry).toMatchObject({
+      status: "rejected",
+      reason: {
+        statusCode: 409,
+        message: expect.stringContaining(held.agentId),
+      },
+    });
 });

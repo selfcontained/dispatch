@@ -173,13 +173,13 @@ export function registerAgentLaunchTools(
           .boolean()
           .optional()
           .describe(
-            "Create a new git worktree for the agent. Default: the template's setting when templateId is given, otherwise false (shares parent's worktree)."
+            "Create a new git worktree for the agent. Default: the template's setting when templateId is given, otherwise true for repository-only projects or a named new branch, and false when sharing the parent's worktree."
           ),
         createNewBranch: z
           .boolean()
           .optional()
           .describe(
-            "Create a new branch for the worktree. Default: true when a template supplies the worktree, otherwise false."
+            "Create a new branch for the worktree. Default: true when creating a worktree without a template; with a template, follows its worktree setting. Set false to check out baseBranch itself."
           ),
         baseBranch: z
           .string()
@@ -191,7 +191,7 @@ export function registerAgentLaunchTools(
           .string()
           .optional()
           .describe(
-            "Explicit branch name for the worktree. Defaults to the template's branch name when templateId is given."
+            "Name for a new worktree branch. Requires a worktree and createNewBranch not false. Defaults to the template's branch name when templateId is given."
           ),
         fullAccess: z
           .boolean()

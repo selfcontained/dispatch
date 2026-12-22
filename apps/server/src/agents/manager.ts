@@ -527,7 +527,18 @@ type PendingAgentStop = {
   force: boolean;
 };
 
+function occupiedBranch(branch: string, holder: { id: string; name: string }) {
+  return new AgentError(
+    `Branch "${branch}" is held by agent "${holder.name}" (${holder.id}). Set createNewBranch: true for a separate checkout, or archive that agent first.`,
+    409
+  );
+}
+
 export class AgentManager {
+  private readonly existingCheckoutClaims = new Map<
+    string,
+    { id: string; name: string; admission: Promise<void> }
+  >();
   /** A forced runner update's steps on this manager's sessions. */
   readonly runnerForce: RunnerForceSessions;
   private readonly runnerDrainReceipts = new Map<string, Set<string>>();
@@ -2506,8 +2517,65 @@ export class AgentManager {
     input = { ...input };
     const target = await this.resolveCreateTarget(input, options);
     const admission = this.admitCreateTarget(input, target);
-    const { p, prepared, taskPersona, taskPersonaBody } =
+    const { p, prepared, taskPersona, taskPersonaBody, existingCheckoutKey } =
       await this.prepareCreate(input, options, target, admission);
+    const release = () => {
+      if (
+        existingCheckoutKey &&
+        this.existingCheckoutClaims.get(existingCheckoutKey)?.id === p.id
+      )
+        this.existingCheckoutClaims.delete(existingCheckoutKey);
+    };
+    let admit = () => {};
+    let deny = (_error: unknown) => {};
+    if (existingCheckoutKey) {
+      const holder = this.existingCheckoutClaims.get(existingCheckoutKey);
+      if (holder) {
+        await holder.admission;
+        throw occupiedBranch(p.checkout!.branch!, holder);
+      }
+      const admission = new Promise<void>((resolve, reject) => {
+        admit = resolve;
+        deny = reject;
+      });
+      void admission.catch(() => {});
+      this.existingCheckoutClaims.set(existingCheckoutKey, {
+        id: p.id,
+        name: p.name,
+        admission,
+      });
+    }
+    try {
+      if (existingCheckoutKey)
+        await this.assertExistingCheckoutAvailable(existingCheckoutKey);
+      return await this.finishCreate(
+        input,
+        options,
+        target,
+        { p, prepared, taskPersona, taskPersonaBody, existingCheckoutKey },
+        release,
+        admit
+      );
+    } catch (error) {
+      deny(error);
+      release();
+      throw error;
+    }
+  }
+
+  private async finishCreate(
+    input: CreateAgentInput,
+    options: CreateAgentOptions,
+    target: Awaited<ReturnType<AgentManager["resolveCreateTarget"]>>,
+    {
+      p,
+      prepared,
+      taskPersona,
+      taskPersonaBody,
+    }: Awaited<ReturnType<AgentManager["prepareCreate"]>>,
+    release: () => void,
+    admit: () => void
+  ): Promise<AgentRecord> {
     const { directory, worktree, repository, preparation, owner } = prepared;
     // A local worktree request commits with its row, without touching Git,
     // so Start can finish it after a restart; as the enrolled runner's.
@@ -2520,6 +2588,8 @@ export class AgentManager {
       owner,
       directory && worktree ? localPreparation(directory, worktree) : null
     );
+
+    admit();
 
     const createdAgent = await this.getAgent(p.id);
     if (createdAgent) {
@@ -2616,6 +2686,8 @@ export class AgentManager {
             }
           : undefined,
     });
+
+    void launch.finally(release).catch(() => {});
 
     if (options.detachLaunch) {
       // launchAgent already put the row in its failure state; the rejection
@@ -3220,7 +3292,9 @@ export class AgentManager {
           }
         : selectedDirectory
           ? { path: pathFromWire(selectedDirectory.canonicalPath) }
-          : null;
+          : origin && input.createNewBranch === false
+            ? { repository: origin }
+            : null;
       if (!target) return undefined;
       const result = await runnerDirectory(
         this.checkoutReadRunners(),
@@ -3242,7 +3316,7 @@ export class AgentManager {
             }),
         }
       : {
-          ...(checkoutOwner &&
+          ...((checkoutOwner || (origin && input.createNewBranch === false)) &&
             (!directorySource || repositorySource) && {
               defaultBranch: defaultCheckoutBranch,
             }),
@@ -3316,6 +3390,18 @@ export class AgentManager {
       p,
       taskPersona,
       taskPersonaBody,
+      existingCheckoutKey:
+        p.checkout &&
+        !p.checkout.createNewBranch &&
+        p.checkout.source !== "pullRequest" &&
+        p.checkout.branch &&
+        origin
+          ? JSON.stringify([
+              runnerIdForPlacement(placement),
+              origin,
+              p.checkout.branch,
+            ])
+          : null,
       prepared: {
         directory,
         worktree,
@@ -3324,6 +3410,31 @@ export class AgentManager {
         owner: borrowed ? checkoutOwner?.id : undefined,
       },
     };
+  }
+
+  private async assertExistingCheckoutAvailable(key: string) {
+    const [runner, repository, branch] = JSON.parse(key) as [
+      string,
+      string,
+      string,
+    ];
+    const {
+      rows: [holder],
+    } = await this.pool.query<{ id: string; name: string }>(
+      `WITH RECURSIVE sources AS (
+          SELECT id AS holder_id, name AS holder_name, id AS source_id,
+                 runner_repository AS repository, runner_preparation AS preparation
+          FROM agents WHERE deleted_at IS NULL AND runner_id = $1
+            AND worktree_branch = $3 AND worktree_path IS NOT NULL
+          UNION
+          SELECT s.holder_id, s.holder_name, a.id, a.runner_repository, a.runner_preparation
+          FROM sources s JOIN agents a ON a.id = s.preparation #>> '{source,session}'
+          WHERE s.repository IS NULL
+        ) SELECT holder_id AS id, holder_name AS name FROM sources
+          WHERE repository->>'url' = $2 LIMIT 1`,
+      [runner, repository, branch]
+    );
+    if (holder) throw occupiedBranch(branch, holder);
   }
 
   private async prepareCreateInputs(

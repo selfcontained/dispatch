@@ -612,17 +612,20 @@ async function handleLaunchAgent(
   // explicitly at the call site still wins.
   const fromTemplate = templateWorktreeConfig(template);
 
-  const useWorktree = input.useWorktree ?? fromTemplate.useWorktree;
-  // Templates have no createNewBranch column, so the decision keys off where
-  // the worktree came from: a template-supplied one follows the template's
-  // branch policy and gets a fresh branch, matching how
-  // TemplateService.launchTemplate leaves the field to the agent manager's
-  // default. An explicit useWorktree with no template keeps the old default of
-  // false so existing callers don't change behaviour.
-  const worktreeFromTemplate = fromTemplate.useWorktree;
-  const createNewBranch = input.createNewBranch ?? worktreeFromTemplate;
+  const useWorktree =
+    input.useWorktree ??
+    (template
+      ? fromTemplate.useWorktree
+      : Boolean((project && !project.folder) || input.worktreeBranch?.trim()));
+  // Untemplated launches use the manager's fresh-branch default, including
+  // repository projects whose managed checkout is mandatory.
+  const createNewBranch =
+    input.createNewBranch ??
+    (template ? fromTemplate.useWorktree : useWorktree);
   const baseBranch = input.baseBranch ?? fromTemplate.baseBranch;
-  const worktreeBranch = input.worktreeBranch ?? fromTemplate.worktreeBranch;
+  const worktreeBranch =
+    input.worktreeBranch ??
+    (useWorktree && createNewBranch ? fromTemplate.worktreeBranch : undefined);
   if (agentType === "opencode" && !parent.fullAccess) {
     throw new Error(
       "Permission denied: a restricted agent cannot launch full-access OpenCode agents."

@@ -40,6 +40,15 @@ function checkedOut(request: Parameters<typeof runnerWorktree>[0]) {
 const context = { id: "agt_example", name: " A new agent! " };
 
 describe("checkout intent", () => {
+  it.each([{ createNewBranch: false }, { useWorktree: false }])(
+    "rejects a silently ignored branch name: %j",
+    async (options) => {
+      await expect(
+        resolveCheckoutIntent({ ...options, worktreeBranch: "topic" }, context)
+      ).rejects.toThrow(/worktreeBranch requires a new branch/);
+    }
+  );
+
   it.each<[string, CheckoutIntent, string, string, RepositoryCheckout]>([
     [
       "named new branch with an explicit base",
@@ -61,17 +70,6 @@ describe("checkout intent", () => {
       "agt_example/a-new-agent",
       "trunk",
       { kind: "new", branch: "agt_example/a-new-agent", base: "trunk" },
-    ],
-    [
-      "existing branch with an unused new-branch name",
-      {
-        createNewBranch: false,
-        worktreeBranch: "ignored",
-        baseBranch: "origin/release",
-      },
-      "release",
-      "release",
-      { kind: "branch", branch: "release", allowDefault: true },
     ],
     [
       "existing default branch",
