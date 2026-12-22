@@ -1,6 +1,6 @@
 {
   "name": "@dispatch/runner",
-  "version": "2.1.11",
+  "version": "2.1.12",
   "license": "MIT",
   "private": true,
   "type": "module",
