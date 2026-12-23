@@ -130,13 +130,24 @@ a JSON file matching note numbers to image file IDs, then posts them to the
 preview's agent. A batch can contain up to 19 screenshots. You can still add
 notes without an image.
 
-The helper renders the selection with html2canvas inside the preview. No
+The helper renders the selection with html2canvas-pro inside the preview. No
 screen sharing or browser extension is needed. It masks form fields and
 editable regions and skips nested frames and elements marked
 `data-html2canvas-ignore`. Check the thumbnail for sensitive text or images
 before sending. Complex CSS, animations, skipped content, and cross-origin
-images may look different or be missing. If rendering fails, the note still
-works without an image.
+images may look different or be missing.
+
+Rendering reuses the styles and images the page already loaded, so a slow link
+does not download them again. Fonts are fetched once, when Markup opens; text
+uses a fallback font if they take too long. A stylesheet is also fetched once
+then if the browser can't report its rules in full, which happens with some
+`var()` shorthands. CSS background images, styles in shadow roots, and
+cross-origin stylesheets with any that come before them still load again.
+
+If rendering fails or takes over five seconds, the note still works without an
+image. The Dispatch tab's browser console then shows `Markup capture failed`
+with the reason: `render`, `timeout`, `viewport`, `encoding`, `blocked`,
+`busy`, `closed`, or `unknown` from an older helper.
 
 ## Element picking and screenshots
 

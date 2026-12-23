@@ -1,8 +1,23 @@
-import html2canvas from "html2canvas";
+import html2canvas from "html2canvas-pro";
 import { editableSelector } from "./element-context";
-import type { Rect } from "./preview-inspector";
+import { captureAssets } from "./preview-assets";
+import { CaptureError, type Rect } from "./preview-inspector";
 
 const privateFields = `input, textarea, select, option, output, ${editableSelector}`;
+
+// Text can wait this long for a web font before using a fallback.
+const FONT_BUDGET_MS = 1500;
+
+/** Hide private subtrees without moving the surrounding layout. */
+function maskPrivate(root: Document | ShadowRoot, hidden = false) {
+  const masked = hidden ? "*" : `${privateFields}, :is(${privateFields}) *`;
+  for (const el of root.querySelectorAll<HTMLElement>(masked))
+    el.style?.setProperty("visibility", "hidden", "important");
+  for (const el of root.querySelectorAll("*")) {
+    if (el.shadowRoot)
+      maskPrivate(el.shadowRoot, hidden || !!el.closest(privateFields));
+  }
+}
 
 /** Render only the visible selection in this preview's own document. */
 export async function renderPreviewCrop(
@@ -30,20 +45,17 @@ export async function renderPreviewCrop(
     doc.designMode === "on" ||
     doc.documentElement.matches(`[data-html2canvas-ignore], ${privateFields}`)
   )
-    throw new Error("Preview selection unavailable");
+    throw new CaptureError("viewport", "Preview selection unavailable");
 
-  // html2canvas measures text with a 1px image in its own document.
-  // Temporarily undo Tailwind's block image reset for that probe.
-  const baseline = document.createElement("style");
-  baseline.textContent =
-    'body > div > img[width="1"][height="1"][src^="data:image/gif"] { display: inline !important }';
-  baseline.setAttribute("data-html2canvas-ignore", "");
-  document.head.append(baseline);
-  let container: Element | undefined;
-  const cleanup = () => {
-    baseline.remove();
-    container?.remove();
-  };
+  const scale = Math.min(
+    2,
+    view.devicePixelRatio,
+    1600 / Math.max(width, height)
+  );
+  const assets = await captureAssets(doc, rect, scale);
+  signal?.throwIfAborted();
+  let container: HTMLIFrameElement | undefined;
+  const cleanup = () => container?.remove();
   signal?.addEventListener("abort", cleanup, { once: true });
   try {
     const previous = doc.body.lastElementChild;
@@ -52,43 +64,46 @@ export async function renderPreviewCrop(
       y: Math.round(view.scrollY + y),
       width,
       height,
-      scale: Math.min(2, view.devicePixelRatio, 1600 / Math.max(width, height)),
-      // Leave time to finish the PNG before the inspector deadline.
+      scale,
+      // CSS background images still load. Give up on them, not the capture.
       imageTimeout: 1500,
       logging: false,
-      // Frames reload before onclone. html2canvas also strips attributes
-      // from custom element hosts, so identify private hosts here.
+      signal,
+      // Frames reload before onclone. html2canvas also turns custom element
+      // hosts into plain elements, so leave out private hosts here.
       ignoreElements: (el) =>
         el.matches("iframe, object, embed, [data-html2canvas-ignore]") ||
-        (el.localName.includes("-") && el.matches(privateFields)),
-      onclone(clone) {
-        signal?.throwIfAborted();
-        // Hide private subtrees without moving the surrounding layout.
-        const masked = `${privateFields}, :is(${privateFields}) *`;
-        for (const el of clone.querySelectorAll<HTMLElement>(masked)) {
-          el.style.setProperty("visibility", "hidden", "important");
-        }
+        ((el.localName.includes("-") || !!el.shadowRoot) &&
+          el.matches(privateFields)) ||
+        assets.skips(el),
+      async onclone(clone) {
+        maskPrivate(clone);
         const style = clone.createElement("style");
         style.textContent =
           "* { animation: none !important; transition: none !important }";
         clone.head.append(style);
+        await assets.addFonts(clone, FONT_BUDGET_MS);
       },
     });
-    // html2canvas 1.4 appends its frame synchronously but only calls
-    // onclone after images and fonts load. Own just this call's frame,
-    // including when those resources never finish loading.
+    // html2canvas appends its frame synchronously, then waits for it to load.
+    // Supply its assets before anything is requested, and own just this
+    // call's frame in case those resources never finish loading.
     const added = doc.body.lastElementChild;
     if (
       added !== previous &&
       added?.matches("iframe.html2canvas-container[data-html2canvas-ignore]")
-    )
-      container = added;
+    ) {
+      container = added as HTMLIFrameElement;
+      assets.mount(container.contentDocument!);
+    }
     const canvas = await rendering;
     signal?.throwIfAborted();
     return new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
         (png) =>
-          png ? resolve(png) : reject(new Error("Preview encoding failed")),
+          png
+            ? resolve(png)
+            : reject(new CaptureError("encoding", "Preview encoding failed")),
         "image/png"
       );
     });

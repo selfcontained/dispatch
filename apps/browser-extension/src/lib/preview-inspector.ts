@@ -1,3 +1,4 @@
+import { warmCaptureAssets } from "./preview-assets";
 import { buildXPath, redactUrl, summarizeElement } from "./element-context";
 
 export type Point = { x: number; y: number };
@@ -28,27 +29,63 @@ export type CaptureRequest = {
   viewport: { width: number; height: number };
 };
 
+export class CaptureError extends Error {
+  constructor(
+    readonly reason: "viewport" | "timeout" | "encoding",
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+export type CaptureResult = {
+  image: Blob | null;
+  /** Why there is no image. Never includes page content. */
+  failure?: string;
+};
+
+// Rendering is local work, so this only ends a stuck or very large page.
+export const CAPTURE_TIMEOUT_MS = 5000;
+
 export async function capture(
   doc: Document,
   { rect, viewport }: CaptureRequest
-) {
+): Promise<CaptureResult> {
   const controller = new AbortController();
   let timer: number | undefined;
   try {
-    // Images/fonts on the page can stall. A screenshot is optional.
-    return await Promise.race([
+    const image = await Promise.race([
       import("./preview-capture").then(({ renderPreviewCrop }) =>
         renderPreviewCrop(doc, rect, viewport, controller.signal)
       ),
-      new Promise<null>((resolve) => {
-        timer = window.setTimeout(() => resolve(null), 2500);
+      new Promise<never>((_resolve, reject) => {
+        timer = window.setTimeout(
+          () =>
+            reject(
+              new CaptureError("timeout", `No image in ${CAPTURE_TIMEOUT_MS}ms`)
+            ),
+          CAPTURE_TIMEOUT_MS
+        );
       }),
     ]);
+    return { image };
+  } catch (error) {
+    return { image: null, failure: describeFailure(error) };
   } finally {
     window.clearTimeout(timer);
-    // Also release a still-loading clone, or cancel a late dynamic import.
+    // Also release a still-loading clone.
     controller.abort();
   }
+}
+
+/** A screenshot is optional, so a failure is only ever logged. */
+function describeFailure(error: unknown) {
+  const reason = error instanceof CaptureError ? error.reason : "render";
+  const message = error instanceof Error ? error.message : "";
+  return `${reason}: ${message.replace(/\b[a-z]+:\S+/gi, "[url]")}`.slice(
+    0,
+    200
+  );
 }
 
 export function inspect(
@@ -110,13 +147,17 @@ export function installPreviewInspector(origins: string[]) {
     port.onmessage = async ({ data }) => {
       if (data?.capture && Number.isSafeInteger(data.id)) {
         if (rendering) {
-          port.postMessage({ id: data.id, image: null });
+          port.postMessage({
+            id: data.id,
+            image: null,
+            failure: "busy: Still rendering the last capture",
+          });
           return;
         }
         rendering = true;
         try {
-          const image = await capture(document, data.capture).catch(() => null);
-          port.postMessage({ id: data.id, image });
+          const result = await capture(document, data.capture);
+          port.postMessage({ id: data.id, ...result });
         } finally {
           rendering = false;
         }
@@ -129,6 +170,7 @@ export function installPreviewInspector(origins: string[]) {
     port.postMessage("ready");
     // Older clients and helpers still use the original inspection handshake.
     port.postMessage(CAPTURE_READY);
+    warmCaptureAssets(document);
   }
   window.addEventListener("message", connect);
   return () => window.removeEventListener("message", connect);

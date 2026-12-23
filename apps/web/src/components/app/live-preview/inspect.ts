@@ -1,9 +1,11 @@
 import { redactUrl } from "@dispatch/browser-extension/src/lib/element-context";
 import {
   CAPTURE_READY,
+  CAPTURE_TIMEOUT_MS,
   CONNECT,
   capture,
   type CaptureRequest,
+  type CaptureResult,
   inspect,
   type Point,
   type Inspection,
@@ -97,7 +99,7 @@ export function connectInspector(
   // both element details and the crop without either canceling the other.
   const pending = new Map<
     number,
-    (data?: { result?: Inspection; image?: unknown }) => void
+    (data?: { result?: Inspection; image?: unknown; failure?: unknown }) => void
   >();
   let lastPick: number | undefined;
   port1.onmessage = ({ data }) => {
@@ -115,15 +117,25 @@ export function connectInspector(
     get canCapture() {
       return canCapture;
     },
-    capture(request: CaptureRequest): Promise<Blob | null> {
-      if (!canCapture) return Promise.resolve(null);
+    capture(request: CaptureRequest): Promise<CaptureResult> {
+      if (!canCapture)
+        return Promise.resolve({ image: null, failure: "blocked" });
       return new Promise((resolve) => {
         const key = ++id;
-        const timeout = window.setTimeout(() => pending.get(key)?.(), 3000);
+        // The helper times out first, unless its page is unresponsive.
+        const timeout = window.setTimeout(
+          () => pending.get(key)?.({ failure: "timeout: No reply" }),
+          CAPTURE_TIMEOUT_MS + 1000
+        );
         pending.set(key, (data) => {
           window.clearTimeout(timeout);
           pending.delete(key);
-          resolve(data?.image instanceof Blob ? data.image : null);
+          resolve({
+            image: data?.image instanceof Blob ? data.image : null,
+            // An older helper gives no reason. No reply means the page left.
+            failure:
+              bounded(data?.failure, 200) || (data ? "unknown" : "closed"),
+          });
         });
         port1.postMessage({ id: key, capture: request });
       });
