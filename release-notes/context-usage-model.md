@@ -1,0 +1,1 @@
+The agent host's `context_usage` event now carries an optional `model`: the exact model a Claude session ran on, such as `claude-opus-5-5`, rather than the alias that was requested. Older hosts and receivers that don't know the field keep working.

@@ -255,6 +255,8 @@ export const sessionEvent = union(
     used: integer,
     size: integer,
     cost: optional(object({ amount: number, currency: string })),
+    /** Resolved id of the model that produced this usage, when the engine reports one. */
+    model: optional(string),
   }),
   object({
     type: literal("settings"),

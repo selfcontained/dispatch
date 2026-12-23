@@ -108,6 +108,56 @@ describe("adapter golden fixtures", () => {
       }
     }
   );
+  describe("context_usage model", () => {
+    const usage = (meta?: unknown) =>
+      normalizeUpdate(
+        {
+          sessionUpdate: "usage_update",
+          used: 1200,
+          size: 200000,
+          cost: { amount: 0.25, currency: "USD" },
+          ...(meta === undefined ? {} : { _meta: meta }),
+        } as unknown as acp.SessionUpdate,
+        { adapter: null, droppedKinds: new Set(), log: () => {} }
+      );
+    const base = {
+      type: "context_usage",
+      used: 1200,
+      size: 200000,
+      cost: { amount: 0.25, currency: "USD" },
+    };
+    it.each([
+      "claude-opus-5-5",
+      "claude-sonnet-5[1m]",
+      "us.anthropic.claude-haiku-5-5:0",
+      "a".repeat(128),
+    ])("carries the adapter's resolved model %s", (model) => {
+      const event = usage({
+        "_claude/rateLimit": { status: "allowed" },
+        "_claude/model": model,
+      });
+      expect(event).toStrictEqual({ ...base, model });
+      expect(sessionEvent.check(event)).toBe(true);
+    });
+    it.each([
+      ["no meta", undefined],
+      ["meta without a model", { "_claude/rateLimit": {} }],
+      ["a non-object meta", "claude-opus-5-5"],
+      ["a synthetic model", { "_claude/model": "<synthetic>" }],
+      ["an empty model", { "_claude/model": "" }],
+      ["a null model", { "_claude/model": null }],
+      ["a numeric model", { "_claude/model": 5 }],
+      ["an over-long model", { "_claude/model": "a".repeat(129) }],
+      ["a leading separator", { "_claude/model": "-claude-opus" }],
+      ["a leading space", { "_claude/model": " claude-opus" }],
+      ["a control character", { "_claude/model": "claude-opus\n5" }],
+      ["markup", { "_claude/model": "claude<b>opus</b>" }],
+    ])("omits model for %s", (_label, meta) => {
+      const event = usage(meta);
+      expect(event).toStrictEqual(base);
+      expect(event).not.toHaveProperty("model");
+    });
+  });
   it("preserves explicit compaction clears as empty typed patches", () => {
     expect(
       normalizeUpdate(
