@@ -466,27 +466,49 @@ for (const [name, css] of Object.entries({
     }
   });
 
-test("captures where a running transition ends", async ({ page, baseURL }) => {
-  const { capture, frame } = await openPreview(
+for (const [name, css] of Object.entries({
+  "slides in": `main { width: 240px; transform: translateX(100%); opacity: 0;
+      transition: transform 1000s, opacity 1000s }
+    .open main { transform: none; opacity: 1 }`,
+  widens: `main { width: 20px; transition: width 1000s }
+    .open main { width: 240px }`,
+  "fills a closing sidebar": `aside { width: 220px; transition: width 1000s }
+    main { flex: 1; min-width: 0 }
+    .open aside { width: 0 }`,
+}))
+  test(`captures the end state of a pane that ${name}`, async ({
     page,
     baseURL,
-    `<style>
-       body { margin: 0; background: white; overflow: hidden }
-       main { height: 180px; background: lime; transform: translateX(100%);
-         opacity: 0; transition: transform 1000s, opacity 1000s }
-       main.open { transform: none; opacity: 1 }
-     </style>
-     <main></main>`
-  );
-  const running = await frame.evaluate(() => {
-    const main = document.querySelector("main")!;
-    getComputedStyle(main).opacity; // Settle the closed state first.
-    main.classList.add("open");
-    return document.getAnimations().length;
+  }) => {
+    const { capture, frame } = await openPreview(
+      page,
+      baseURL,
+      `<style>
+         body { display: flex; margin: 0; background: white; overflow: hidden }
+         .row { content-visibility: auto; contain-intrinsic-size: auto 60px }
+         .row div { height: 60px; background: lime }
+         ${css}
+       </style>
+       <aside></aside>
+       <main>${'<div class="row"><div></div></div>'.repeat(3)}</main>`
+    );
+    const running = await frame.evaluate(async () => {
+      // Settle the closed state and render its rows first.
+      await new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done))
+      );
+      document.body.classList.add("open");
+      return document.getAnimations().length;
+    });
+    expect(running).toBeGreaterThan(0);
+    expect(
+      await captureColors(capture, [
+        [10, 90],
+        [120, 90],
+        [230, 90],
+      ])
+    ).toEqual([lime, lime, lime]);
   });
-  expect(running).toBe(2);
-  expect(await captureColors(capture, [[120, 90]])).toEqual([lime]);
-});
 
 test("captures nested popovers without disturbing the page", async ({
   page,

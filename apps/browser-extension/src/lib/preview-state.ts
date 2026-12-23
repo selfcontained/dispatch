@@ -32,23 +32,50 @@ const isCopy = ({ localName: copy }: Element, { localName }: Element) =>
   (copy === "canvas" && localName === "video") ||
   (copy === "div" && localName.includes("-"));
 
+const sizes =
+  /width|height|size|flex|grid|gap|padding|margin|spacing|^(top|right|bottom|left)$/;
+
+/**
+ * Parents of elements in a running size transition, which can also resize
+ * their siblings. The clone is already at the end, so live sizes don't fit it.
+ */
+function resizingIn(doc: Document) {
+  const parents = new Set<Element>();
+  for (const animation of doc.getAnimations?.() ?? []) {
+    if (!("transitionProperty" in animation)) continue;
+    const target = (animation.effect as KeyframeEffect | null)?.target;
+    if (target && sizes.test(String(animation.transitionProperty)))
+      parents.add(target.parentElement ?? target);
+  }
+  return [...parents];
+}
+
 /**
  * The browser sizes unrendered content from what it last measured. The clone
  * has no such memory, and never renders this content itself. Render what the
  * crop needs and hold everything else at its size on the page.
  */
-function keepSize(el: Element, copy: HTMLElement, crop: Rect) {
+function keepSize(
+  el: Element,
+  copy: HTMLElement,
+  crop: Rect,
+  resizing: Element[]
+) {
   const style = getComputedStyle(el);
   if (style.getPropertyValue("content-visibility") !== "auto") return;
-  // Even on screen: near an edge, the page may not have rendered it yet.
-  set(copy, "width", style.width);
-  set(copy, "height", style.height);
+  const settled = !resizing.some((parent) => parent.contains(el));
+  if (settled) {
+    // Even on screen: near an edge, the page may not have rendered it yet.
+    set(copy, "width", style.width);
+    set(copy, "height", style.height);
+  }
   const box = el.getBoundingClientRect();
   if (
-    box.right <= crop.x ||
-    box.bottom <= crop.y ||
-    box.left >= crop.x + crop.width ||
-    box.top >= crop.y + crop.height
+    settled &&
+    (box.right <= crop.x ||
+      box.bottom <= crop.y ||
+      box.left >= crop.x + crop.width ||
+      box.top >= crop.y + crop.height)
   ) {
     set(copy, "content-visibility", "hidden");
   } else {
@@ -126,10 +153,11 @@ export function captureState(doc: Document, crop: Rect) {
         if (held) held.push(copy as HTMLElement);
         else copies.set(el, [copy as HTMLElement]);
       }
+      const resizing = resizingIn(doc);
       for (const [el, held] of copies)
         for (const copy of held) {
           if (!copy.style) continue;
-          keepSize(el, copy, crop);
+          keepSize(el, copy, crop, resizing);
           if (el.scrollLeft || el.scrollTop)
             scrolled.push([copy, el.scrollLeft, el.scrollTop]);
           if (matches(el, ":popover-open")) openPopover(copy);
