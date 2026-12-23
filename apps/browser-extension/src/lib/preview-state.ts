@@ -74,9 +74,14 @@ function openPopover(copy: HTMLElement) {
   copy.inert = inert;
 }
 
-/** Captures turn animations off, so hold each animated value where it is. */
+/**
+ * Captures turn animations off, so hold each animated value where it is.
+ * Transitions need no help: without one, the clone is already at its end.
+ */
 function holdAnimations(doc: Document, copies: Map<Element, HTMLElement[]>) {
-  for (const { effect } of doc.getAnimations?.() ?? []) {
+  for (const animation of doc.getAnimations?.() ?? []) {
+    if ("transitionProperty" in animation) continue;
+    const { effect } = animation;
     const { target, pseudoElement } = (effect ?? {}) as KeyframeEffect;
     const held = target && !pseudoElement && copies.get(target);
     if (!held) continue;

@@ -466,6 +466,28 @@ for (const [name, css] of Object.entries({
     }
   });
 
+test("captures where a running transition ends", async ({ page, baseURL }) => {
+  const { capture, frame } = await openPreview(
+    page,
+    baseURL,
+    `<style>
+       body { margin: 0; background: white; overflow: hidden }
+       main { height: 180px; background: lime; transform: translateX(100%);
+         opacity: 0; transition: transform 1000s, opacity 1000s }
+       main.open { transform: none; opacity: 1 }
+     </style>
+     <main></main>`
+  );
+  const running = await frame.evaluate(() => {
+    const main = document.querySelector("main")!;
+    getComputedStyle(main).opacity; // Settle the closed state first.
+    main.classList.add("open");
+    return document.getAnimations().length;
+  });
+  expect(running).toBe(2);
+  expect(await captureColors(capture, [[120, 90]])).toEqual([lime]);
+});
+
 test("captures nested popovers without disturbing the page", async ({
   page,
   baseURL,
