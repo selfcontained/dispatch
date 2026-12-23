@@ -1,0 +1,1 @@
+Fix Markup screenshots coming out blank or showing the wrong part of the page. Captures now match the screen in containers with smooth scrolling, content the browser renders lazily, content that animated into view, and open popovers.

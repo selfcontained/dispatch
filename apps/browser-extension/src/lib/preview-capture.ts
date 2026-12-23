@@ -2,6 +2,7 @@ import html2canvas from "html2canvas-pro";
 import { editableSelector } from "./element-context";
 import { captureAssets } from "./preview-assets";
 import { CaptureError, type Rect } from "./preview-inspector";
+import { captureState } from "./preview-state";
 
 const privateFields = `input, textarea, select, option, output, ${editableSelector}`;
 
@@ -53,6 +54,7 @@ export async function renderPreviewCrop(
     1600 / Math.max(width, height)
   );
   const assets = await captureAssets(doc, rect, scale);
+  const state = captureState(doc, rect);
   signal?.throwIfAborted();
   let container: HTMLIFrameElement | undefined;
   const cleanup = () => container?.remove();
@@ -71,18 +73,23 @@ export async function renderPreviewCrop(
       signal,
       // Frames reload before onclone. html2canvas also turns custom element
       // hosts into plain elements, so leave out private hosts here.
-      ignoreElements: (el) =>
-        el.matches("iframe, object, embed, [data-html2canvas-ignore]") ||
-        ((el.localName.includes("-") || !!el.shadowRoot) &&
-          el.matches(privateFields)) ||
-        assets.skips(el),
+      ignoreElements(el) {
+        const ignored =
+          el.matches("iframe, object, embed, [data-html2canvas-ignore]") ||
+          ((el.localName.includes("-") || !!el.shadowRoot) &&
+            el.matches(privateFields)) ||
+          assets.skips(el);
+        if (!ignored) state.visit(el);
+        return ignored;
+      },
       async onclone(clone) {
         maskPrivate(clone);
         const style = clone.createElement("style");
         style.textContent =
-          "* { animation: none !important; transition: none !important }";
+          "* { animation: none !important; transition: none !important; scroll-behavior: auto !important; scroll-snap-type: none !important }";
         clone.head.append(style);
         await assets.addFonts(clone, FONT_BUDGET_MS);
+        state.restoreScroll();
       },
     });
     // html2canvas appends its frame synchronously, then waits for it to load.
@@ -94,6 +101,7 @@ export async function renderPreviewCrop(
       added?.matches("iframe.html2canvas-container[data-html2canvas-ignore]")
     ) {
       container = added as HTMLIFrameElement;
+      state.mount(container.contentDocument!);
       assets.mount(container.contentDocument!);
     }
     const canvas = await rendering;

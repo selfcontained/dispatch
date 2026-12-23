@@ -1,3 +1,4 @@
+import type { Frame } from "@playwright/test";
 import { expect, test, type Page } from "./fixtures";
 
 async function openPreview(
@@ -36,15 +37,12 @@ async function openPreview(
       ]);
     });
     let id = 0;
-    return () =>
+    return (rect = { x: 0, y: 0, ...viewport }) =>
       new Promise<{ image: Blob | null; failure?: string }>((resolve) => {
         port1.onmessage = ({ data }) => {
           if (data.id === id) resolve(data);
         };
-        port1.postMessage({
-          id: ++id,
-          capture: { viewport, rect: { x: 0, y: 0, ...viewport } },
-        });
+        port1.postMessage({ id: ++id, capture: { viewport, rect } });
       });
   }, preview.origin);
   return { capture, frame: page.frame({ url: preview.href })! };
@@ -177,27 +175,36 @@ test("captures modern CSS colors inside and outside the selection", async ({
 /** Take a capture and read its colors at these preview coordinates. */
 function captureColors(
   capture: Awaited<ReturnType<typeof openPreview>>["capture"],
-  points: Array<[x: number, y: number]>
+  points: Array<[x: number, y: number]>,
+  rect = { x: 0, y: 0, width: 240, height: 180 }
 ) {
-  return capture.evaluate(async (take, at) => {
-    const { image: png, failure } = await take();
-    if (!png) throw new Error(failure);
-    const image = await createImageBitmap(png);
-    const canvas = document.createElement("canvas");
-    canvas.width = image.width;
-    canvas.height = image.height;
-    const ctx = canvas.getContext("2d")!;
-    ctx.drawImage(image, 0, 0);
-    const scale = image.height / 180;
-    return at.map(([x, y]) =>
-      [...ctx.getImageData(x * scale, y * scale, 1, 1).data.slice(0, 3)].join()
-    );
-  }, points);
+  return capture.evaluate(
+    async (take, { at, rect }) => {
+      const { image: png, failure } = await take(rect);
+      if (!png) throw new Error(failure);
+      const image = await createImageBitmap(png);
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(image, 0, 0);
+      const scale = image.height / rect.height;
+      return at.map(([x, y]) =>
+        [
+          ...ctx
+            .getImageData((x - rect.x) * scale, (y - rect.y) * scale, 1, 1)
+            .data.slice(0, 3),
+        ].join()
+      );
+    },
+    { at: points, rect }
+  );
 }
 
 const red = "255,0,0";
 const lime = "0,255,0";
 const blue = "0,0,255";
+const white = "255,255,255";
 
 // One glyph, "A": a solid square as big as the font size.
 const blockFont = Buffer.from(
@@ -363,6 +370,126 @@ test("keeps cross-origin styles and their place in the cascade", async ({
   expect(
     await colors(`${before}<style>@import url("${theme}");</style>${after}`)
   ).toEqual([lime, blue, lime]);
+});
+
+/** Scroll to a row and read where each row on screen is, and its color. */
+function showRow(frame: Frame, row: number) {
+  return frame.evaluate(async (row) => {
+    const rows = [...document.querySelectorAll(".row")];
+    let seen = "";
+    // Rows render as they appear, which moves them and starts animations.
+    // Aim again until a full pass changes nothing. Three rows fill the view
+    // exactly, because WebKit can leave one at the edge unrendered.
+    for (;;) {
+      rows[row].scrollIntoView({ block: "start", behavior: "instant" });
+      await new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done))
+      );
+      const animations = document.getAnimations();
+      await Promise.all(animations.map(({ finished }) => finished));
+      const shown = rows
+        .map((el) => ({
+          box: el.getBoundingClientRect(),
+          color: getComputedStyle(el.firstElementChild!).backgroundColor,
+        }))
+        .filter(({ box }) => box.top >= 0 && box.bottom <= innerHeight)
+        .map(({ box, color }) => ({
+          y: Math.round(box.top + box.height / 2),
+          color: color.match(/\d+/g)!.join(),
+        }));
+      const now = JSON.stringify([shown, animations.length]);
+      if (now === seen) return shown;
+      seen = now;
+    }
+  }, row);
+}
+
+const fadeIn = "@keyframes show { to { opacity: 1; visibility: visible } }";
+
+for (const [name, css] of Object.entries({
+  "a plain scroller": "",
+  "smooth scrolling": "main { scroll-behavior: smooth }",
+  "unrendered rows":
+    ".row { content-visibility: auto; contain-intrinsic-size: auto 90px }",
+  "rows that animated in": `${fadeIn} .row { opacity: 0; animation: show 1ms forwards }`,
+  "an open popover": "main:not(:popover-open) { display: none }",
+}))
+  test(`captures what is on screen in ${name}`, async ({ page, baseURL }) => {
+    const { capture, frame } = await openPreview(
+      page,
+      baseURL,
+      `<style>
+         body { margin: 0; background: white }
+         main { position: fixed; inset: 0; width: 240px; height: 180px;
+           margin: 0; padding: 0; border: 0; overflow: hidden auto }
+         .row div { height: 60px }
+         ${css}
+       </style>
+       <main>${Array.from(
+         { length: 60 },
+         (_, row) =>
+           `<div class="row"><div style="background:rgb(${row * 4},${250 - row * 4},${row % 2 ? 200 : 40})"></div></div>`
+       ).join("")}</main>
+       <script>
+         const main = document.querySelector("main");
+         if (${name === "an open popover"}) {
+           main.popover = "manual";
+           main.showPopover();
+         }
+       </script>`
+    );
+    for (const row of [0, 30, 59]) {
+      const expected = await showRow(frame, row);
+      const points = expected.map(({ y }): [number, number] => [120, y]);
+      const colors = expected.map(({ color }) => color);
+      expect(colors).toHaveLength(3);
+      expect(await captureColors(capture, points)).toEqual(colors);
+      // A smaller selection, as a pin or a drawn area makes.
+      expect(
+        await captureColors(capture, [points[1]], {
+          x: 60,
+          y: points[1][1] - 10,
+          width: 120,
+          height: 20,
+        })
+      ).toEqual([colors[1]]);
+    }
+  });
+
+test("keeps private fields masked in restored content", async ({
+  page,
+  baseURL,
+}) => {
+  const { capture, frame } = await openPreview(
+    page,
+    baseURL,
+    `<style>
+       ${fadeIn}
+       body { margin: 0; background: white }
+       main { position: fixed; inset: 0; width: 240px; height: 180px; margin: 0;
+         padding: 0; border: 0; overflow: auto; scroll-behavior: smooth }
+       .row { height: 60px; content-visibility: auto; contain-intrinsic-size: auto 90px }
+       .row > * { display: block; box-sizing: border-box; width: 240px; height: 60px;
+         border: 0; opacity: 0; visibility: hidden; background: red;
+         animation: show 1ms forwards }
+       .row > p { margin: 0; background: lime }
+     </style>
+     <main popover="manual">
+       <div class="row" style="height:600px"><p></p></div>
+       <div class="row"><input value="private"></div>
+       <div class="row"><div contenteditable><b style="display:block;height:60px;background:red">private</b></div></div>
+       <div class="row"><p>Public</p></div>
+     </main>
+     <script>document.querySelector("main").showPopover()</script>`
+  );
+  await showRow(frame, 1);
+  expect(
+    await captureColors(capture, [
+      [200, 30],
+      [200, 90],
+      [200, 150],
+    ])
+  ).toEqual([white, white, lime]);
 });
 
 test("each stalled capture says why and removes its own frame at the deadline", async ({
