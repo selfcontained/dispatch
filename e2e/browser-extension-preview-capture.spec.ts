@@ -412,6 +412,8 @@ for (const [name, css] of Object.entries({
   "unrendered rows":
     ".row { content-visibility: auto; contain-intrinsic-size: auto 90px }",
   "rows that animated in": `${fadeIn} .row { opacity: 0; animation: show 1ms forwards }`,
+  "a scroller after a video": "main { scroll-behavior: smooth }",
+  "a slotted scroller": "main { scroll-behavior: smooth }",
   "an open popover": "main:not(:popover-open) { display: none }",
 }))
   test(`captures what is on screen in ${name}`, async ({ page, baseURL }) => {
@@ -425,6 +427,7 @@ for (const [name, css] of Object.entries({
          .row div { height: 60px }
          ${css}
        </style>
+       ${name.endsWith("video") ? "<video></video>" : ""}
        <main>${Array.from(
          { length: 60 },
          (_, row) =>
@@ -432,6 +435,12 @@ for (const [name, css] of Object.entries({
        ).join("")}</main>
        <script>
          const main = document.querySelector("main");
+         if (${name === "a slotted scroller"}) {
+           const host = document.createElement("test-host");
+           host.attachShadow({ mode: "open" }).innerHTML = "<slot></slot>";
+           main.replaceWith(host);
+           host.append(main);
+         }
          if (${name === "an open popover"}) {
            main.popover = "manual";
            main.showPopover();
@@ -455,6 +464,51 @@ for (const [name, css] of Object.entries({
       ).toEqual([colors[1]]);
     }
   });
+
+test("captures nested popovers without disturbing the page", async ({
+  page,
+  baseURL,
+}) => {
+  const { capture, frame } = await openPreview(
+    page,
+    baseURL,
+    `<style>
+       body { margin: 0; background: white }
+       [popover] { inset: 0 auto auto 0; width: 80px; height: 180px; margin: 0;
+         padding: 0; border: 0; background: lime }
+       #submenu { left: 80px; background: blue }
+       #panel { left: 160px; background: lime }
+     </style>
+     <button id="live">Live</button>
+     <div id="menu" popover onbeforetoggle="parent.log?.('beforetoggle')" ontoggle="parent.log?.('toggle')">
+       <button popovertarget="submenu" autofocus>More</button>
+     </div>
+     <div id="submenu" popover><button autofocus>Item</button></div>
+     <dialog id="panel" popover="manual"><button>Close</button></dialog>`
+  );
+  const events = await frame.evaluateHandle(async () => {
+    const events: string[] = [];
+    document.querySelector<HTMLElement>("#menu")!.showPopover();
+    document.querySelector<HTMLElement>("[popovertarget]")!.click();
+    document.querySelector<HTMLElement>("#panel")!.showPopover();
+    const live = document.querySelector<HTMLElement>("#live")!;
+    live.focus();
+    await new Promise((done) => setTimeout(done));
+    addEventListener("blur", () => events.push("window blur"));
+    live.addEventListener("blur", () => events.push("blur"));
+    Object.assign(window, { log: (event: string) => events.push(event) });
+    return events;
+  });
+  expect(
+    await captureColors(capture, [
+      [40, 150],
+      [120, 150],
+      [200, 150],
+    ])
+  ).toEqual([lime, blue, lime]);
+  expect(await events.jsonValue()).toEqual([]);
+  expect(await frame.evaluate(() => document.activeElement?.id)).toBe("live");
+});
 
 test("keeps private fields masked in restored content", async ({
   page,

@@ -26,6 +26,14 @@ function* elementsIn(root: ParentNode): Generator<Element> {
   }
 }
 
+/** html2canvas replaces some elements with plain ones. */
+const clonedName = ({ localName }: Element) =>
+  localName === "video"
+    ? "canvas"
+    : localName.includes("-")
+      ? "div"
+      : localName;
+
 /**
  * The browser sizes unrendered content from what it last measured. The clone
  * has no such memory, and never renders this content itself. Render what the
@@ -57,12 +65,23 @@ function keepSize(el: Element, copy: HTMLElement, crop: Rect) {
   }
 }
 
+/** Opens a popover without its focus steps or handlers reaching the page. */
+function openPopover(copy: HTMLElement) {
+  const { inert } = copy;
+  copy.inert = true;
+  copy.removeAttribute("onbeforetoggle");
+  copy.removeAttribute("ontoggle");
+  copy.popover = "manual"; // An `auto` one would close the others.
+  copy.showPopover();
+  copy.inert = inert;
+}
+
 /** Captures turn animations off, so hold each animated value where it is. */
-function holdAnimations(doc: Document, copies: Map<Element, HTMLElement>) {
+function holdAnimations(doc: Document, copies: Map<Element, HTMLElement[]>) {
   for (const { effect } of doc.getAnimations?.() ?? []) {
     const { target, pseudoElement } = (effect ?? {}) as KeyframeEffect;
-    const copy = target && !pseudoElement && copies.get(target);
-    if (!copy) continue;
+    const held = target && !pseudoElement && copies.get(target);
+    if (!held) continue;
     const style = getComputedStyle(target);
     for (const frame of (effect as KeyframeEffect).getKeyframes())
       for (const key of Object.keys(frame)) {
@@ -74,7 +93,7 @@ function holdAnimations(doc: Document, copies: Map<Element, HTMLElement>) {
               .replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
               .replace(/^-(?=float|offset)/, "");
         const value = style.getPropertyValue(name);
-        if (value) set(copy, name, value);
+        if (value) for (const copy of held) set(copy, name, value);
       }
   }
 }
@@ -91,28 +110,27 @@ export function captureState(doc: Document, crop: Rect) {
 
     /** Call in the same task that created the clone, so the two still match. */
     mount(clone: Document) {
-      const copies = new Map<Element, HTMLElement>();
+      // Slotted content is cloned twice, and only the first copy is drawn.
+      const copies = new Map<Element, HTMLElement[]>();
       let next = 0;
       for (const copy of elementsIn(clone.documentElement)) {
         const el = cloned[next];
         if (!el) break;
-        // html2canvas adds nodes for pseudo-elements and generated styles, and
-        // turns custom elements into plain ones.
-        if (
-          copy.localName !== el.localName &&
-          !(el.localName.includes("-") && copy.localName === "div")
-        )
-          continue;
+        // html2canvas adds nodes for pseudo-elements and generated styles.
+        if (copy.localName !== clonedName(el)) continue;
         next++;
-        copies.set(el, copy as HTMLElement);
+        const held = copies.get(el);
+        if (held) held.push(copy as HTMLElement);
+        else copies.set(el, [copy as HTMLElement]);
       }
-      for (const [el, copy] of copies) {
-        if (!copy.style) continue;
-        keepSize(el, copy, crop);
-        if (el.scrollLeft || el.scrollTop)
-          scrolled.push([copy, el.scrollLeft, el.scrollTop]);
-        if (matches(el, ":popover-open")) copy.showPopover();
-      }
+      for (const [el, held] of copies)
+        for (const copy of held) {
+          if (!copy.style) continue;
+          keepSize(el, copy, crop);
+          if (el.scrollLeft || el.scrollTop)
+            scrolled.push([copy, el.scrollLeft, el.scrollTop]);
+          if (matches(el, ":popover-open")) openPopover(copy);
+        }
       holdAnimations(doc, copies);
     },
 
