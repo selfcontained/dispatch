@@ -412,7 +412,8 @@ for (const [name, css] of Object.entries({
   "unrendered rows":
     ".row { content-visibility: auto; contain-intrinsic-size: auto 90px }",
   "rows that animated in": `${fadeIn} .row { opacity: 0; animation: show 1ms forwards }`,
-  "a scroller after a video": "main { scroll-behavior: smooth }",
+  "a scroller after a video and an SVG font":
+    "main { scroll-behavior: smooth }",
   "a slotted scroller": "main { scroll-behavior: smooth }",
   "an open popover": "main:not(:popover-open) { display: none }",
 }))
@@ -427,7 +428,7 @@ for (const [name, css] of Object.entries({
          .row div { height: 60px }
          ${css}
        </style>
-       ${name.endsWith("video") ? "<video></video>" : ""}
+       ${name.includes("video") ? "<video></video><svg><font-face></font-face></svg>" : ""}
        <main>${Array.from(
          { length: 60 },
          (_, row) =>

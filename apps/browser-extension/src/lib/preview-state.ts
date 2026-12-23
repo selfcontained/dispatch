@@ -26,13 +26,11 @@ function* elementsIn(root: ParentNode): Generator<Element> {
   }
 }
 
-/** html2canvas replaces some elements with plain ones. */
-const clonedName = ({ localName }: Element) =>
-  localName === "video"
-    ? "canvas"
-    : localName.includes("-")
-      ? "div"
-      : localName;
+/** html2canvas replaces videos, and custom elements outside SVG. */
+const isCopy = ({ localName: copy }: Element, { localName }: Element) =>
+  copy === localName ||
+  (copy === "canvas" && localName === "video") ||
+  (copy === "div" && localName.includes("-"));
 
 /**
  * The browser sizes unrendered content from what it last measured. The clone
@@ -117,7 +115,7 @@ export function captureState(doc: Document, crop: Rect) {
         const el = cloned[next];
         if (!el) break;
         // html2canvas adds nodes for pseudo-elements and generated styles.
-        if (copy.localName !== clonedName(el)) continue;
+        if (!isCopy(copy, el)) continue;
         next++;
         const held = copies.get(el);
         if (held) held.push(copy as HTMLElement);
