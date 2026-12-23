@@ -21,6 +21,12 @@ const str = (v: unknown): string | undefined =>
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const clean = (v: Obj): Obj =>
   Object.fromEntries(Object.entries(v).filter(([, v]) => v != null));
+const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/+ \[\]-]{0,127}$/;
+/** The resolved model id an adapter reported, or undefined when it is not a usable id. */
+const modelId = (v: unknown): string | undefined =>
+  typeof v === "string" && v !== "<synthetic>" && MODEL_ID.test(v)
+    ? v
+    : undefined;
 export function normalizeContent(value: unknown): ContentPart | null {
   const v = obj(value);
   let part: unknown;
@@ -409,6 +415,7 @@ export function normalizeUpdate(
           v.cost == null
             ? undefined
             : { amount: obj(v.cost).amount, currency: obj(v.cost).currency },
+        model: modelId(obj(v._meta)["_claude/model"]),
       });
       break;
     case "config_option_update":
