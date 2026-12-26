@@ -91,6 +91,14 @@ function keepSize(
   }
 }
 
+/** Containment on the root or body keeps the body's overflow its own. */
+const isContained = (style: CSSStyleDeclaration) =>
+  Object.entries({
+    contain: "none",
+    "container-type": "normal",
+    "content-visibility": "visible",
+  }).some(([name, off]) => (style.getPropertyValue(name) || off) !== off);
+
 /**
  * The root's overflow clips to the window, never to the root's own box, which
  * is empty when the page is a fixed shell. html2canvas clips to the box. The
@@ -98,13 +106,15 @@ function keepSize(
  */
 function clipToWindow(doc: Document, clone: Document) {
   const root = getComputedStyle(doc.documentElement);
+  const body = doc.body && getComputedStyle(doc.body);
+  const bodyClips = !!body && body.overflow !== "visible";
+  const contained = isContained(root) || (!!body && isContained(body));
   if (root.overflow !== "visible") {
     set(clone.documentElement, "overflow", "visible");
-    // Containment keeps the body's overflow its own, so it can still scroll.
-    if (root.contain === "none") set(clone.documentElement, "contain", "style");
-  } else if (root.contain === "none" && doc.body) {
-    if (getComputedStyle(doc.body).contain === "none")
-      set(clone.body, "overflow", "visible");
+    // Otherwise the body's overflow moves to the window and it can't scroll.
+    if (bodyClips && !contained) set(clone.documentElement, "contain", "style");
+  } else if (bodyClips && !contained) {
+    set(clone.body, "overflow", "visible");
   }
 }
 
@@ -181,13 +191,14 @@ export function captureState(doc: Document, crop: Rect) {
           if (matches(el, ":popover-open")) openPopover(copy);
         }
       holdAnimations(doc, copies);
-      clipToWindow(doc, clone);
     },
 
     /** Call once the clone's styles and fonts have settled its layout. */
-    restoreScroll() {
+    restoreScroll(clone: Document) {
       for (const [copy, left, top] of scrolled)
         copy.scrollTo({ left, top, behavior: "instant" });
+      // Last: without a doctype, this can send the body's scroll to the window.
+      clipToWindow(doc, clone);
     },
   };
 }

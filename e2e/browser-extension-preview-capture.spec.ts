@@ -422,6 +422,7 @@ for (const [name, css] of Object.entries({
   "a page with a root one screen tall": `html { height: 100%; overflow: hidden auto } ${inPage}`,
   "a page with a body one screen tall": `html, body { height: 100% } body { overflow-x: hidden } ${inPage}`,
   "a body that scrolls itself": `html, body { height: 100%; overflow: hidden } body { overflow-y: auto } ${inPage}`,
+  "a body that scrolls as a size container": `html, body { height: 100% } body { overflow: hidden auto; container-type: inline-size } ${inPage}`,
 }))
   test(`captures what is on screen in ${name}`, async ({ page, baseURL }) => {
     const { capture, frame } = await openPreview(
@@ -471,6 +472,30 @@ for (const [name, css] of Object.entries({
       ).toEqual([colors[1]]);
     }
   });
+
+test("captures a sideways-scrolled page with vertical writing", async ({
+  page,
+  baseURL,
+}) => {
+  const { capture, frame } = await openPreview(
+    page,
+    baseURL,
+    `<style>
+       html { overflow: auto }
+       body { margin: 0; writing-mode: vertical-rl }
+       div { width: 120px; height: 180px; background: white }
+       .on { background: lime }
+     </style>
+     <div></div><div></div><div class="on"></div><div></div><div></div>`
+  );
+  await frame.evaluate(() => scrollTo(-120, 0));
+  expect(
+    await captureColors(capture, [
+      [60, 90],
+      [180, 90],
+    ])
+  ).toEqual([lime, white]);
+});
 
 for (const [name, css] of Object.entries({
   "slides in": `main { width: 240px; transform: translateX(100%); opacity: 0;

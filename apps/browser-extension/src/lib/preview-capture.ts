@@ -89,7 +89,7 @@ export async function renderPreviewCrop(
           "* { animation: none !important; transition: none !important; scroll-behavior: auto !important; scroll-snap-type: none !important }";
         clone.head.append(style);
         await assets.addFonts(clone, FONT_BUDGET_MS);
-        state.restoreScroll();
+        state.restoreScroll(clone);
       },
     });
     // html2canvas appends its frame synchronously, then waits for it to load.
