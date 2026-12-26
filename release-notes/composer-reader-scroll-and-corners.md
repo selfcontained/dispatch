@@ -1,0 +1,1 @@
+With Progress output or Activity open above the composer, only the output text scrolls now. The composer around it no longer scrolls on phones, and on a short screen the text gives up height first, so its controls, the message box and Send stay in view. The reader's top corners also follow the composer's rounded border instead of showing square corners.

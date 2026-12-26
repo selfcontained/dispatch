@@ -58,7 +58,7 @@ export function ComposerReader({
     <motion.div
       ref={frame}
       data-composer-reader=""
-      className="grid min-h-0 shrink-0 -mx-2 -mt-2 overflow-hidden rounded-t-lg bg-background md:-mx-3"
+      className="grid min-h-0 -mx-2 -mt-2 overflow-hidden rounded-t-[calc(theme(borderRadius.lg)-1px)] bg-background md:-mx-3"
       initial={{ gridTemplateRows: "0fr" }}
       animate={{ gridTemplateRows: "1fr" }}
       exit={{ gridTemplateRows: "0fr" }}

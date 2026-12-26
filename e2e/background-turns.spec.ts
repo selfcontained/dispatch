@@ -186,6 +186,36 @@ test("a scheduled delivery stays inspectable and its explicit result survives re
     body: await page.screenshot(),
     contentType: "image/png",
   });
+  // Only the output text may scroll: nothing around it in the composer can,
+  // and the strip and reader follow the box's rounded border.
+  const layout = await reader.evaluate((region) => {
+    const scrollable: string[] = [];
+    for (
+      let node = region.parentElement;
+      node && !node.matches("[data-chat-surface]");
+      node = node.parentElement
+    )
+      if (
+        /auto|scroll/.test(getComputedStyle(node).overflowY) &&
+        node.scrollHeight > node.clientHeight
+      )
+        scrollable.push(node.className);
+    const strip = region.closest("[data-composer-activity]")!;
+    const box = getComputedStyle(strip.parentElement!);
+    const radius = (node: Element) =>
+      parseFloat(getComputedStyle(node).borderTopLeftRadius);
+    return {
+      scrollable,
+      inner:
+        parseFloat(box.borderTopLeftRadius) - parseFloat(box.borderTopWidth),
+      strip: radius(strip),
+      reader: radius(region.closest("[data-composer-reader]")!),
+    };
+  });
+  expect(layout.scrollable).toEqual([]);
+  expect(layout.inner).toBeGreaterThan(0);
+  expect(layout.strip).toBe(layout.inner);
+  expect(layout.reader).toBe(layout.inner);
   await close.click();
   await editor.click();
   await expect(composer.getByTestId("chat-composer-controls")).toBeVisible();

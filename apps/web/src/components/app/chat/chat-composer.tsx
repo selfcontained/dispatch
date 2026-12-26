@@ -1390,7 +1390,7 @@ export function ChatComposer({
         />
       ) : null}
       <form
-        className="chat-composer flex min-h-0 flex-col gap-2 has-[[data-composer-reader]]:shrink-0"
+        className="chat-composer flex min-h-0 flex-col gap-2 [&>:not(:has([data-composer-reader]))]:shrink-0"
         onSubmit={(event) => {
           event.preventDefault();
           submit();
@@ -1423,7 +1423,7 @@ export function ChatComposer({
             <div
               // Bounded: at the 20-attachment cap the chips scroll inside
               // this strip instead of pushing the field and Send off-screen.
-              className="flex max-h-40 flex-wrap items-start gap-3 overflow-y-auto px-3 pb-1 pt-3"
+              className="flex max-h-40 shrink-0 flex-wrap items-start gap-3 overflow-y-auto px-3 pb-1 pt-3"
               data-testid="chat-composer-attachments"
             >
               {fileViews.map((view) =>
