@@ -146,7 +146,8 @@ cross-origin stylesheets with any that come before them still load again.
 
 The clone also takes on what the page looks like right now: scroll positions,
 the current values of CSS animations, open popovers, and the measured sizes of
-`content-visibility: auto` content.
+`content-visibility: auto` content. Overflow set on the page's root clips to the
+window, as in the browser, not to the root's own box.
 
 If rendering fails or takes over five seconds, the note still works without an
 image. The Dispatch tab's browser console then shows `Markup capture failed`

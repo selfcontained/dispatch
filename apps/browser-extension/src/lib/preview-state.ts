@@ -1,7 +1,8 @@
 /**
  * Gives html2canvas's clone the state that copying markup and styles loses:
- * scroll offsets, finished animations, open popovers, and the measured sizes
- * of `content-visibility` content. Without it, a selection can come out as an
+ * scroll offsets, finished animations, open popovers, the measured sizes of
+ * `content-visibility` content, and overflow that applies to the window.
+ * Without it, a selection can come out as an
  * empty background or a different part of the page.
  */
 import type { Rect } from "./preview-inspector";
@@ -90,6 +91,23 @@ function keepSize(
   }
 }
 
+/**
+ * The root's overflow clips to the window, never to the root's own box, which
+ * is empty when the page is a fixed shell. html2canvas clips to the box. The
+ * body's overflow does the same when the root has none.
+ */
+function clipToWindow(doc: Document, clone: Document) {
+  const root = getComputedStyle(doc.documentElement);
+  if (root.overflow !== "visible") {
+    set(clone.documentElement, "overflow", "visible");
+    // Containment keeps the body's overflow its own, so it can still scroll.
+    if (root.contain === "none") set(clone.documentElement, "contain", "style");
+  } else if (root.contain === "none" && doc.body) {
+    if (getComputedStyle(doc.body).contain === "none")
+      set(clone.body, "overflow", "visible");
+  }
+}
+
 /** Opens a popover without its focus steps or handlers reaching the page. */
 function openPopover(copy: HTMLElement) {
   const { inert } = copy;
@@ -163,6 +181,7 @@ export function captureState(doc: Document, crop: Rect) {
           if (matches(el, ":popover-open")) openPopover(copy);
         }
       holdAnimations(doc, copies);
+      clipToWindow(doc, clone);
     },
 
     /** Call once the clone's styles and fonts have settled its layout. */

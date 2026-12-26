@@ -1,1 +1,1 @@
-Fix Markup screenshots that missed or misplaced content in containers with smooth scrolling, content the browser renders lazily, content that animated into view, and open popovers.
+Fix blank Markup screenshots on pages that lock or limit scrolling on the whole page, as many full-screen app layouts do. Screenshots also no longer miss or misplace content in containers with smooth scrolling, content the browser renders lazily, content that animated into view, and open popovers.

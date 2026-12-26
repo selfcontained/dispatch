@@ -404,6 +404,8 @@ function showRow(frame: Frame, row: number) {
   }, row);
 }
 
+const inPage =
+  "main { position: static; width: auto; height: auto; overflow: visible }";
 const fadeIn = "@keyframes show { to { opacity: 1; visibility: visible } }";
 
 for (const [name, css] of Object.entries({
@@ -416,6 +418,10 @@ for (const [name, css] of Object.entries({
     "main { scroll-behavior: smooth }",
   "a slotted scroller": "main { scroll-behavior: smooth }",
   "an open popover": "main:not(:popover-open) { display: none }",
+  "a fixed shell over a locked page": "html, body { overflow: hidden }",
+  "a page with a root one screen tall": `html { height: 100%; overflow: hidden auto } ${inPage}`,
+  "a page with a body one screen tall": `html, body { height: 100% } body { overflow-x: hidden } ${inPage}`,
+  "a body that scrolls itself": `html, body { height: 100%; overflow: hidden } body { overflow-y: auto } ${inPage}`,
 }))
   test(`captures what is on screen in ${name}`, async ({ page, baseURL }) => {
     const { capture, frame } = await openPreview(
